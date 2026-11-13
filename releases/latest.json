@@ -1,0 +1,8 @@
+{
+  "kind": "overlay_v1",
+  "version": "20261113.2",
+  "base": "20261113.1",
+  "changes": {
+    "apps/s1/UPDATE_CHANNEL_POLICY.zh.txt": "8d94eba7903c0bb1520a086e924728d1206560914bee7c689c882c4517545787"
+  }
+}
