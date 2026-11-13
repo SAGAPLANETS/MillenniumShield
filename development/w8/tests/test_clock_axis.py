@@ -5,6 +5,7 @@ Run:
 Original frozen W8 dependencies must be supplied via AEGIS_W8_ROOT.
 """
 import copy
+import hashlib
 import importlib.util
 import os
 import sys
@@ -22,6 +23,14 @@ import roles as official_roles
 import local
 from run_w8_bridge import fixture
 
+# The BEFORE image must be the unmodified official 20261113.3 patch,
+# not an accidentally overlaid dev copy (the former caused false passes).
+PARENT_SHA = "9dfa4b1d53eced63dbef9b2118f4af980179d313492717942a1b0babfe17474b"
+CANDIDATE_SHA = "35f841bf64942974a4af8bbca21d0018b308619e7b12b63254bc33ec9fa531e1"
+if hashlib.sha256(Path(official_roles.__file__).read_bytes()).hexdigest() != PARENT_SHA:
+    raise RuntimeError("BEFORE_SOURCE_IDENTITY_MISMATCH")
+if hashlib.sha256(CANDIDATE.read_bytes()).hexdigest() != CANDIDATE_SHA:
+    raise RuntimeError("AFTER_SOURCE_IDENTITY_MISMATCH")
 spec = importlib.util.spec_from_file_location("w8_dev_roles_candidate", CANDIDATE)
 dev_roles = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dev_roles)
