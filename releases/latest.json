@@ -1,8 +1,28 @@
 {
   "kind": "overlay_v1",
-  "version": "20261113.2",
-  "base": "20261113.1",
+  "version": "20261113.3",
+  "base": "20261113.2",
   "changes": {
-    "apps/s1/UPDATE_CHANNEL_POLICY.zh.txt": "8d94eba7903c0bb1520a086e924728d1206560914bee7c689c882c4517545787"
-  }
+    "apps/w6/w6_status.py": "14c86801496503faefb8741e2b66bb6f53c3d988242c243edf1ba66b78725b81",
+    "apps/w6/RUN_W6_STATUS.cmd": "1c423130511b8ff94b015174fdc2711b513f8f7b684de220d4f6d0829dd87c59",
+    "apps/w8/W8_DATA_02/roles.py": "9dfa4b1d53eced63dbef9b2118f4af980179d313492717942a1b0babfe17474b",
+    "apps/w8/W8_DATA_02/test_clock_spelling.py": "ab809cb4da3e3129b92a9b5b2dd65f270955118a4b28da235ec838cfb66cf6e5"
+  },
+  "launchers": [
+    {
+      "app": "s1",
+      "cmd": "RUN_S1_MARKET_ONLY.cmd",
+      "label": "S1真实行情短测（最多8次GET；需单独确认）"
+    },
+    {
+      "app": "w8",
+      "cmd": "RUN_W8_FIRST_FORECAST.cmd",
+      "label": "W8前瞻预测研究候选（最多2次GET；需单独确认）"
+    },
+    {
+      "app": "w6",
+      "cmd": "RUN_W6_STATUS.cmd",
+      "label": "W6只读证据工作台（无网络、无交易）"
+    }
+  ]
 }
