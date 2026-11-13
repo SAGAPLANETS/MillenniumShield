@@ -1,0 +1,14 @@
+{
+  "body_complete": true,
+  "body_rx_bytes": 3063,
+  "body_sha256": "343498a87e1e1438ac1c3bc7ff9fdcc2f8d9fe0a7de31e202b132cabefcf5533",
+  "error": null,
+  "http_status": 200,
+  "request_started_utc": "2026-09-17T02:00:05.098Z",
+  "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP&limit=100&bar=1H",
+  "response_received_utc": "2026-09-17T02:00:05.123Z",
+  "selected_response_headers": {
+    "Content-Type": "application/json",
+    "Date": "Thu, 17 Sep 2026 02:00:05 GMT"
+  }
+}

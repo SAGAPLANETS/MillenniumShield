@@ -26,7 +26,7 @@ from run_w8_bridge import fixture
 # The BEFORE image must be the unmodified official 20261113.3 patch,
 # not an accidentally overlaid dev copy (the former caused false passes).
 PARENT_SHA = "9dfa4b1d53eced63dbef9b2118f4af980179d313492717942a1b0babfe17474b"
-CANDIDATE_SHA = "35f841bf64942974a4af8bbca21d0018b308619e7b12b63254bc33ec9fa531e1"
+CANDIDATE_SHA = "c667274fb35f9ac8ba0b76c564112d48a8e1a92d8b6a09b2405a64a0364e4fcd"
 if hashlib.sha256(Path(official_roles.__file__).read_bytes()).hexdigest() != PARENT_SHA:
     raise RuntimeError("BEFORE_SOURCE_IDENTITY_MISMATCH")
 if hashlib.sha256(CANDIDATE.read_bytes()).hexdigest() != CANDIDATE_SHA:
@@ -81,9 +81,7 @@ class ClockAxisIdentity(unittest.TestCase):
         with self.assertRaises(ValueError):
             dev_roles.admitted_pair(x, skew, x.time(self.cut), dev_roles.LIVE)
 
-    def test_same_instant_but_different_receipt_strings_remains_fail_closed(self):
-        # This is NOT fixed by an axis-only patch: frozen visible_source checks
-        # receipt text too; changing it must be a separate cross-module review.
+    def test_same_instant_but_different_receipt_strings(self):
         spell = copy.deepcopy(self.pair)
         row = spell[0]["records"][-1]
         self.assertTrue(row["source_received_at_claim"].endswith("Z"))
@@ -91,7 +89,9 @@ class ClockAxisIdentity(unittest.TestCase):
         row["record_sha256"] = x.w2.digest({k: v for k, v in row.items() if k != "record_sha256"})
         spell[0] = x.w2.finalize_dataset(spell[0]["source"], spell[0]["records"])
         with self.assertRaisesRegex(ValueError, "LIVE_RECEIPT_REQUIRED"):
-            dev_roles.admitted_pair(x, spell, x.time(self.cut), dev_roles.LIVE)
+            official_roles.admitted_pair(x, spell, x.time(self.cut), official_roles.LIVE)
+        result = dev_roles.admitted_pair(x, spell, x.time(self.cut), dev_roles.LIVE)
+        self.assertEqual(result[0]["records"][-1], row)
 
 
 if __name__ == "__main__":

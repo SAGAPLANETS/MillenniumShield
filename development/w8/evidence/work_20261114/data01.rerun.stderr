@@ -1,0 +1,16 @@
+test_backfill_is_not_fresh_live_history (__main__.Data01Tests.test_backfill_is_not_fresh_live_history) ... ok
+test_capture_folder_to_w2_and_raw_without_manual_json_edit (__main__.Data01Tests.test_capture_folder_to_w2_and_raw_without_manual_json_edit) ... ok
+test_cold_start_does_not_relabel_archive (__main__.Data01Tests.test_cold_start_does_not_relabel_archive) ... ok
+test_duplicate_gap_and_bad_close_rejected (__main__.Data01Tests.test_duplicate_gap_and_bad_close_rejected) ... ok
+test_forecast_version_and_source_body_conflicts (__main__.Data01Tests.test_forecast_version_and_source_body_conflicts) ... ok
+test_hash_clock_and_incomplete_response_rejected (__main__.Data01Tests.test_hash_clock_and_incomplete_response_rejected) ... ok
+test_hourly_import_preserves_real_receipt_semantics (__main__.Data01Tests.test_hourly_import_preserves_real_receipt_semantics) ... ok
+test_linux_is_not_native_windows (__main__.Data01Tests.test_linux_is_not_native_windows) ... ok
+test_maturity_missing_delayed_and_wrong_truth (__main__.Data01Tests.test_maturity_missing_delayed_and_wrong_truth) ... ok
+test_minute_and_mark_cannot_be_hour_trade (__main__.Data01Tests.test_minute_and_mark_cannot_be_hour_trade) ... ok
+test_posthoc_score_separate_estimands_and_no_ledger_append (__main__.Data01Tests.test_posthoc_score_separate_estimands_and_no_ledger_append) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 3.153s
+
+OK

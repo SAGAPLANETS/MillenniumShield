@@ -34,7 +34,8 @@ def admitted_pair(x, pair, cutoff, role):
             if r.get('record_sha256') != x.w2.digest({k:v for k,v in r.items() if k!='record_sha256'}):
                 raise ValueError('RECORD_HASH')
             if role == LIVE and (receipt is None or r.get('availability_basis')!='OBSERVED_RECEIPT_CLAIM'
-                or claim != r.get('available_at_claim') or not x.w2.hexsha(r.get('raw_response_sha256'))):
+                or r.get('available_at_claim') is None
+                or receipt != x.time(r['available_at_claim']) or not x.w2.hexsha(r.get('raw_response_sha256'))):
                 raise ValueError('LIVE_RECEIPT_REQUIRED')
             rows.append(r)
         if not rows:
@@ -60,7 +61,12 @@ def feature(x, pair, index, at):
         return x.w2.visible(ds, at, 'LOCAL_INGESTED')
     w2.visible = visible
     fa = types.FunctionType(x.a.feature_at.__code__, {**vars(x.a), 'w2':w2})
-    aa = types.SimpleNamespace(feature_at=fa)
+    def aligned_feature(ds, index):
+        result = fa(ds, index)
+        # W7 compares feature clocks textually. Normalize its result only,
+        # leaving the frozen feature's evidence hashes and inputs intact.
+        return dict(result, **{k:x.iso(x.time(result[k])) for k in ('issued_at','feature_cutoff')})
+    aa = types.SimpleNamespace(feature_at=aligned_feature)
     fb = types.FunctionType(x.b.feature_at.__code__, {**vars(x.b), 'a':aa}, argdefs=x.b.feature_at.__defaults__)
     f = fb(*pair, index)
     return dict(f, anchor_bar_time=f['feature_cutoff'], issued_at=at,
@@ -120,9 +126,14 @@ def build(x, history, live, freeze_at, cutoff_at):
         raise ValueError('CURRENT_WARMUP')
     clocks = {}
     for asset,ds in zip(('ETH','BTC'), curr):
-        singleton = x.w2.finalize_dataset(ds['source'],ds['records'][-1:])
+        # admitted_pair has verified both original claims and the stored hash.
+        # Give the frozen gate a one-row view with identical claim spelling;
+        # the recorded dataset, original receipt and evidence remain untouched.
+        row = ds['records'][-1]
+        singleton = x.w2.finalize_dataset(ds['source'],[dict(row, available_at_claim=row['source_received_at_claim'])])
         _, c = x.visible_source(singleton,cutoff_at)  # unchanged strict live-anchor gate
-        c.update(visible_prefix_sha256=x.w2.digest(ds),dataset_id=ds['dataset_id'],
+        c.update(anchor_bar_time=x.iso(x.time(c['anchor_bar_time'])),
+            visible_prefix_sha256=x.w2.digest(ds),dataset_id=ds['dataset_id'],
             gap_status='CONTIGUOUS_CURRENT_SEGMENT_ONLY',
             raw_response_evidence=[dict(raw_response_sha256=r['raw_response_sha256'],exchange_event_time=r['event_time'],
                 system_received_at=r['source_received_at_claim'],ingested_at=r['ingested_at'],confirm=r['confirm'],

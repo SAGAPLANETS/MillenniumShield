@@ -1,0 +1,24 @@
+test_01_nonzero_receipt_delay_before_after (__main__.BridgeTests.test_01_nonzero_receipt_delay_before_after) ... ok
+test_02_future_poison_does_not_change_features_or_numbers (__main__.BridgeTests.test_02_future_poison_does_not_change_features_or_numbers) ... ok
+test_03_known_bad_bar_not_ignored (__main__.BridgeTests.test_03_known_bad_bar_not_ignored) ... ok
+test_04_duplicate_gap_unclosed_rejected (__main__.BridgeTests.test_04_duplicate_gap_unclosed_rejected) ... ok
+test_05_unreceived_requested_anchor_rejected (__main__.BridgeTests.test_05_unreceived_requested_anchor_rejected) ... ok
+test_06_delay_staleness_receipt_and_identity (__main__.BridgeTests.test_06_delay_staleness_receipt_and_identity) ... ok
+test_07_five_horizons_future_fixed_windows (__main__.BridgeTests.test_07_five_horizons_future_fixed_windows) ... ok
+test_08_endpoint_path_estimands_not_interchangeable (__main__.BridgeTests.test_08_endpoint_path_estimands_not_interchangeable) ... ok
+test_09_future_label_or_parameter_injection_rejected (__main__.BridgeTests.test_09_future_label_or_parameter_injection_rejected) ... ok
+test_10_sparse_events_abstain (__main__.BridgeTests.test_10_sparse_events_abstain) ... ok
+test_11_ledger_five_windows_restart_and_immutable (__main__.BridgeTests.test_11_ledger_five_windows_restart_and_immutable) ... ok
+test_12_revision_parent_chain_old_version_retained (__main__.BridgeTests.test_12_revision_parent_chain_old_version_retained) ... ok
+test_13_output_tamper_and_target_change_rejected (__main__.BridgeTests.test_13_output_tamper_and_target_change_rejected) ... ok
+test_14_calibration_ece_and_support_not_redefined (__main__.BridgeTests.test_14_calibration_ece_and_support_not_redefined) ... ok
+test_15_frozen_models_unchanged_and_contract_evidence (__main__.BridgeTests.test_15_frozen_models_unchanged_and_contract_evidence) ... ok
+test_16_synthetic_not_promoted_and_no_scoring_before_truth (__main__.BridgeTests.test_16_synthetic_not_promoted_and_no_scoring_before_truth) ... ok
+test_17_raw_body_identity_is_not_pit (__main__.BridgeTests.test_17_raw_body_identity_is_not_pit) ... ok
+test_18_publication_after_compute_preserves_input_cutoff (__main__.BridgeTests.test_18_publication_after_compute_preserves_input_cutoff) ... ok
+test_19_legacy_w5b_forecast_still_uses_original_validator (__main__.BridgeTests.test_19_legacy_w5b_forecast_still_uses_original_validator) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 78.069s
+
+OK

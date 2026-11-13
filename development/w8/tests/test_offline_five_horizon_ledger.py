@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT=Path(os.environ["AEGIS_W8_ROOT"]).resolve()
 CANDIDATE=Path(__file__).resolve().parents[1]/"candidate"/"roles.py"
 PARENT_SHA="9dfa4b1d53eced63dbef9b2118f4af980179d313492717942a1b0babfe17474b"
-CANDIDATE_SHA="35f841bf64942974a4af8bbca21d0018b308619e7b12b63254bc33ec9fa531e1"
+CANDIDATE_SHA="c667274fb35f9ac8ba0b76c564112d48a8e1a92d8b6a09b2405a64a0364e4fcd"
 assert hashlib.sha256((ROOT/"W8_DATA_02"/"roles.py").read_bytes()).hexdigest()==PARENT_SHA, "BAD_PARENT"
 assert hashlib.sha256(CANDIDATE.read_bytes()).hexdigest()==CANDIDATE_SHA, "BAD_CANDIDATE"
 sys.path[:0]=[str(ROOT/"W8_DATA_02"),str(ROOT/"W8_BRIDGE_01_RELEASE"/"candidate")]
