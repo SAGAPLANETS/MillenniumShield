@@ -20,7 +20,7 @@ jobs:
       - name: Confirm locked development branch
         shell: bash
         run: |
-          test "${GITHUB_REF_NAME}" = "dev/a6-attribution-hardening-20261115"
+          test "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = "dev/a6-attribution-hardening-20261115"
           git status --porcelain
           python3 -V
       - name: Run full A6 offline unit tests
