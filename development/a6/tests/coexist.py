@@ -40,6 +40,10 @@ try:
     assert len(d['w8']['horizons'])==5 and all(x['direction']=='ABSTAIN' for x in d['w8']['horizons'])
     assert len(d['a6']['rows'])==10 and d['a6']['account']=='ACCOUNT_NOT_VALIDATED'
     assert len(d['a6_grid']['cases'])==18 and d['a6_grid']['account']=='ACCOUNT_NOT_VALIDATED'
+    if 'observations' in d['a6_grid']:
+        o=d['a6_grid']['observations']
+        assert o['source']=='USER_REPORTED_UNVERIFIED' and not o['identifiable_contract_quantity']
+        assert [x['investment'] for x in o['stages']]==['60','72','84','96','108']
     assert d['FORMAL_TRADE_PERMISSION']=='DENY'
     page=get('/','homepage')
     assert '网格收益归因'.encode() in page and b'<script' not in page

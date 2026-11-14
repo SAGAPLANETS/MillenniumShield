@@ -25,6 +25,12 @@ def grid_panel(g):
         body+=table(('情景','时间 UTC','配对净利','未配对','总收益','Funding','手续费','仓位前→后','投入前→后','场景名义前→后','预留缓冲前→后','名义/权益前→后'),
          [(r['case'],r['as_of'],r['after']['completed_grid_profit'],r['after']['unpaired_pnl'],r['after']['total_pnl'],
           r['after']['funding'],r['after']['fees'],*[r['before'][k]+' → '+r['after'][k] for k in ('open_position_qty','net_external_flows','scenario_notional','allocated_extra_buffer','scenario_notional_over_equity')]) for r in g['cases']])
+    if g.get('observations'):
+        body+='<p>用户口述，未核验：投入与单格收益观察不能识别真实成交张数。</p>'
+        def reported(stage):
+            q=stage['grid_profit_reported']
+            return ((q.get('approximately') or (q['approx_low']+'–'+q['approx_high'])) if q else '未报告')
+        body+=table(('投入 USDT','本次追加 USDT','口述单格收益'),[(x['investment'],x['increment'] or '—',reported(x)) for x in g['observations']['stages']])
     return f'<article id="a6-grid"><h2>A6 · 网格收益归因</h2><p class="state">{esc(g["status"])}</p>{body}</article>'
 def render(d):
     w,s,a=(d[k] for k in ('w8','s1','a6'))

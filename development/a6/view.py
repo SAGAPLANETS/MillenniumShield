@@ -20,7 +20,10 @@ def load():
         init=next(step for step in r['rows'] if step['event']=='PRICE_MARK')
         result.append(dict(case=k,instrument=r['instrument'],side=r['side'],as_of=r['as_of'],input_sha256=r['input_sha256'],output_sha256=r['output_sha256'],
             before={f:init[f] for f in fields},after={f:r['rows'][-1][f] for f in fields}))
-    return dict(status='SCENARIO_ONLY',source='SYNTHETIC_REPLAY',input_sha256=PIN,account='ACCOUNT_NOT_VALIDATED',
+    observations=(HERE/'fixtures/contributions.json').read_bytes()
+    if hashlib.sha256(observations).hexdigest()!='a50c918781ef7d3bea0ffcae06c016a95296b20bde7596a142a02ea2cfd4f8db':raise ValueError('OBSERVATIONS_SHA_MISMATCH')
+    return dict(observations=json.loads(observations),internal_identity='APPROVED_INTERNAL_IDENTITY',
+        exchange_reconciliation='EXCHANGE_RECONCILIATION_UNVERIFIED',status='SCENARIO_ONLY',source='SYNTHETIC_REPLAY',input_sha256=PIN,account='ACCOUNT_NOT_VALIDATED',
         FORMULA_PROFILE=grid.PROFILE,official_equivalence='MISMATCH_NOT_VERIFIED',
         reconciliation='INTERNAL_RECONSTRUCTION_ONLY',actions_reference='EXISTING_A6_PANEL_ONLY',
         residual_scope='INTERNAL_EVENT_LEDGER_ONLY_NOT_EXTERNAL_RECONCILIATION',

@@ -49,13 +49,13 @@ def _calculate(d,digest):
     first=events[0];symbol=first['instrument'];side=first['side']
     require(symbol in ('ETH-USDT-SWAP','BTC-USDT-SWAP') and side in ('LONG','SHORT'),'INSTRUMENT_OR_SIDE')
     cfg=1;sign=1 if side=='LONG' else -1
-    groups={};fills={};orders={};fee_seen=set();seen=set();rows=[]
+    groups={};fills={};orders={};order_cumulative={};fee_seen=set();seen=set();rows=[]
     fees=funding=invest=add=reduce=withdraw=ZERO
     late_fee_ids=[]
     last=None;revision='INITIAL';mark_at=None
     for i,e in enumerate(events):
         event=e['type'];extra=set(e)-COMMON
-        require(event in FIELDS and (extra==FIELDS[event] or event=='PRICE_MARK' and extra==FIELDS[event]|{'equity_snapshot'}),'EVENT_SCHEMA')
+        require(event in FIELDS and (extra==FIELDS[event] or event=='GRID_ORDER_FILLED' and extra==FIELDS[event]|{'order_qty'} or event=='PRICE_MARK' and extra==FIELDS[event]|{'equity_snapshot'}),'EVENT_SCHEMA')
         eid=token(e['id']);t=utc(e['at'])
         require(eid not in seen,'DUPLICATE_EVENT_ID')
         require(last is None or t>=last,'TIME_ORDER')
@@ -72,8 +72,12 @@ def _calculate(d,digest):
             qty=num(e['qty'],True);price=num(e['price'],True);goal=num(e['group_qty'],True)
             g=groups.setdefault(group,dict(goal=goal,opened=ZERO,closed=ZERO,lots=[],gross=ZERO,fees=ZERO))
             require(g['goal']==goal and leg in ('OPEN','CLOSE'),'GROUP_CONFLICT')
-            identity=(group,leg)
+            require(g['closed']<g['goal'],'COMPLETED_GROUP_IMMUTABLE')
+            order_size=num(e['order_qty'],True) if 'order_qty' in e else None
+            identity=(group,leg,order_size)
             require(orders.setdefault(order,identity)==identity,'ORDER_ID_CONFLICT')
+            order_cumulative[order]=order_cumulative.get(order,ZERO)+qty
+            require(order_size is None or order_cumulative[order]<=order_size,'ORDER_OVERFILL')
             fills[eid]=g
             if leg=='OPEN':
                 require(g['opened']+qty<=goal,'GROUP_OVERFILL')
@@ -107,7 +111,9 @@ def _calculate(d,digest):
         complete=[g for g in groups.values() if g['closed']==g['goal']]
         grid=sum((g['gross']+g['fees'] for g in complete),ZERO)
         # Separate buckets; this is NOT an independent exchange-ledger reconciliation.
-        require(withdraw<=max(grid,ZERO),'WITHDRAW_EXCEEDS_GRID_PROFIT')
+        withdrawal_excess=max(withdraw-max(grid,ZERO),ZERO)
+        if event=='WITHDRAW_GRID_PROFIT':
+            require(withdrawal_excess==ZERO,'WITHDRAW_EXCEEDS_GRID_PROFIT')
         unpaired_realized=sum((g['gross'] for g in groups.values() if g['closed']!=g['goal']),ZERO)
         unpaired_fees=sum((g['fees'] for g in groups.values() if g['closed']!=g['goal']),ZERO)
         completed_realized=sum((g['gross'] for g in complete),ZERO)
@@ -131,7 +137,7 @@ def _calculate(d,digest):
             realized_gross=realized,funding=funding,fees=fees,unattributed_residual=residual,
             unpaired_realized_gross=unpaired_realized,unpaired_fees=unpaired_fees,
             completed_realized_gross=completed_realized,completed_fees=completed_fees,
-            incomplete_fee_fills=len(set(fills)-fee_seen),late_fee_revisions=len(late_fee_ids),
+            incomplete_fee_fills=len(set(fills)-fee_seen),late_fee_revisions=len(late_fee_ids),withdrawal_excess_after_revision=withdrawal_excess,
             solvency='UNVERIFIED_NO_MAINTENANCE_MARGIN',
             open_position_qty=qty,weighted_cost=round(cost/qty,8) if qty else None,
             completed_groups=len(complete),net_external_flows=flows,scenario_equity=equity,initial_investment=initial,
@@ -142,6 +148,7 @@ def _calculate(d,digest):
             configured_order_qty=order_qty,config_version=cfg,revision=revision,
             snapshot_match='FIXTURE_MATCH_ONLY' if 'equity_snapshot' in e else 'NOT_PROVIDED'))
     result=dict(schema='A6_GRID_RECONCILIATION_V1',FORMULA_PROFILE=PROFILE,status='SCENARIO_ONLY',
+          internal_identity='APPROVED_INTERNAL_IDENTITY',exchange_reconciliation='EXCHANGE_RECONCILIATION_UNVERIFIED',
           reconciliation='INTERNAL_RECONSTRUCTION_ONLY',official_equivalence='MISMATCH_NOT_VERIFIED',
           residual_scope='INTERNAL_EVENT_LEDGER_ONLY_NOT_EXTERNAL_RECONCILIATION',
           market_path_assurance='SPARSE_MARK_SAMPLES_NOT_EXECUTION_PROOF',

@@ -99,7 +99,7 @@ class Grid(unittest.TestCase):
             at=last['at'],instrument=last['instrument'],side=last['side'],
             currency=last['currency'],order='REOPEN1',group='PAIR0',
             group_qty='1',leg='OPEN',qty='1',price='1000'))
-        with self.assertRaisesRegex(ValueError,'GROUP_OVERFILL'):
+        with self.assertRaisesRegex(ValueError,'COMPLETED_GROUP_IMMUTABLE'):
             run(d)
 
 if __name__=='__main__':unittest.main(verbosity=2)

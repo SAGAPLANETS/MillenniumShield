@@ -1,0 +1,7 @@
+2026-11-14T19:25:42.2879313Z Ran 10 tests in 0.057s
+2026-11-14T19:25:42.2881696Z OK
+2026-11-14T19:25:42.3050880Z [36;1mbash development/a6/replay.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"[0m
+2026-11-14T19:25:50.5590856Z Finished uploading artifact content to blob storage!
+2026-11-14T19:25:50.9098677Z Artifact issue8-offline-audit-43632024540.zip successfully finalized. Artifact ID 14128875605
+2026-11-14T19:25:50.9100919Z Artifact issue8-offline-audit-43632024540 has been successfully uploaded! Final size is 873980 bytes. Artifact ID is 14128875605
+2026-11-14T19:25:50.9120000Z Artifact download URL: https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43632024540/artifacts/14128875605
