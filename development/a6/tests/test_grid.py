@@ -58,4 +58,48 @@ class Grid(unittest.TestCase):
         r=run(d)['rows']
         self.assertEqual(r[-3]['total_pnl'],r[-1]['total_pnl'])
         self.assertEqual(D(r[-3]['scenario_equity'])-D(r[-1]['scenario_equity']),10)
+    def test_component_buckets_and_assurance(self):
+        for name,d in cases.items():
+            r=run(d)
+            self.assertEqual(r['residual_scope'],'INTERNAL_EVENT_LEDGER_ONLY_NOT_EXTERNAL_RECONCILIATION')
+            self.assertEqual(r['market_path_assurance'],'SPARSE_MARK_SAMPLES_NOT_EXECUTION_PROOF')
+            for row in r['rows']:
+                self.assertEqual(D(row['unpaired_pnl']),
+                    D(row['unpaired_realized_gross'])+D(row['unpaired_fees'])+
+                    D(row['open_position_unrealized_pnl'])+D(row['funding']))
+                self.assertEqual(D(row['completed_grid_profit']),
+                    D(row['completed_realized_gross'])+D(row['completed_fees']))
+                self.assertEqual(D(row['unattributed_residual']),0)
+                self.assertEqual(row['solvency'],'UNVERIFIED_NO_MAINTENANCE_MARGIN')
+
+    def test_cumulative_profit_withdrawal_cannot_be_replayed(self):
+        d=copy.deepcopy(cases['LONG_NONE_1'])
+        last=d['events'][-1]
+        for i in (1,2):
+            d['events'].append(dict(id='WITHDRAW'+str(i),type='WITHDRAW_GRID_PROFIT',
+                at=last['at'],instrument=last['instrument'],side=last['side'],
+                currency=last['currency'],amount='20'))
+        with self.assertRaisesRegex(ValueError,'WITHDRAW_EXCEEDS_GRID_PROFIT'):
+            run(d)
+
+    def test_margin_reduction_negative_equity_is_blocked(self):
+        d=copy.deepcopy(cases['LONG_NONE_0'])
+        d['events'][-1]['price']='900'
+        last=d['events'][-1]
+        d['events'].append(dict(id='RISK1',type='REDUCE_MARGIN',
+            at=last['at'],instrument=last['instrument'],side=last['side'],
+            currency=last['currency'],amount='1'))
+        with self.assertRaisesRegex(ValueError,'NEGATIVE_SCENARIO_EQUITY_OR_MARGIN_BREACH'):
+            run(d)
+
+    def test_completed_group_cannot_be_reopened(self):
+        d=copy.deepcopy(cases['LONG_NONE_1'])
+        last=d['events'][-1]
+        d['events'].append(dict(id='REOPEN1',type='GRID_ORDER_FILLED',
+            at=last['at'],instrument=last['instrument'],side=last['side'],
+            currency=last['currency'],order='REOPEN1',group='PAIR0',
+            group_qty='1',leg='OPEN',qty='1',price='1000'))
+        with self.assertRaisesRegex(ValueError,'GROUP_OVERFILL'):
+            run(d)
+
 if __name__=='__main__':unittest.main(verbosity=2)
