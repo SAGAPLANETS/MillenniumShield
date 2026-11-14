@@ -1,0 +1,49 @@
+name: Issue 8 isolated offline audit
+on:
+  push:
+    branches:
+      - dev/a6-attribution-hardening-20261115
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm locked development branch
+        shell: bash
+        run: |
+          test "${GITHUB_REF_NAME}" = "dev/a6-attribution-hardening-20261115"
+          git status --porcelain
+          python3 -V
+      - name: Run full A6 offline unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B development/a6/tests/test_grid.py 2>&1 | tee issue8-tests.log
+      - name: Run original-byte replay including localhost HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash development/a6/replay.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee issue8-replay.log
+      - name: Verify output boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -R -l 'ACCOUNT_NOT_VALIDATED' "$RUNNER_TEMP/issue8-evidence" | head -n 5
+          test "$(git status --porcelain | wc -l)" -eq 0
+      - name: Upload raw logs, even on failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue8-offline-audit-${{ github.run_id }}
+          path: |
+            issue8-tests.log
+            issue8-replay.log
+            ${{ runner.temp }}/issue8-evidence/
+          retention-days: 30
+          if-no-files-found: warn
