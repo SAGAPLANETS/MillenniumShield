@@ -21,7 +21,7 @@ def section(key,title,panel,content):
 def grid_panel(g):
     body='<p>ACCOUNT_NOT_VALIDATED · 仅演练；追加保证金不改仓位，增加策略投资须以后续实际成交才改变风险。返航不保证解套。</p>'
     if g.get('cases'):
-        body+='<p>模拟价格 1000 → 950 → 1000（USDT）。单边逆行会加大未平仓损失；实际保证金和强平价不可用。五动作仍只参考上方冻结 A6 场景。</p>'
+        body+='<p>锚点标记价 1000 → 950 → 1000（USDT），不是完整逐笔行情路径；额外成交可能在1020等锚点之外，路径可执行性未验证。单边逆行会加大未平仓损失；实际保证金和强平价不可用。五动作仍只参考上方冻结 A6 场景。</p>'
         body+=table(('情景','时间 UTC','配对净利','未配对','总收益','Funding','手续费','仓位前→后','投入前→后','场景名义前→后','预留缓冲前→后','名义/权益前→后'),
          [(r['case'],r['as_of'],r['after']['completed_grid_profit'],r['after']['unpaired_pnl'],r['after']['total_pnl'],
           r['after']['funding'],r['after']['fees'],*[r['before'][k]+' → '+r['after'][k] for k in ('open_position_qty','net_external_flows','scenario_notional','allocated_extra_buffer','scenario_notional_over_equity')]) for r in g['cases']])
