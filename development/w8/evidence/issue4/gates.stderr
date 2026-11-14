@@ -1,0 +1,12 @@
+test_bad_signature (__main__.Gates.test_bad_signature) ... ok
+test_changed_raw_bytes (__main__.Gates.test_changed_raw_bytes) ... ok
+test_fixed_key_and_replay (__main__.Gates.test_fixed_key_and_replay) ... ok
+test_probe_does_not_claim_network_result (__main__.Gates.test_probe_does_not_claim_network_result) ... ok
+test_scope_swap (__main__.Gates.test_scope_swap) ... ok
+test_self_authored_ids_and_hash_denied_at_real_cli (__main__.Gates.test_self_authored_ids_and_hash_denied_at_real_cli) ... ok
+test_valid_synthetic_signature_cannot_authorize_real (__main__.Gates.test_valid_synthetic_signature_cannot_authorize_real) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.705s
+
+OK

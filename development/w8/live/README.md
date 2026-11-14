@@ -1,5 +1,6 @@
 # W8 Issue #3 · isolated research candidate
 
+> Issue #4: real admission is disabled. See [trust and collector contract](ISSUE4_TRUST_AND_COLLECTOR.md). The Issue #3 issue/score examples below are historical interface references.
 Requires Linux and Python 3.12 standard library. Run from the repository root. Supply the original ONECLICK ZIP (not a repacked copy); the entry verifies its entire SHA256 before extracting it into a **new** run directory. It replaces only the extracted role adapter with the independently audited Issue #2 candidate. No installation into, or writes to, the formal updater tree.
 
 ```bash

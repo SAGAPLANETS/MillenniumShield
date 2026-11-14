@@ -1,0 +1,13 @@
+test_axis_mismatch_and_short_context (__main__.Candidate.test_axis_mismatch_and_short_context) ... ok
+test_future_unseen_and_overdue_input (__main__.Candidate.test_future_unseen_and_overdue_input) ... ok
+test_loaded_adapter_and_frozen_pins (__main__.Candidate.test_loaded_adapter_and_frozen_pins) ... ok
+test_nonpublication_on_partial_append (__main__.Candidate.test_nonpublication_on_partial_append) ... ok
+test_output_directory_never_reused (__main__.Candidate.test_output_directory_never_reused) ... ok
+test_pending_truth_returns_not_mature (__main__.Candidate.test_pending_truth_returns_not_mature) ... ok
+test_raw_confirm_and_receipt_integrity (__main__.Candidate.test_raw_confirm_and_receipt_integrity) ... ok
+test_unreviewed_capture_no_ledger (__main__.Candidate.test_unreviewed_capture_no_ledger) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.099s
+
+OK
