@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash development/a6/replay.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"
+          bash development/a6/replay_issue8.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"
       - name: Verify output boundary
         shell: bash
         run: |
