@@ -1,0 +1,9 @@
+test_default_no_account_local_http (offline_test.Integrations.test_default_no_account_local_http) ... ok
+test_no_real_account_upgrade (offline_test.Integrations.test_no_real_account_upgrade) ... ok
+test_parent_hash_and_dependency_roots (offline_test.Integrations.test_parent_hash_and_dependency_roots) ... ok
+test_unchanged_source_gate (offline_test.Integrations.test_unchanged_source_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 5.497s
+
+OK

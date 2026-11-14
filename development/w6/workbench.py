@@ -1,0 +1,77 @@
+"""千禧年之盾：W6 统一只读工作台。仅绑定 127.0.0.1，无外部连接。"""
+import argparse,importlib.util,json,sys
+from http.server import HTTPServer,BaseHTTPRequestHandler
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+def module(name,path):
+    spec=importlib.util.spec_from_file_location(name,path)
+    m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+e=module('evidence_adapter',HERE/'evidence_adapter.py')
+p=HERE/'vendor/w6_status.py'
+if e.sha(p.read_bytes())!='14c86801496503faefb8741e2b66bb6f53c3d988242c243edf1ba66b78725b81':
+    raise SystemExit('FROZEN_W6_SOURCE_MISMATCH')
+frozen=module('w6_status',p)
+esc=frozen.escape
+def table(headers,rows):
+    if not rows:return '<p>暂无合格证据。</p>'
+    return '<div class="scroll"><table><thead><tr>'+''.join(f'<th scope="col">{esc(h)}</th>' for h in headers)+'</tr></thead><tbody>'+''.join('<tr>'+''.join(f'<td>{esc(v)}</td>' for v in row)+'</tr>' for row in rows)+'</tbody></table></div>'
+def section(key,title,panel,content):
+    return f'<section id="{key}"><h2>{title}</h2><p class="state">{esc(panel["status"])} · {esc(panel.get("freshness","UNKNOWN"))} · {esc(panel.get("reason",""))}</p>{content}</section>'
+def render(d):
+    w,s,a=(d[k] for k in ('w8','s1','a6'))
+    t1=table(('市场','Trade','Mark'),[(k,v['TRADE'] or '未验证',v['MARK'] or '未验证') for k,v in s['streams'].items()])
+    t1+='<p>监测运行、盲态：未验证。通知设备送达：DELIVERY_UNVERIFIED。模拟告警仅用于展示。</p>'
+    if 'configured_instrument' in s:t1+=f'<p>配置合约：{esc(s["configured_instrument"])}；行动阈值：{esc(s["action_threshold"])}（比例）；演练最新观察 UTC：{esc(s["as_of"])}。</p>'
+    t1+=table(('告警时间 UTC','价格类型','方向','演练价格','确认'),[(r['at'],r['stream'],r['side'],r['price'],r['confirmation']) for r in s['alerts']])
+    t2='<p>下一整点开始的未来 1 / 3 / 6 / 12 / 24 小时。方向弃权 ABSTAIN；未校准；真实发行 0。</p><p>'+esc(w['admission'])+'</p>'
+    if 'checkpoint' in w:t2+=f'<p>检查点 {w["checkpoint"]["seq"]} · <code>{esc(w["checkpoint"]["head"])}</code></p>'
+    by={r['hours']:r for r in w['horizons']}
+    def v(h,k):return by.get(h,{}).get(k,'无')
+    t2+=table(('期限','发行 UTC','窗口 UTC','方向','训练标签','评估资格','版本'),[(str(h)+'H',v(h,'issued_at'),v(h,'start')+' → '+v(h,'end'),'ABSTAIN',v(h,'training_count'),v(h,'qualification'),v(h,'version')) for h in e.HOURS])
+    t3='<p>ACCOUNT_NOT_VALIDATED · 实际强平价 UNAVAILABLE。仅展示 A6 已保存场景，不提供动作建议。</p>'
+    if a['rows']:t3+=f'<p>情景估值 UTC：{esc(a["as_of"])}。风险锁定及缓冲只在该场景下成立。</p>'
+    t3+=table(('窗口','动作','受管方向','场景权益','风险缓冲','可用保证金','场景仓位（张）','风险锁定'),[(r['window'],r['action'],r['direction'],r['equity'],r['margin_buffer'],r['available_margin'],', '.join(p['instrument']+' '+p['contracts'] for p in r['positions']), '是' if r['risk_locked'] else '否') for r in a['rows']])
+    return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+      '<title>千禧年之盾 · 统一只读工作台</title><link rel="stylesheet" href="/style.css"></head><body><main>'
+      '<header><p>AEGIS / W6 · 本机研究候选</p><h1>千禧年之盾</h1><p>统一只读工作台。演练与历史证据不能证明实时监控、可靠预测或交易资格。</p>'
+      '<nav><a href="#s1">监测与告警</a><a href="#w8">五期限天气</a><a href="#a6">网格风险</a><a href="/api/status">状态 JSON</a></nav></header>'
+      +section('s1','S1 · BTC / ETH 一分钟监测',s,t1)+section('w8','W8 · 五期限天气',w,t2)+section('a6','A6 · 网格生命周期风控',a,t3)
+      +'<footer>PIT_VALID=0 · PREDICTIVE_EDGE=INSUFFICIENT_EVIDENCE · FORMAL_TRADE_PERMISSION=DENY · AUTO_TRADE=PROHIBITED<br>全球宏观与真实账户未验证。刷新仅重读本机证据。若证据缺失或校验失败，请核对输入目录、哈希与来源，不以旧证据替代实时数据。</footer></main></body></html>')
+def handler(root):
+    class Handler(BaseHTTPRequestHandler):
+        server_version='W6-Readonly'
+        def log_message(self,*args):pass
+        def send(self,status,body,kind='text/plain; charset=utf-8'):
+            self.send_response(status)
+            self.send_header('Content-Type',kind)
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            if status==405:self.send_header('Allow','GET')
+            self.end_headers()
+            if self.command!='HEAD':self.wfile.write(body)
+        def do_GET(self):
+            if self.headers.get_all('Host')!=[f'127.0.0.1:{self.server.server_port}']:
+                return self.send(403,b'INVALID_HOST')
+            if self.path not in ('/','/api/status','/style.css'):return self.send(404,b'NOT_FOUND')
+            if self.path=='/style.css':return self.send(200,(HERE/'style.css').read_bytes(),'text/css; charset=utf-8')
+            d=e.snapshot(root)
+            if self.path=='/api/status':return self.send(200,e.dump(d),'application/json; charset=utf-8')
+            return self.send(200,render(d).encode(),'text/html; charset=utf-8')
+        def reject(self):self.send(405,b'READ_ONLY')
+        do_POST=do_PUT=do_DELETE=do_PATCH=do_OPTIONS=do_HEAD=do_TRACE=do_CONNECT=reject
+    return Handler
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--input',type=Path,help='证据目录；省略时显示 NO_DATA')
+    p.add_argument('--host',choices=['127.0.0.1'],default='127.0.0.1')
+    p.add_argument('--port',type=int,default=8766)
+    a=p.parse_args()
+    try:
+        with HTTPServer((a.host,a.port),handler(a.input)) as h:
+            print(f'只读工作台 http://127.0.0.1:{h.server_port}',flush=True)
+            h.serve_forever()
+    except KeyboardInterrupt:return 0
+    except (OSError,OverflowError):print('启动失败：本机端口不可用。',file=sys.stderr);return 2
+if __name__=='__main__':sys.exit(main())
