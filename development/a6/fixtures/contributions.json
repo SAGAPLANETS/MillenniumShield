@@ -1,15 +1,66 @@
 {
-  "schema":"A6_USER_REPORTED_OBSERVATIONS_V1",
-  "source":"USER_REPORTED_UNVERIFIED",
-  "not_account_ledger":true,
-  "currency":"USDT",
-  "stages":[
-    {"investment":"60","increment":null,"grid_profit_reported":{"approximately":"0.0643","timing":"EARLY_STAGE_APPROXIMATE"}},
-    {"investment":"72","increment":"12","grid_profit_reported":null},
-    {"investment":"84","increment":"12","grid_profit_reported":null},
-    {"investment":"96","increment":"12","grid_profit_reported":{"approximately":"0.111"}},
-    {"investment":"108","increment":"12","grid_profit_reported":{"approx_low":"0.128","approx_high":"0.129"}}
+  "schema": "A6_USER_REPORTED_OBSERVATIONS_V1",
+  "source": "USER_REPORTED_UNVERIFIED",
+  "not_account_ledger": true,
+  "currency": "USDT",
+  "stages": [
+    {
+      "investment": "60",
+      "increment": null,
+      "grid_profit_reported": {
+        "approximately": "0.0643",
+        "timing": "EARLY_STAGE_APPROXIMATE"
+      }
+    },
+    {
+      "investment": "72",
+      "increment": "12",
+      "grid_profit_reported": null
+    },
+    {
+      "investment": "84",
+      "increment": "12",
+      "grid_profit_reported": null
+    },
+    {
+      "investment": "96",
+      "increment": "12",
+      "grid_profit_reported": {
+        "approximately": "0.111"
+      }
+    },
+    {
+      "investment": "108",
+      "increment": "12",
+      "grid_profit_reported": {
+        "approx_low": "0.128",
+        "approx_high": "0.129"
+      }
+    },
+    {
+      "investment": "120",
+      "increment": "12",
+      "grid_profit_reported": {
+        "approximately": "0.140"
+      }
+    }
   ],
-  "identifiable_contract_quantity":false,
-  "needs":["per-stage actual/reserved margin","historical contract size and lot precision","grid parameters and changes","order sizes and fills","fee and funding records","same-basis equity and transfer snapshots"]
+  "identifiable_contract_quantity": false,
+  "needs": [
+    "per-stage actual/reserved margin",
+    "historical contract size and lot precision",
+    "grid parameters and changes",
+    "order sizes and fills",
+    "fee and funding records",
+    "same-basis equity and transfer snapshots"
+  ],
+  "run_id": "SHORT_PREVIOUS",
+  "side": "SHORT",
+  "source_ref": "USER_NARRATIVE",
+  "stop": {
+    "observation": "REPORTED_STOP_AFTER_BREAK_BELOW_RANGE",
+    "cause": "UNVERIFIED",
+    "final_pnl": "UNKNOWN",
+    "closed_position": "UNKNOWN"
+  }
 }

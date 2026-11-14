@@ -43,7 +43,10 @@ try:
     if 'observations' in d['a6_grid']:
         o=d['a6_grid']['observations']
         assert o['source']=='USER_REPORTED_UNVERIFIED' and not o['identifiable_contract_quantity']
-        assert [x['investment'] for x in o['stages']]==['60','72','84','96','108']
+        assert [x['investment'] for x in o['stages']]==['60','72','84','96','108','120']
+    assert d['a6_grid']['new_observation']['run_id']=='SHORT_NEW'
+    assert d['a6_grid']['optimization']['status']=='BLOCKED_MISSING_MARKET_OR_FILL_DATA'
+    assert d['a6_grid']['optimization']['true_optimum']=='NOT_IDENTIFIED'
     assert d['FORMAL_TRADE_PERMISSION']=='DENY'
     page=get('/','homepage')
     assert '网格收益归因'.encode() in page and b'<script' not in page

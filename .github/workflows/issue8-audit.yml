@@ -32,12 +32,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash development/a6/replay_issue8.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"
+          bash development/a6/replay_post_issue8.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"
       - name: Verify output boundary
         shell: bash
         run: |
           set -euo pipefail
-          grep -R -l 'ACCOUNT_NOT_VALIDATED' "$RUNNER_TEMP/issue8-evidence" | head -n 5
+          grep -q ACCOUNT_NOT_VALIDATED "$RUNNER_TEMP/issue8-evidence/coexist.http"
+          test "$(cat "$RUNNER_TEMP/issue8-evidence/optimization.exit")" = 0
           test "$(git status --porcelain | wc -l)" -eq 0
       - name: Upload raw logs, even on failures
         if: always()

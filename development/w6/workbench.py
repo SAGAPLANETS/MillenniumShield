@@ -26,11 +26,17 @@ def grid_panel(g):
          [(r['case'],r['as_of'],r['after']['completed_grid_profit'],r['after']['unpaired_pnl'],r['after']['total_pnl'],
           r['after']['funding'],r['after']['fees'],*[r['before'][k]+' → '+r['after'][k] for k in ('open_position_qty','net_external_flows','scenario_notional','allocated_extra_buffer','scenario_notional_over_equity')]) for r in g['cases']])
     if g.get('observations'):
-        body+='<p>用户口述，未核验：投入与单格收益观察不能识别真实成交张数。</p>'
+        body+='<p>上一轮 SHORT：用户口述、未核验。跌破下限后停止；停止原因、净盈亏与是否平仓未知。</p>'
         def reported(stage):
             q=stage['grid_profit_reported']
             return ((q.get('approximately') or (q['approx_low']+'–'+q['approx_high'])) if q else '未报告')
         body+=table(('投入 USDT','本次追加 USDT','口述单格收益'),[(x['investment'],x['increment'] or '—',reported(x)) for x in g['observations']['stages']])
+    if g.get('new_observation'):
+        n=g['new_observation'];o=g['optimization']
+        body+=table(('独立新一轮','投入','价格区间','格数','等差间距（假设）','单次口述收益','来源'),
+          [(n['run_id'],n['capital'],n['lower']+'–'+n['upper'],n['grids'],n['arithmetic_spacing'],n['reported_per_pair'],n['source'])])
+        body+=f'<p>{esc(o["status"])} · 真实最优 NOT_IDENTIFIED。下表是假设基准20次、等量双边费率0.02%，并非成交预测。</p>'
+        body+=table(('候选格数','条件间距','严格超越基准所需配对数'),[(x['grids'],format(float(x['spacing']),'.4f'),x['sensitivity']['pairs_to_beat']) for x in o['candidates']])
     return f'<article id="a6-grid"><h2>A6 · 网格收益归因</h2><p class="state">{esc(g["status"])}</p>{body}</article>'
 def render(d):
     w,s,a=(d[k] for k in ('w8','s1','a6'))
