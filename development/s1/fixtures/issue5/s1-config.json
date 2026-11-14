@@ -1,0 +1,16 @@
+{
+  "enabled": false,
+  "instrument": "ETH-USDT-SWAP",
+  "poll_seconds": 15,
+  "approval_path": "",
+  "approval_sha256": "",
+  "notifications": {"desktop": true, "phone": false},
+  "detector": {
+    "windows_minutes": [15, 30, 60, 120],
+    "watch": 0.01, "action": 0.02, "escalation_step": 0.01,
+    "recover_below": 0.007, "recovery_samples": 2,
+    "stale_seconds": 90, "sleep_gap_seconds": 45,
+    "clock_tolerance_seconds": 3, "sides": ["LONG", "SHORT"],
+    "dual_time_tolerance_seconds": 30, "dual_price_tolerance_fraction": 0.005
+  }
+}
