@@ -22,4 +22,7 @@ def load():
             before={f:init[f] for f in fields},after={f:r['rows'][-1][f] for f in fields}))
     return dict(status='SCENARIO_ONLY',source='SYNTHETIC_REPLAY',input_sha256=PIN,account='ACCOUNT_NOT_VALIDATED',
         FORMULA_PROFILE=grid.PROFILE,official_equivalence='MISMATCH_NOT_VERIFIED',
-        reconciliation='INTERNAL_RECONSTRUCTION_ONLY',actions_reference='EXISTING_A6_PANEL_ONLY',cases=result,**grid.SAFETY)
+        reconciliation='INTERNAL_RECONSTRUCTION_ONLY',actions_reference='EXISTING_A6_PANEL_ONLY',
+        residual_scope='INTERNAL_EVENT_LEDGER_ONLY_NOT_EXTERNAL_RECONCILIATION',
+        market_path_assurance='SPARSE_MARK_SAMPLES_NOT_EXECUTION_PROOF',
+        solvency='UNVERIFIED_NO_MAINTENANCE_MARGIN',cases=result,**grid.SAFETY)
