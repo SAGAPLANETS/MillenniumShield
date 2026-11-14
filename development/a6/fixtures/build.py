@@ -11,9 +11,8 @@ def case(side,mode,loops):
                        instrument='ETH-USDT-SWAP',side=side,currency='USDT',**fields))
         return es[-1]['id']
     def fill(g,leg,q,p,goal='1'):
-        # Each synthetic fill has a corresponding sampled mark. This does NOT
-        # constitute proof of a continuous executable market path.
-        event('PRICE_MARK',price=p)
+        # A synthetic fill is stipulated; sparse PRICE_MARK events do NOT
+        # prove an executable tick path or that a 1020 fill was available.
         f=event('GRID_ORDER_FILLED',order=g+leg,group=g,group_qty=goal,leg=leg,qty=q,price=p)
         event('FEE',fill=f,amount='-1')
     event('BOT_START',initial='100',actual_margin='70',reserved_margin='30',multiplier='1',order_qty='1',price='1000')
