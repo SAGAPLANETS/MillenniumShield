@@ -24,12 +24,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -I -B development/a6/tests/test_grid.py 2>&1 | tee issue8-tests.log
+          python3 -I -B development/a6/tests/test_grid.py 2>&1 | tee "$RUNNER_TEMP/issue8-tests.log"
       - name: Run original-byte replay including localhost HTTP
         shell: bash
         run: |
           set -euo pipefail
-          bash development/a6/replay.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee issue8-replay.log
+          bash development/a6/replay.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"
       - name: Verify output boundary
         shell: bash
         run: |
@@ -42,8 +42,8 @@ jobs:
         with:
           name: issue8-offline-audit-${{ github.run_id }}
           path: |
-            issue8-tests.log
-            issue8-replay.log
+            ${{ runner.temp }}/issue8-tests.log
+            ${{ runner.temp }}/issue8-replay.log
             ${{ runner.temp }}/issue8-evidence/
           retention-days: 30
           if-no-files-found: warn
