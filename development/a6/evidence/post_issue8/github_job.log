@@ -1,0 +1,214 @@
+﻿2026-11-14T21:03:01.4738213Z Current runner version: '2.338.2'
+2026-11-14T21:03:01.4764145Z ##[group]Runner Image Provisioner
+2026-11-14T21:03:01.4765045Z Hosted Compute Agent
+2026-11-14T21:03:01.4765686Z Version: 20261103.629
+2026-11-14T21:03:01.4766335Z Commit: 15dbd9ccb5dbf34fae002b6ed1a2670f52df37bc
+2026-11-14T21:03:01.4767122Z Build Date: 2026-11-03T17:26:59Z
+2026-11-14T21:03:01.4767835Z Worker ID: {a4ed8e16-b402-4e9a-a9c0-437f91b79e7c}
+2026-11-14T21:03:01.4768543Z Region: westus3
+2026-11-14T21:03:01.4769102Z Cloud: Azure
+2026-11-14T21:03:01.4769657Z ##[endgroup]
+2026-11-14T21:03:01.4771262Z ##[group]Operating System
+2026-11-14T21:03:01.4772130Z Ubuntu
+2026-11-14T21:03:01.4772671Z 26.04.1
+2026-11-14T21:03:01.4773163Z LTS
+2026-11-14T21:03:01.4773716Z ##[endgroup]
+2026-11-14T21:03:01.4774344Z ##[group]Runner Image
+2026-11-14T21:03:01.4774971Z Image: ubuntu-26.04
+2026-11-14T21:03:01.4775527Z Version: 20261111.196.1
+2026-11-14T21:03:01.4776820Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261111.196/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-14T21:03:01.4778340Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261111.196
+2026-11-14T21:03:01.4779300Z ##[endgroup]
+2026-11-14T21:03:01.4780381Z ##[group]GITHUB_TOKEN Permissions
+2026-11-14T21:03:01.4783074Z Contents: read
+2026-11-14T21:03:01.4783694Z Metadata: read
+2026-11-14T21:03:01.4784234Z ##[endgroup]
+2026-11-14T21:03:01.4786325Z Secret source: Actions
+2026-11-14T21:03:01.4787224Z Cache mode: write
+2026-11-14T21:03:01.4787963Z Prepare workflow directory
+2026-11-14T21:03:01.5109521Z Prepare all required actions
+2026-11-14T21:03:01.5180332Z Getting action download info
+2026-11-14T21:03:01.8265533Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-14T21:03:01.9607232Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-11-14T21:03:02.2100887Z Complete job name: audit
+2026-11-14T21:03:02.3023766Z ##[group]Run actions/checkout@v4
+2026-11-14T21:03:02.3024652Z with:
+2026-11-14T21:03:02.3025178Z   persist-credentials: false
+2026-11-14T21:03:02.3025917Z   repository: SAGAPLANETS/MillenniumShield-Updates
+2026-11-14T21:03:02.3029961Z   token: ***
+2026-11-14T21:03:02.3030538Z   ssh-strict: true
+2026-11-14T21:03:02.3031062Z   ssh-user: git
+2026-11-14T21:03:02.3031875Z   clean: true
+2026-11-14T21:03:02.3032523Z   sparse-checkout-cone-mode: true
+2026-11-14T21:03:02.3033173Z   fetch-depth: 1
+2026-11-14T21:03:02.3033693Z   fetch-tags: false
+2026-11-14T21:03:02.3034286Z   show-progress: true
+2026-11-14T21:03:02.3034811Z   lfs: false
+2026-11-14T21:03:02.3035346Z   submodules: false
+2026-11-14T21:03:02.3035902Z   set-safe-directory: true
+2026-11-14T21:03:02.3036500Z   allow-unsafe-pr-checkout: false
+2026-11-14T21:03:02.3037345Z ##[endgroup]
+2026-11-14T21:03:02.7174064Z Syncing repository: SAGAPLANETS/MillenniumShield-Updates
+2026-11-14T21:03:02.8256479Z ##[group]Getting Git version info
+2026-11-14T21:03:02.8349111Z Working directory is '/home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates'
+2026-11-14T21:03:02.8354657Z [command]/usr/bin/git version
+2026-11-14T21:03:02.8356616Z git version 2.56.1
+2026-11-14T21:03:02.8363977Z ##[endgroup]
+2026-11-14T21:03:02.8373679Z Temporarily overriding HOME='/home/runner/work/_temp/26ccb447-eadd-4b64-824a-eea2af93035d' before making global git config changes
+2026-11-14T21:03:02.8376661Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-14T21:03:02.8379685Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-14T21:03:02.8385333Z Deleting the contents of '/home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates'
+2026-11-14T21:03:02.8388486Z ##[group]Initializing the repository
+2026-11-14T21:03:02.8390470Z [command]/usr/bin/git init /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-14T21:03:02.8395274Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-14T21:03:02.8403071Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-14T21:03:02.8409230Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-14T21:03:02.8410988Z hint: call:
+2026-11-14T21:03:02.8413181Z hint:
+2026-11-14T21:03:02.8414480Z hint: 	git config --global init.defaultBranch <name>
+2026-11-14T21:03:02.8417627Z hint:
+2026-11-14T21:03:02.8419221Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-14T21:03:02.8422448Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-14T21:03:02.8423834Z hint:
+2026-11-14T21:03:02.8424838Z hint: 	git branch -m <name>
+2026-11-14T21:03:02.8425859Z hint:
+2026-11-14T21:03:02.8427099Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-14T21:03:02.8429028Z Initialized empty Git repository in /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates/.git/
+2026-11-14T21:03:02.8443770Z [command]/usr/bin/git remote add origin https://github.com/SAGAPLANETS/MillenniumShield-Updates
+2026-11-14T21:03:02.8450172Z ##[endgroup]
+2026-11-14T21:03:02.8452376Z ##[group]Disabling automatic garbage collection
+2026-11-14T21:03:02.8454578Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-14T21:03:02.8457673Z ##[endgroup]
+2026-11-14T21:03:02.8459217Z ##[group]Setting up auth
+2026-11-14T21:03:02.8460691Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-14T21:03:02.8476070Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-14T21:03:02.8482038Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-14T21:03:02.8488122Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-14T21:03:02.8595332Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-14T21:03:02.8630781Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-14T21:03:02.8883575Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-14T21:03:02.8917865Z ##[endgroup]
+2026-11-14T21:03:02.8920302Z ##[group]Fetching the repository
+2026-11-14T21:03:02.8929117Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +4b57af702a90f556800ba5e609518ddaab36449c:refs/remotes/pull/9/merge
+2026-11-14T21:03:03.6319213Z From https://github.com/SAGAPLANETS/MillenniumShield-Updates
+2026-11-14T21:03:03.6321856Z  * [new ref]         4b57af702a90f556800ba5e609518ddaab36449c -> pull/9/merge
+2026-11-14T21:03:03.6326140Z ##[endgroup]
+2026-11-14T21:03:03.6327864Z ##[group]Determining the checkout info
+2026-11-14T21:03:03.6330016Z ##[endgroup]
+2026-11-14T21:03:03.6331369Z [command]/usr/bin/git sparse-checkout disable
+2026-11-14T21:03:03.6353179Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-14T21:03:03.6380198Z ##[group]Checking out the ref
+2026-11-14T21:03:03.6384045Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/9/merge
+2026-11-14T21:03:03.6619598Z Note: switching to 'refs/remotes/pull/9/merge'.
+2026-11-14T21:03:03.6621008Z 
+2026-11-14T21:03:03.6626306Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-14T21:03:03.6629048Z changes and commit them, and you can discard any commits you make in this
+2026-11-14T21:03:03.6631655Z state without impacting any branches by switching back to a branch.
+2026-11-14T21:03:03.6633378Z 
+2026-11-14T21:03:03.6634712Z If you want to create a new branch to retain commits you create, you may
+2026-11-14T21:03:03.6637458Z do so (now or later) by using -c with the switch command. Example:
+2026-11-14T21:03:03.6638922Z 
+2026-11-14T21:03:03.6639915Z   git switch -c <new-branch-name>
+2026-11-14T21:03:03.6641092Z 
+2026-11-14T21:03:03.6642425Z Or undo this operation with:
+2026-11-14T21:03:03.6643988Z 
+2026-11-14T21:03:03.6645236Z   git switch -
+2026-11-14T21:03:03.6646339Z 
+2026-11-14T21:03:03.6647584Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-14T21:03:03.6649220Z 
+2026-11-14T21:03:03.6650998Z HEAD is now at 4b57af7 Merge 019b291b4231d4be26c67ba3e35325852562c591 into 37698752180ead971568338cdcb3fbee914b06da
+2026-11-14T21:03:03.6662428Z ##[endgroup]
+2026-11-14T21:03:03.6695526Z [command]/usr/bin/git log -1 --format=%H
+2026-11-14T21:03:03.6718781Z 4b57af702a90f556800ba5e609518ddaab36449c
+2026-11-14T21:03:03.6727701Z ##[group]Removing auth
+2026-11-14T21:03:03.6732293Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-14T21:03:03.6766475Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-14T21:03:03.7002443Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-14T21:03:03.7022960Z http.https://github.com/.extraheader
+2026-11-14T21:03:03.7032255Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-14T21:03:03.7063647Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-14T21:03:03.7291263Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-14T21:03:03.7322375Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-14T21:03:03.7537002Z ##[endgroup]
+2026-11-14T21:03:03.7800715Z ##[group]Run test "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = "dev/a6-attribution-hardening-20261115"
+2026-11-14T21:03:03.7802671Z [36;1mtest "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = "dev/a6-attribution-hardening-20261115"[0m
+2026-11-14T21:03:03.7804038Z [36;1mgit status --porcelain[0m
+2026-11-14T21:03:03.7804995Z [36;1mpython3 -V[0m
+2026-11-14T21:03:03.7848126Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-14T21:03:03.7849255Z ##[endgroup]
+2026-11-14T21:03:03.8101316Z Python 3.14.4
+2026-11-14T21:03:03.8177420Z ##[group]Run set -euo pipefail
+2026-11-14T21:03:03.8178432Z [36;1mset -euo pipefail[0m
+2026-11-14T21:03:03.8179726Z [36;1mpython3 -I -B development/a6/tests/test_grid.py 2>&1 | tee "$RUNNER_TEMP/issue8-tests.log"[0m
+2026-11-14T21:03:03.8218328Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-14T21:03:03.8219461Z ##[endgroup]
+2026-11-14T21:03:03.9337861Z test_completed_group_cannot_be_reopened (__main__.Grid.test_completed_group_cannot_be_reopened) ... ok
+2026-11-14T21:03:03.9557951Z test_component_buckets_and_assurance (__main__.Grid.test_component_buckets_and_assurance) ... ok
+2026-11-14T21:03:03.9564366Z test_cumulative_profit_withdrawal_cannot_be_replayed (__main__.Grid.test_cumulative_profit_withdrawal_cannot_be_replayed) ... ok
+2026-11-14T21:03:03.9628904Z test_direction_and_capital (__main__.Grid.test_direction_and_capital) ... ok
+2026-11-14T21:03:03.9852588Z test_every_step_independent_equity (__main__.Grid.test_every_step_independent_equity) ... ok
+2026-11-14T21:03:03.9856848Z test_margin_reduction_negative_equity_is_blocked (__main__.Grid.test_margin_reduction_negative_equity_is_blocked) ... ok
+2026-11-14T21:03:03.9874273Z test_negative_inputs (__main__.Grid.test_negative_inputs) ... ok
+2026-11-14T21:03:03.9895975Z test_partial_and_resize_without_fill (__main__.Grid.test_partial_and_resize_without_fill) ... ok
+2026-11-14T21:03:03.9910377Z test_reduction_and_withdrawal_not_profit (__main__.Grid.test_reduction_and_withdrawal_not_profit) ... ok
+2026-11-14T21:03:03.9919451Z test_snapshot_and_sha (__main__.Grid.test_snapshot_and_sha) ... ok
+2026-11-14T21:03:03.9921443Z 
+2026-11-14T21:03:03.9923165Z ----------------------------------------------------------------------
+2026-11-14T21:03:03.9925823Z Ran 10 tests in 0.059s
+2026-11-14T21:03:03.9927451Z 
+2026-11-14T21:03:03.9928540Z OK
+2026-11-14T21:03:04.0093796Z ##[group]Run set -euo pipefail
+2026-11-14T21:03:04.0094790Z [36;1mset -euo pipefail[0m
+2026-11-14T21:03:04.0096173Z [36;1mbash development/a6/replay_post_issue8.sh "$RUNNER_TEMP/issue8-evidence" 2>&1 | tee "$RUNNER_TEMP/issue8-replay.log"[0m
+2026-11-14T21:03:04.0138619Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-14T21:03:04.0139748Z ##[endgroup]
+2026-11-14T21:03:11.5152542Z ##[group]Run set -euo pipefail
+2026-11-14T21:03:11.5153052Z [36;1mset -euo pipefail[0m
+2026-11-14T21:03:11.5153626Z [36;1mgrep -q ACCOUNT_NOT_VALIDATED "$RUNNER_TEMP/issue8-evidence/coexist.http"[0m
+2026-11-14T21:03:11.5154268Z [36;1mtest "$(cat "$RUNNER_TEMP/issue8-evidence/optimization.exit")" = 0[0m
+2026-11-14T21:03:11.5154809Z [36;1mtest "$(git status --porcelain | wc -l)" -eq 0[0m
+2026-11-14T21:03:11.5186986Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-14T21:03:11.5187488Z ##[endgroup]
+2026-11-14T21:03:11.5525746Z ##[group]Run actions/upload-artifact@v4
+2026-11-14T21:03:11.5526163Z with:
+2026-11-14T21:03:11.5526522Z   name: issue8-offline-audit-43640699737
+2026-11-14T21:03:11.5527281Z   path: /home/runner/work/_temp/issue8-tests.log
+/home/runner/work/_temp/issue8-replay.log
+/home/runner/work/_temp/issue8-evidence/
+
+2026-11-14T21:03:11.5527929Z   retention-days: 30
+2026-11-14T21:03:11.5528264Z   if-no-files-found: warn
+2026-11-14T21:03:11.5528618Z   compression-level: 6
+2026-11-14T21:03:11.5528949Z   overwrite: false
+2026-11-14T21:03:11.5529287Z   include-hidden-files: false
+2026-11-14T21:03:11.5529662Z ##[endgroup]
+2026-11-14T21:03:11.7323100Z (node:2203) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-14T21:03:11.7356478Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-14T21:03:11.9559263Z Multiple search paths detected. Calculating the least common ancestor of all paths
+2026-11-14T21:03:11.9561864Z The least common ancestor is /home/runner/work/_temp. This will be the root directory of the artifact
+2026-11-14T21:03:11.9562916Z With the provided path, there will be 70 files uploaded
+2026-11-14T21:03:11.9563883Z Artifact name is valid!
+2026-11-14T21:03:11.9564479Z Root directory input is valid!
+2026-11-14T21:03:12.2215557Z Beginning upload of artifact content to blob storage
+2026-11-14T21:03:12.4004739Z (node:2203) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-14T21:03:12.9250786Z Uploaded bytes 881642
+2026-11-14T21:03:12.9836674Z Finished uploading artifact content to blob storage!
+2026-11-14T21:03:12.9837906Z SHA256 digest of uploaded artifact zip is 1f2540433130679dcf12314c04c005b98e0a1e6c072a038ead5aecd36ed30248
+2026-11-14T21:03:12.9849609Z Finalizing artifact upload
+2026-11-14T21:03:13.3667628Z Artifact issue8-offline-audit-43640699737.zip successfully finalized. Artifact ID 14130764895
+2026-11-14T21:03:13.3669205Z Artifact issue8-offline-audit-43640699737 has been successfully uploaded! Final size is 881642 bytes. Artifact ID is 14130764895
+2026-11-14T21:03:13.3670959Z Artifact download URL: https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43640699737/artifacts/14130764895
+2026-11-14T21:03:13.3886666Z Post job cleanup.
+2026-11-14T21:03:13.4790429Z [command]/usr/bin/git version
+2026-11-14T21:03:13.4906106Z git version 2.56.1
+2026-11-14T21:03:13.5013913Z Temporarily overriding HOME='/home/runner/work/_temp/539d6ab6-33de-4201-88b4-8aee8209d9e4' before making global git config changes
+2026-11-14T21:03:13.5015671Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-14T21:03:13.5017004Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-14T21:03:13.5019381Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-14T21:03:13.5101093Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-14T21:03:13.5471889Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-14T21:03:13.5533529Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-14T21:03:13.6122729Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-14T21:03:13.6193203Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-14T21:03:13.6693609Z Cleaning up orphan processes
+2026-11-14T21:03:13.7025079Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

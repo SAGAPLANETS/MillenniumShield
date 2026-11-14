@@ -1,0 +1,12 @@
+1f2540433130679dcf12314c04c005b98e0a1e6c072a038ead5aecd36ed30248  /tmp/post8-ci.zip
+No errors detected in compressed data of /tmp/post8-ci.zip.
+test_bad_fills (__main__.Tests.test_bad_fills) ... ok
+test_bad_source_and_order (__main__.Tests.test_bad_source_and_order) ... ok
+test_blocked (__main__.Tests.test_blocked) ... ok
+test_observations (__main__.Tests.test_observations) ... ok
+test_synthetic_objective (__main__.Tests.test_synthetic_objective) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.004s
+
+OK

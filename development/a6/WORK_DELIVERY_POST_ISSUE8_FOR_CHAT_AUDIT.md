@@ -8,7 +8,7 @@
 | B 真实优化 | BLOCKED_MISSING_MARKET_OR_FILL_DATA；真实最优 NOT_IDENTIFIED，不输出真实日收益或预测日配对。 |
 | B 条件模型 | PASS：六档条件敏感性、按 UTC 日汇总已完成配对、分开毛利/费/资金费/期末浮盈亏/净权益变化/不利敞口；合成排序先应用配对次数、最低单次净收益与风险上限，再最大化净日配对收益合计。合成赢家 27 只用于验证算法。 |
 | C 本机实际执行 | PASS：新增 5/5、继承账本 10/10、验证 6/6、localhost 7/7；S1/W8/A6 联动另实跑，首页/API/CSS 200，子进程退出 0。 |
-| C 完整 checkout GitHub CI | 以本交付提交的 Actions 记录为准；既有 CI 不是本轮 CI。 |
+| C 完整 checkout GitHub CI | PASS：源码与本机证据提交 `019b291b4231d4be26c67ba3e35325852562c591`，GitHub [Run 43640699737](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43640699737)，Job 132587415447，Artifact 14130764895，完整 checkout、回放与上传成功。本证据回执提交不改运行源码。下载 ZIP 校验 SHA256 `1f2540433130679dcf12314c04c005b98e0a1e6c072a038ead5aecd36ed30248`；[原始 job 日志](evidence/post_issue8/github_job.log)。 |
 | 真实账户、市场、清算、发布 | BLOCKED / NOT_TESTED。0 市场 GET、0 交易。 |
 
 敏感性假设：卖价1915、等量、双边各0.02%，每单位净收益为 Δ−0.0002×(3830−Δ)，Δ=230/格数。若假设25格完成20次，25/27/28/30/33/35格严格超越需21/22/23/25/28/30次。若基准完成 N 次，阈值 floor(N×基准单次净收益/候选单次净收益)+1；比率见机器输出。未以两轮口述拟合费率、数量或收益。
