@@ -51,6 +51,7 @@ def _calculate(d,digest):
     cfg=1;sign=1 if side=='LONG' else -1
     groups={};fills={};orders={};fee_seen=set();seen=set();rows=[]
     fees=funding=invest=add=reduce=withdraw=ZERO
+    late_fee_ids=[]
     last=None;revision='INITIAL';mark_at=None
     for i,e in enumerate(events):
         event=e['type'];extra=set(e)-COMMON
@@ -89,6 +90,7 @@ def _calculate(d,digest):
             fill=e['fill'];require(fill in fills and fill not in fee_seen,'FEE_FILL_LINK')
             val=num(e['amount']);require(val<=0,'FEE_SIGN')
             fees+=val;fills[fill]['fees']+=val;fee_seen.add(fill)
+            if fills[fill]['closed']==fills[fill]['goal']:late_fee_ids.append(eid)
         elif event=='FUNDING':funding+=num(e['amount'])
         elif event=='ADD_STRATEGY_INVESTMENT':
             val=num(e['amount'],True);a=num(e['actual_margin_delta']);r=num(e['reserved_margin_delta'])
@@ -104,19 +106,33 @@ def _calculate(d,digest):
         realized=sum((g['gross'] for g in groups.values()),ZERO)
         complete=[g for g in groups.values() if g['closed']==g['goal']]
         grid=sum((g['gross']+g['fees'] for g in complete),ZERO)
-        require(withdraw<=max(grid,ZERO) or event!='WITHDRAW_GRID_PROFIT','WITHDRAW_EXCEEDS_GRID_PROFIT')
+        # Separate buckets; this is NOT an independent exchange-ledger reconciliation.
+        require(withdraw<=max(grid,ZERO),'WITHDRAW_EXCEEDS_GRID_PROFIT')
+        unpaired_realized=sum((g['gross'] for g in groups.values() if g['closed']!=g['goal']),ZERO)
+        unpaired_fees=sum((g['fees'] for g in groups.values() if g['closed']!=g['goal']),ZERO)
+        completed_realized=sum((g['gross'] for g in complete),ZERO)
+        completed_fees=sum((g['fees'] for g in complete),ZERO)
+        require(completed_realized+unpaired_realized==realized,'REALIZED_BUCKET_MISMATCH')
+        require(completed_fees+unpaired_fees==fees,'FEE_BUCKET_MISMATCH')
         upnl=(mark*qty-cost)*mult*sign
         total=realized+upnl+funding+fees
+        unpaired=unpaired_realized+unpaired_fees+upnl+funding
+        residual=total-(grid+unpaired)
+        require(residual==ZERO,'UNATTRIBUTED_PNL_RESIDUAL_ERROR')
         flows=initial+invest+add-reduce-withdraw
         equity=flows+total
+        if event in ('REDUCE_MARGIN','WITHDRAW_GRID_PROFIT'):
+            require(equity>ZERO,'NEGATIVE_SCENARIO_EQUITY_OR_MARGIN_BREACH')
         if 'equity_snapshot' in e:
             require(num(e['equity_snapshot'])==equity,'EQUITY_SNAPSHOT_MISMATCH')
-        unpaired=total-grid
-        require(total==grid+unpaired,'PNL_IDENTITY')
         exposure=qty*mark*mult
         rows.append(dict(event_id=eid,event=event,at=e['at'],mark_at=mark_at,mark=mark,returned_to_anchor=mark==anchor,
             total_pnl=total,completed_grid_profit=grid,unpaired_pnl=unpaired,open_position_unrealized_pnl=upnl,
-            realized_gross=realized,funding=funding,fees=fees,unattributed_residual=ZERO,
+            realized_gross=realized,funding=funding,fees=fees,unattributed_residual=residual,
+            unpaired_realized_gross=unpaired_realized,unpaired_fees=unpaired_fees,
+            completed_realized_gross=completed_realized,completed_fees=completed_fees,
+            incomplete_fee_fills=len(set(fills)-fee_seen),late_fee_revisions=len(late_fee_ids),
+            solvency='UNVERIFIED_NO_MAINTENANCE_MARGIN',
             open_position_qty=qty,weighted_cost=round(cost/qty,8) if qty else None,
             completed_groups=len(complete),net_external_flows=flows,scenario_equity=equity,initial_investment=initial,
             strategy_additions=invest,margin_additions=add,margin_reductions=reduce,withdrawals=withdraw,
@@ -127,6 +143,8 @@ def _calculate(d,digest):
             snapshot_match='FIXTURE_MATCH_ONLY' if 'equity_snapshot' in e else 'NOT_PROVIDED'))
     result=dict(schema='A6_GRID_RECONCILIATION_V1',FORMULA_PROFILE=PROFILE,status='SCENARIO_ONLY',
           reconciliation='INTERNAL_RECONSTRUCTION_ONLY',official_equivalence='MISMATCH_NOT_VERIFIED',
+          residual_scope='INTERNAL_EVENT_LEDGER_ONLY_NOT_EXTERNAL_RECONCILIATION',
+          market_path_assurance='SPARSE_MARK_SAMPLES_NOT_EXECUTION_PROOF',
           as_of=d['as_of'],source=d['source'],input_sha256=digest,instrument=symbol,side=side,
           account='ACCOUNT_NOT_VALIDATED',actual_liquidation_price='UNAVAILABLE',
           fills_without_explicit_fee=len(set(fills)-fee_seen),anchor=anchor,rows=rows,**SAFETY)
