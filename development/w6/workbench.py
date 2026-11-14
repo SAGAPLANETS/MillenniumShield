@@ -18,6 +18,14 @@ def table(headers,rows):
     return '<div class="scroll"><table><thead><tr>'+''.join(f'<th scope="col">{esc(h)}</th>' for h in headers)+'</tr></thead><tbody>'+''.join('<tr>'+''.join(f'<td>{esc(v)}</td>' for v in row)+'</tr>' for row in rows)+'</tbody></table></div>'
 def section(key,title,panel,content):
     return f'<section id="{key}"><h2>{title}</h2><p class="state">{esc(panel["status"])} · {esc(panel.get("freshness","UNKNOWN"))} · {esc(panel.get("reason",""))}</p>{content}</section>'
+def grid_panel(g):
+    body='<p>ACCOUNT_NOT_VALIDATED · 仅演练；追加保证金不改仓位，增加策略投资须以后续实际成交才改变风险。返航不保证解套。</p>'
+    if g.get('cases'):
+        body+='<p>模拟价格 1000 → 950 → 1000（USDT）。单边逆行会加大未平仓损失；实际保证金和强平价不可用。五动作仍只参考上方冻结 A6 场景。</p>'
+        body+=table(('情景','时间 UTC','配对净利','未配对','总收益','Funding','手续费','仓位前→后','投入前→后','场景名义前→后','预留缓冲前→后','名义/权益前→后'),
+         [(r['case'],r['as_of'],r['after']['completed_grid_profit'],r['after']['unpaired_pnl'],r['after']['total_pnl'],
+          r['after']['funding'],r['after']['fees'],*[r['before'][k]+' → '+r['after'][k] for k in ('open_position_qty','net_external_flows','scenario_notional','allocated_extra_buffer','scenario_notional_over_equity')]) for r in g['cases']])
+    return f'<article id="a6-grid"><h2>A6 · 网格收益归因</h2><p class="state">{esc(g["status"])}</p>{body}</article>'
 def render(d):
     w,s,a=(d[k] for k in ('w8','s1','a6'))
     t1=table(('市场','Trade','Mark'),[(k,v['TRADE'] or '未验证',v['MARK'] or '未验证') for k,v in s['streams'].items()])
@@ -39,8 +47,9 @@ def render(d):
       '<header><p>AEGIS / W6 · 本机研究候选</p><h1>千禧年之盾</h1><p>统一只读工作台。演练与历史证据不能证明实时监控、可靠预测或交易资格。</p>'
       '<nav><a href="#s1">监测与告警</a><a href="#w8">五期限天气</a><a href="#a6">网格风险</a><a href="/api/status">状态 JSON</a></nav></header>'
       +section('s1','S1 · BTC / ETH 一分钟监测',s,t1)+section('w8','W8 · 五期限天气',w,t2)+section('a6','A6 · 网格生命周期风控',a,t3)
+      +(grid_panel(d['a6_grid']) if d.get('a6_grid') else '')
       +'<footer>PIT_VALID=0 · PREDICTIVE_EDGE=INSUFFICIENT_EVIDENCE · FORMAL_TRADE_PERMISSION=DENY · AUTO_TRADE=PROHIBITED<br>全球宏观与真实账户未验证。刷新仅重读本机证据。若证据缺失或校验失败，请核对输入目录、哈希与来源，不以旧证据替代实时数据。</footer></main></body></html>')
-def handler(root, runtime_root=None):
+def handler(root, runtime_root=None, grid_enabled=False):
     class Handler(BaseHTTPRequestHandler):
         server_version='W6-Readonly'
         def log_message(self,*args):pass
@@ -68,6 +77,13 @@ def handler(root, runtime_root=None):
                     else:d['s1']=e.snapshot(None)['s1']|dict(reason='RUNTIME_STATE_MISSING')
                 except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
                     d['s1']=e.snapshot(None)['s1']|dict(status='BLOCKED',reason='RUNTIME_EVIDENCE_INVALID')
+            grid=dict(status='NO_DATA',account='ACCOUNT_NOT_VALIDATED',cases=[])
+            if grid_enabled:
+                try:
+                    grid=module('grid_view',HERE.parent/'a6/view.py').load()
+                except (OSError,ValueError,TypeError,KeyError,ArithmeticError):
+                    grid.update(status='BLOCKED',reason='GRID_EVIDENCE_INVALID')
+            d['a6_grid']=grid
             if self.path=='/api/status':return self.send(200,e.dump(d),'application/json; charset=utf-8')
             return self.send(200,render(d).encode(),'text/html; charset=utf-8')
         def reject(self):self.send(405,b'READ_ONLY')
@@ -77,11 +93,12 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--input',type=Path,help='证据目录；省略时显示 NO_DATA')
     p.add_argument('--s1-runtime',type=Path,help='独立 S1 运行证据目录（只读）')
+    p.add_argument('--grid-demo',action='store_true',help='显式加载固定合成返航情景')
     p.add_argument('--host',choices=['127.0.0.1'],default='127.0.0.1')
     p.add_argument('--port',type=int,default=8766)
     a=p.parse_args()
     try:
-        with HTTPServer((a.host,a.port),handler(a.input,a.s1_runtime.absolute() if a.s1_runtime else None)) as h:
+        with HTTPServer((a.host,a.port),handler(a.input,a.s1_runtime.absolute() if a.s1_runtime else None,a.grid_demo)) as h:
             print(f'只读工作台 http://127.0.0.1:{h.server_port}',flush=True)
             h.serve_forever()
     except KeyboardInterrupt:return 0

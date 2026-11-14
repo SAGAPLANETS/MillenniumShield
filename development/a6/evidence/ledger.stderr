@@ -1,0 +1,11 @@
+test_direction_and_capital (__main__.Grid.test_direction_and_capital) ... ok
+test_every_step_independent_equity (__main__.Grid.test_every_step_independent_equity) ... ok
+test_negative_inputs (__main__.Grid.test_negative_inputs) ... ok
+test_partial_and_resize_without_fill (__main__.Grid.test_partial_and_resize_without_fill) ... ok
+test_reduction_and_withdrawal_not_profit (__main__.Grid.test_reduction_and_withdrawal_not_profit) ... ok
+test_snapshot_and_sha (__main__.Grid.test_snapshot_and_sha) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.025s
+
+OK
