@@ -1,11 +1,11 @@
-name: Act 1 Step 03 macro collector offline audit
+name: Act 1 Step 03 remediation offline audit
 on:
   push:
     branches: [dev/act1-step03-macro-collectors]
     paths:
       - 'development/bus/*.py'
       - 'development/collectors/*.py'
-      - 'development/collectors/replay_step03.sh'
+      - 'development/collectors/replay_step03_remediation.sh'
       - '.github/workflows/act1-step03.yml'
 permissions:
   contents: read
@@ -26,11 +26,11 @@ jobs:
         run: |
           test "$GITHUB_REF_NAME" = dev/act1-step03-macro-collectors
           git rev-parse HEAD
-          bash development/collectors/replay_step03.sh "$RUNNER_TEMP/act1-step03"
+          bash development/collectors/replay_step03_remediation.sh "$RUNNER_TEMP/act1-step03"
       - name: Upload original evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: act1-step03-${{ github.run_id }}
+          name: act1-step03-remediation-${{ github.run_id }}
           path: ${{ runner.temp }}/act1-step03/
           retention-days: 30

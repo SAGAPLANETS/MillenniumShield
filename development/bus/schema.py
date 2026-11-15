@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from functools import lru_cache
 
-VERSION = 3
+VERSION = 4
 APP_ID = 0x4D534255
 SOURCES = ('REAL_OBSERVED_UNVERIFIED','RESEARCH_IMPORT_UNVERIFIED','SYNTHETIC_REPLAY')
 TIME = ('event_time','first_published_at','system_received_at')
@@ -113,6 +113,31 @@ MIGRATIONS[3]=tuple(V3)
 TABLES.update(V3_FIELDS)
 SCOPE.update(macro_events=('provider','series','period','kind','unit'),
              macro_source_checks=('provider','feed'))
+
+
+# Step 03 remediation: additive; V1–V3 DDL remains byte-for-byte frozen.
+V4_FIELDS = {
+    'supplemental_observations': dict(provider='TEXT', kind='TEXT', subject='TEXT',
+        window_start_at='TEXT', window_end_at='TEXT', scope_json='TEXT', metrics_json='TEXT'),
+    'history_coverage': dict(exchange='TEXT', instrument='TEXT', series='TEXT',
+        window_start_at='TEXT', window_end_at='TEXT', coverage_json='TEXT'),
+}
+V4 = []
+for name, fields in V4_FIELDS.items():
+    cols=', '.join(f'{k} {typ} NOT NULL' for k,typ in fields.items())
+    V4.append(f"""CREATE TABLE {name}(
+        id INTEGER PRIMARY KEY, record_key TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1),
+        raw_id INTEGER NOT NULL REFERENCES raw_payloads(id), source_type TEXT NOT NULL,
+        event_time TEXT NOT NULL, first_published_at TEXT, system_received_at TEXT NOT NULL,
+        {cols}, UNIQUE(record_key,revision)
+    ) STRICT""")
+    for op in ('UPDATE','DELETE'):
+        V4.append(f"""CREATE TRIGGER {name}_no_{op.lower()} BEFORE {op} ON {name}
+                       BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END""")
+MIGRATIONS[4]=tuple(V4)
+TABLES.update(V4_FIELDS)
+SCOPE.update(supplemental_observations=('provider','kind','subject','window_start_at','window_end_at','scope_json'),
+             history_coverage=('exchange','instrument','series','window_start_at','window_end_at'))
 
 
 def digest(raw):
@@ -397,6 +422,14 @@ class Writer:
                   and fields['result'] in ('OK','ERROR','UNAVAILABLE')
                   and (fields['last_success_at'] is None or fields['last_success_at']<=event),
                   'MACRO_SOURCE_CHECK_CONTRACT')
+        elif table=='supplemental_observations':
+            check(fields['provider']==raw['source'] and fields['kind'] in
+                  ('LIQUIDATION_SUMMARY','ETF_NET_FLOW','STABLECOIN_SUPPLY_CHANGE')
+                  and fields['window_start_at']<fields['window_end_at']==event<=received
+                  and (published is None or event<=published),'SUPPLEMENTAL_CLOCK_OR_SCOPE')
+        elif table=='history_coverage':
+            check(fields['exchange']==raw['source'] and fields['window_start_at']<fields['window_end_at']
+                  <=event==received,'COVERAGE_CLOCK_OR_SCOPE')
         elif table=='track_heartbeats':
             check(fields['market_state'] in ('OPEN','CLOSED','UNKNOWN') and fields['health'] in ('OK','ERROR','UNAVAILABLE')
                   and 1<=fields['ttl_seconds']<=604800 and event<=received
