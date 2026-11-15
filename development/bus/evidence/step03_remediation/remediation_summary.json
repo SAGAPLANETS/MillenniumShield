@@ -1,0 +1,31 @@
+{
+  "integrity": "ok",
+  "schema_sha256": "e17b6d79ccf5360ce61a9f40e48f90a01ae0da85f9bd66f729b46c14cdc4b697",
+  "ddl": {
+    "1": "2265359b9aec344ee6e08b9e89ba7f7f885e362a617248028d02b76e92e67a7d",
+    "2": "0b4f8fc9bacd9c7b33962e1f61810a980ce29116eeba292972608ef071841fef",
+    "3": "e9b75d0ff6a23931c7ba7bd77071780096b69bf497d76c92dbcf8779c377f841",
+    "4": "0429017aeb2c2b62a69bc0d676e55ff0428598b10791e75b70b8a7b27d9266f7"
+  },
+  "coverage": {
+    "state": "COMPLETE",
+    "window_start_at": "2026-08-26T04:00:00.000000+00:00",
+    "window_end_at": "2026-09-01T12:00:00.000000+00:00",
+    "integer_points": 152,
+    "missing_at": [],
+    "errors": [],
+    "receipts": [
+      1,
+      2
+    ],
+    "funding_schedule_complete": null
+  },
+  "live_gets": 0,
+  "source": "SYNTHETIC_REPLAY",
+  "raw_sha256": [
+    "4787f93fd96737fcaa5a4f2b4015f0dd304ba73e7aed37b0f7a40b81eb682001",
+    "6d16ff529144960b7036eb04dbdc40a8dd3f3dff55e6387b368d3b28746f677f",
+    "4787f93fd96737fcaa5a4f2b4015f0dd304ba73e7aed37b0f7a40b81eb682001",
+    "6d16ff529144960b7036eb04dbdc40a8dd3f3dff55e6387b368d3b28746f677f"
+  ]
+}

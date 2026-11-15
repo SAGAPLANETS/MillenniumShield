@@ -1,0 +1,16 @@
+test_152_closed_bars_cross_page_and_replay_idempotence (__main__.Tests.test_152_closed_bars_cross_page_and_replay_idempotence) ... ok
+test_300_bar_response_and_unclosed_or_missing_candle (__main__.Tests.test_300_bar_response_and_unclosed_or_missing_candle) ... ok
+test_actual_funding_retains_irregular_settlement_clock_and_gap (__main__.Tests.test_actual_funding_retains_irregular_settlement_clock_and_gap) ... ok
+test_causal_null_publication_real_as_received_and_research_never_backdated (__main__.Tests.test_causal_null_publication_real_as_received_and_research_never_backdated) ... ok
+test_etf_and_30d_supply_revisions (__main__.Tests.test_etf_and_30d_supply_revisions) ... ok
+test_invalid_receipt_missing_time_mismatch_and_clock_reversal (__main__.Tests.test_invalid_receipt_missing_time_mismatch_and_clock_reversal) ... ok
+test_liquidations_coverage_and_shares (__main__.Tests.test_liquidations_coverage_and_shares) ... ok
+test_nonexclusive_oi_funding_cursor_and_request_budget (__main__.Tests.test_nonexclusive_oi_funding_cursor_and_request_budget) ... ok
+test_oi_history_is_not_snapshot_and_48_hour_gap (__main__.Tests.test_oi_history_is_not_snapshot_and_48_hour_gap) ... ok
+test_v3_v4_upgrade_failed_transaction_and_reopen (__main__.Tests.test_v3_v4_upgrade_failed_transaction_and_reopen) ... ok
+test_w3_window_all_existing_intervals_and_assets (__main__.Tests.test_w3_window_all_existing_intervals_and_assets) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 1.026s
+
+OK
