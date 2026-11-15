@@ -1,4 +1,4 @@
-name: Act 1 Step 03 remediation offline audit
+name: Act 1 Step 03 causal remediation offline audit
 on:
   push:
     branches: [dev/act1-step03-macro-collectors]
@@ -31,6 +31,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: act1-step03-remediation-${{ github.run_id }}
+          name: act1-step03-causal-${{ github.run_id }}
           path: ${{ runner.temp }}/act1-step03/
           retention-days: 30

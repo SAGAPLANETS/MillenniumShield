@@ -35,6 +35,7 @@ cp development/collectors/{crypto_collector.py,macro_collector.py,test_macro_col
 cmp development/collectors/macro_collector.py <(git show "$v3:development/collectors/macro_collector.py")
 cmp development/collectors/test_macro_collector.py <(git show "$v3:development/collectors/test_macro_collector.py")
 code=0
+STEP03_CAUSAL_EVIDENCE="$out" run causal_bridge python3 -I -B development/collectors/test_step03_causal.py || code=1
 STEP03_REMEDIATION_EVIDENCE="$out" run remediation python3 -I -B development/collectors/test_step03_remediation.py || code=1
 STEP03_EVIDENCE="$out" run macro_exact_v3 python3 -I -B "$stage/v3/development/collectors/test_macro_collector.py" || code=1
 mapfile -t macro_cases < <(sed -n 's/^    def \(test_[a-z0-9_]*\)(self):$/Tests.\1/p' development/collectors/test_macro_collector.py | grep -v '^Tests.test_v2_v3_failed_migration_rolls_back$')
