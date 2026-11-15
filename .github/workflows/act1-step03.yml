@@ -1,0 +1,36 @@
+name: Act 1 Step 03 macro collector offline audit
+on:
+  push:
+    branches: [dev/act1-step03-macro-collectors]
+    paths:
+      - 'development/bus/*.py'
+      - 'development/collectors/*.py'
+      - 'development/collectors/replay_step03.sh'
+      - '.github/workflows/act1-step03.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run macro, frozen crypto and inherited suites
+        shell: bash
+        run: |
+          test "$GITHUB_REF_NAME" = dev/act1-step03-macro-collectors
+          git rev-parse HEAD
+          bash development/collectors/replay_step03.sh "$RUNNER_TEMP/act1-step03"
+      - name: Upload original evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: act1-step03-${{ github.run_id }}
+          path: ${{ runner.temp }}/act1-step03/
+          retention-days: 30

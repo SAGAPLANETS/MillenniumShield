@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from functools import lru_cache
 
-VERSION = 2
+VERSION = 3
 APP_ID = 0x4D534255
 SOURCES = ('REAL_OBSERVED_UNVERIFIED','RESEARCH_IMPORT_UNVERIFIED','SYNTHETIC_REPLAY')
 TIME = ('event_time','first_published_at','system_received_at')
@@ -87,6 +87,32 @@ TABLES.update(EXT)
 SCOPE.update(market_snapshots=('exchange','instrument','price_basis','event_time'),
              collection_scans=('exchange','instrument','interval'),
              collection_gaps=('exchange','instrument','interval','gap_open_at','gap_end_at','event_time'))
+
+
+# Step 03: independent macro observation and transport contracts.
+V3_FIELDS = {
+    'macro_events': dict(provider='TEXT', series='TEXT', period='TEXT', kind='TEXT',
+                         scheduled_at='TEXT', value='TEXT', unit='TEXT'),
+    'macro_source_checks': dict(provider='TEXT', feed='TEXT', result='TEXT', last_success_at='TEXT'),
+}
+V3 = []
+for name,fields in V3_FIELDS.items():
+    cols=', '.join(f'{k} {typ}'+('' if k in OPTIONAL else ' NOT NULL') for k,typ in fields.items())
+    V3.append(f"""CREATE TABLE {name}(
+        id INTEGER PRIMARY KEY, record_key TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1),
+        raw_id INTEGER NOT NULL REFERENCES raw_payloads(id), source_type TEXT NOT NULL,
+        event_time TEXT NOT NULL, first_published_at TEXT, system_received_at TEXT NOT NULL,
+        {cols}, UNIQUE(record_key,revision)
+    ) STRICT""")
+    for op in ('UPDATE','DELETE'):
+        V3.append(f"""CREATE TRIGGER {name}_no_{op.lower()} BEFORE {op} ON {name}
+                       BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END""")
+V3.append('CREATE INDEX macro_checks_at ON macro_source_checks(record_key,system_received_at,revision)')
+V3.append('CREATE INDEX macro_events_at ON macro_events(series,period,system_received_at,revision)')
+MIGRATIONS[3]=tuple(V3)
+TABLES.update(V3_FIELDS)
+SCOPE.update(macro_events=('provider','series','period','kind','unit'),
+             macro_source_checks=('provider','feed'))
 
 
 def digest(raw):
@@ -351,6 +377,26 @@ class Writer:
                 check(fields['unit'] is not None and event<=received and
                       (fields['kind']!='ACTUAL' or fields['scheduled_at'] is None or fields['scheduled_at']<=event),
                       'MACRO_VALUE_CLOCK')
+        elif table=='macro_events':
+            kind=fields['kind']
+            schedule=fields['scheduled_at']
+            check(fields['provider']==raw['source'] and schedule and event<=received
+                  and kind in ('SCHEDULE','EXPECTED','ACTUAL'),'MACRO_EVENT_CONTRACT')
+            if kind=='SCHEDULE':
+                check(fields['value'] is None and fields['unit'] is None,'SCHEDULE_ONLY')
+            else:
+                check(fields['unit'] is not None,'MACRO_MEASURE_UNIT')
+                number(fields['value'])
+                if kind=='ACTUAL':
+                    check(schedule<=event and (published is None or schedule<=published),
+                          'ACTUAL_BEFORE_SCHEDULE')
+                else:
+                    check(event<=received<schedule,'CONSENSUS_AFTER_SCHEDULE')
+        elif table=='macro_source_checks':
+            check(fields['provider']==raw['source'] and event==received
+                  and fields['result'] in ('OK','ERROR','UNAVAILABLE')
+                  and (fields['last_success_at'] is None or fields['last_success_at']<=event),
+                  'MACRO_SOURCE_CHECK_CONTRACT')
         elif table=='track_heartbeats':
             check(fields['market_state'] in ('OPEN','CLOSED','UNKNOWN') and fields['health'] in ('OK','ERROR','UNAVAILABLE')
                   and 1<=fields['ttl_seconds']<=604800 and event<=received
