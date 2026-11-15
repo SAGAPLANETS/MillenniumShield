@@ -1,0 +1,15 @@
+PATCH /api/trade HTTP/1.1
+Host: 127.0.0.1:32915
+Accept-Encoding: identity
+
+HTTP/1.0 405 Method Not Allowed
+Server: W6-Readonly Python/3.12.14
+Date: Sun, 15 Nov 2026 00:09:45 GMT
+Content-Type: text/plain; charset=utf-8
+Content-Length: 9
+Cache-Control: no-store
+X-Content-Type-Options: nosniff
+Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+Allow: GET
+
+READ_ONLY
