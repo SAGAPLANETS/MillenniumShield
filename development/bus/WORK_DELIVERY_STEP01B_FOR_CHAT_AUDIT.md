@@ -10,7 +10,7 @@ Base `eb1ba3a31d57d085218f5b44c8bd7b34a8ad799e`; branch `dev/act1-data-bus-and-c
 | Recovery and schema | PASS: injected migration failure rolled back application/version and DDL; subprocess exited 71 inside open transaction and its write was absent on reopen. integrity_check=ok and foreign_key_check=[]. |
 | Native Windows/filesystem | NOT_TESTED; local Linux filesystem used; Windows fixed-volume guard present. |
 | Real sources/account/trading | BLOCKED / out of scope. No market requests and no trade. |
-| GitHub CI | Run bound to implementation SHA; final receipt to be linked after completion. |
+| GitHub CI | PASS: exact-head `e7a2dfe36a94b40ff9a4f7df2e79f98042894b72`, [Run 43657057150](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43657057150), Job 132637804148, Artifact 14137972635. Full checkout, Python 3.12, offline replay and integrity gate succeeded. Artifact ZIP verified SHA256 `663f1d0645846dee0bef61f9f934a039b735a0a42a4c44c1a1152e0e62a6ee72`. Draft PR #10 targets the audited development base only and was not merged. This receipt commit changes no runtime or workflow bytes. |
 
 Schema SHA256 `a024925bf5bd0a9f2c2100601355655050676a18ee94032d11288e6c75541394`; v1 DDL migration SHA256 `2265359b9aec344ee6e08b9e89ba7f7f885e362a617248028d02b76e92e67a7d`. Full stdout, stderr, exit codes, HTTP transcripts, test environment and hash manifest are under [evidence](evidence). Initial SQLite run had 3 errors: the result foreign key referenced a non-unique Vintage ID. Original logs retained under evidence/first; repaired via a unique Vintage ID, not unique issue time; restored integrity and valid maturity inserts.
 

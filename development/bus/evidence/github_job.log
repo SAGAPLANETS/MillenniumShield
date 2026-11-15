@@ -1,0 +1,222 @@
+﻿2026-11-15T00:12:57.2733830Z Current runner version: '2.338.2'
+2026-11-15T00:12:57.2762452Z ##[group]Runner Image Provisioner
+2026-11-15T00:12:57.2763440Z Hosted Compute Agent
+2026-11-15T00:12:57.2764240Z Version: 20261103.629
+2026-11-15T00:12:57.2765051Z Commit: 15dbd9ccb5dbf34fae002b6ed1a2670f52df37bc
+2026-11-15T00:12:57.2766013Z Build Date: 2026-11-03T17:26:59Z
+2026-11-15T00:12:57.2767018Z Worker ID: {01e63ca0-db4e-440a-ae3a-320e57154eb3}
+2026-11-15T00:12:57.2767869Z Region: westus3
+2026-11-15T00:12:57.2768595Z Cloud: Azure
+2026-11-15T00:12:57.2769273Z ##[endgroup]
+2026-11-15T00:12:57.2771338Z ##[group]Operating System
+2026-11-15T00:12:57.2772277Z Ubuntu
+2026-11-15T00:12:57.2772988Z 26.04.1
+2026-11-15T00:12:57.2773710Z LTS
+2026-11-15T00:12:57.2774392Z ##[endgroup]
+2026-11-15T00:12:57.2775041Z ##[group]Runner Image
+2026-11-15T00:12:57.2775897Z Image: ubuntu-26.04
+2026-11-15T00:12:57.2776755Z Version: 20261111.196.1
+2026-11-15T00:12:57.2778455Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261111.196/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-15T00:12:57.2780463Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261111.196
+2026-11-15T00:12:57.2781801Z ##[endgroup]
+2026-11-15T00:12:57.2783179Z ##[group]GITHUB_TOKEN Permissions
+2026-11-15T00:12:57.2785317Z Contents: read
+2026-11-15T00:12:57.2786261Z Metadata: read
+2026-11-15T00:12:57.2787029Z ##[endgroup]
+2026-11-15T00:12:57.2789568Z Secret source: Actions
+2026-11-15T00:12:57.2790722Z Cache mode: write
+2026-11-15T00:12:57.2791614Z Prepare workflow directory
+2026-11-15T00:12:57.3225217Z Prepare all required actions
+2026-11-15T00:12:57.3281086Z Getting action download info
+2026-11-15T00:12:57.6573635Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-15T00:12:57.7728652Z Download action repository 'actions/setup-python@v5' (SHA:a26af69be951a213d495a4c3e4e4022e16d87065)
+2026-11-15T00:12:57.9133886Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-11-15T00:12:58.1427682Z Complete job name: offline
+2026-11-15T00:12:58.2105187Z ##[group]Run actions/checkout@v4
+2026-11-15T00:12:58.2105852Z with:
+2026-11-15T00:12:58.2106465Z   persist-credentials: false
+2026-11-15T00:12:58.2106937Z   ref: e7a2dfe36a94b40ff9a4f7df2e79f98042894b72
+2026-11-15T00:12:58.2107492Z   repository: SAGAPLANETS/MillenniumShield-Updates
+2026-11-15T00:12:58.2110830Z   token: ***
+2026-11-15T00:12:58.2111192Z   ssh-strict: true
+2026-11-15T00:12:58.2111550Z   ssh-user: git
+2026-11-15T00:12:58.2111900Z   clean: true
+2026-11-15T00:12:58.2112268Z   sparse-checkout-cone-mode: true
+2026-11-15T00:12:58.2112695Z   fetch-depth: 1
+2026-11-15T00:12:58.2113123Z   fetch-tags: false
+2026-11-15T00:12:58.2113486Z   show-progress: true
+2026-11-15T00:12:58.2113847Z   lfs: false
+2026-11-15T00:12:58.2114181Z   submodules: false
+2026-11-15T00:12:58.2114549Z   set-safe-directory: true
+2026-11-15T00:12:58.2114956Z   allow-unsafe-pr-checkout: false
+2026-11-15T00:12:58.2115581Z ##[endgroup]
+2026-11-15T00:12:58.4817279Z Syncing repository: SAGAPLANETS/MillenniumShield-Updates
+2026-11-15T00:12:58.4819798Z ##[group]Getting Git version info
+2026-11-15T00:12:58.4821053Z Working directory is '/home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates'
+2026-11-15T00:12:58.4822789Z [command]/usr/bin/git version
+2026-11-15T00:12:58.4823496Z git version 2.56.1
+2026-11-15T00:12:58.4825786Z ##[endgroup]
+2026-11-15T00:12:58.4831367Z Temporarily overriding HOME='/home/runner/work/_temp/d38b8e67-7c0a-4bc9-90e4-10fb135f1097' before making global git config changes
+2026-11-15T00:12:58.4833223Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-15T00:12:58.4835022Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-15T00:12:58.4840098Z Deleting the contents of '/home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates'
+2026-11-15T00:12:58.4867668Z ##[group]Initializing the repository
+2026-11-15T00:12:58.4879047Z [command]/usr/bin/git init /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-15T00:12:58.5065607Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-15T00:12:58.5068006Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-15T00:12:58.5090448Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-15T00:12:58.5091401Z hint: call:
+2026-11-15T00:12:58.5092105Z hint:
+2026-11-15T00:12:58.5092941Z hint: 	git config --global init.defaultBranch <name>
+2026-11-15T00:12:58.5093883Z hint:
+2026-11-15T00:12:58.5094802Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-15T00:12:58.5095983Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-15T00:12:58.5097338Z hint:
+2026-11-15T00:12:58.5098279Z hint: 	git branch -m <name>
+2026-11-15T00:12:58.5099496Z hint:
+2026-11-15T00:12:58.5100726Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-15T00:12:58.5112390Z Initialized empty Git repository in /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates/.git/
+2026-11-15T00:12:58.5118677Z [command]/usr/bin/git remote add origin https://github.com/SAGAPLANETS/MillenniumShield-Updates
+2026-11-15T00:12:58.5183638Z ##[endgroup]
+2026-11-15T00:12:58.5222442Z ##[group]Disabling automatic garbage collection
+2026-11-15T00:12:58.5223617Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-15T00:12:58.5230015Z ##[endgroup]
+2026-11-15T00:12:58.5231270Z ##[group]Setting up auth
+2026-11-15T00:12:58.5237096Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-15T00:12:58.5244415Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-15T00:12:58.5736589Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-15T00:12:58.6624132Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-15T00:12:58.6630822Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-15T00:12:58.6633438Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-15T00:12:58.6636546Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-15T00:12:58.6638992Z ##[endgroup]
+2026-11-15T00:12:58.6639995Z ##[group]Fetching the repository
+2026-11-15T00:12:58.6641579Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin e7a2dfe36a94b40ff9a4f7df2e79f98042894b72
+2026-11-15T00:12:59.3761260Z From https://github.com/SAGAPLANETS/MillenniumShield-Updates
+2026-11-15T00:12:59.3762839Z  * branch            e7a2dfe36a94b40ff9a4f7df2e79f98042894b72 -> FETCH_HEAD
+2026-11-15T00:12:59.3765898Z ##[endgroup]
+2026-11-15T00:12:59.3767559Z ##[group]Determining the checkout info
+2026-11-15T00:12:59.3769082Z ##[endgroup]
+2026-11-15T00:12:59.3769953Z [command]/usr/bin/git sparse-checkout disable
+2026-11-15T00:12:59.3800669Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-15T00:12:59.3832918Z ##[group]Checking out the ref
+2026-11-15T00:12:59.3835340Z [command]/usr/bin/git checkout --progress --force e7a2dfe36a94b40ff9a4f7df2e79f98042894b72
+2026-11-15T00:12:59.4119153Z Note: switching to 'e7a2dfe36a94b40ff9a4f7df2e79f98042894b72'.
+2026-11-15T00:12:59.4120944Z 
+2026-11-15T00:12:59.4121899Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-15T00:12:59.4123566Z changes and commit them, and you can discard any commits you make in this
+2026-11-15T00:12:59.4125260Z state without impacting any branches by switching back to a branch.
+2026-11-15T00:12:59.4126227Z 
+2026-11-15T00:12:59.4127007Z If you want to create a new branch to retain commits you create, you may
+2026-11-15T00:12:59.4128701Z do so (now or later) by using -c with the switch command. Example:
+2026-11-15T00:12:59.4129738Z 
+2026-11-15T00:12:59.4130191Z   git switch -c <new-branch-name>
+2026-11-15T00:12:59.4131057Z 
+2026-11-15T00:12:59.4131645Z Or undo this operation with:
+2026-11-15T00:12:59.4132292Z 
+2026-11-15T00:12:59.4132712Z   git switch -
+2026-11-15T00:12:59.4133216Z 
+2026-11-15T00:12:59.4133974Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-15T00:12:59.4135077Z 
+2026-11-15T00:12:59.4135918Z HEAD is now at e7a2dfe Enable isolated Step 01b CI on a development-only draft review
+2026-11-15T00:12:59.4144319Z ##[endgroup]
+2026-11-15T00:12:59.4182879Z [command]/usr/bin/git log -1 --format=%H
+2026-11-15T00:12:59.4212258Z e7a2dfe36a94b40ff9a4f7df2e79f98042894b72
+2026-11-15T00:12:59.4217197Z ##[group]Removing auth
+2026-11-15T00:12:59.4219609Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-15T00:12:59.4249829Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-15T00:12:59.4495904Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-15T00:12:59.4517693Z http.https://github.com/.extraheader
+2026-11-15T00:12:59.4523884Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-15T00:12:59.4555608Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-15T00:12:59.4901332Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-15T00:12:59.4907545Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-15T00:12:59.5114160Z ##[endgroup]
+2026-11-15T00:12:59.5507170Z ##[group]Run actions/setup-python@v5
+2026-11-15T00:12:59.5508680Z with:
+2026-11-15T00:12:59.5509808Z   python-version: 3.12
+2026-11-15T00:12:59.5511066Z   check-latest: false
+2026-11-15T00:12:59.5524554Z   token: ***
+2026-11-15T00:12:59.5525761Z   update-environment: true
+2026-11-15T00:12:59.5527348Z   allow-prereleases: false
+2026-11-15T00:12:59.5528709Z   freethreaded: false
+2026-11-15T00:12:59.5529887Z ##[endgroup]
+2026-11-15T00:12:59.6698135Z ##[group]Installed versions
+2026-11-15T00:12:59.6919596Z (node:2178) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-15T00:12:59.6952327Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-15T00:12:59.6957800Z Successfully set up CPython (3.12.16)
+2026-11-15T00:12:59.6960049Z ##[endgroup]
+2026-11-15T00:12:59.7146309Z ##[group]Run test "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = dev/act1-data-bus-and-collectors
+2026-11-15T00:12:59.7149170Z [36;1mtest "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = dev/act1-data-bus-and-collectors[0m
+2026-11-15T00:12:59.7151243Z [36;1mgit rev-parse HEAD[0m
+2026-11-15T00:12:59.7152906Z [36;1mbash development/bus/replay.sh "$RUNNER_TEMP/act1-evidence"[0m
+2026-11-15T00:12:59.7246458Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-15T00:12:59.7248117Z env:
+2026-11-15T00:12:59.7249396Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:12:59.7251548Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-11-15T00:12:59.7253987Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:12:59.7256470Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:12:59.7258960Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:12:59.7261450Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-11-15T00:12:59.7263136Z ##[endgroup]
+2026-11-15T00:12:59.7388270Z e7a2dfe36a94b40ff9a4f7df2e79f98042894b72
+2026-11-15T00:13:08.5899443Z ##[group]Run grep -q 'integrity_check=ok foreign_key_check=\[\]' "$RUNNER_TEMP/act1-evidence/bus.stdout"
+2026-11-15T00:13:08.5900018Z [36;1mgrep -q 'integrity_check=ok foreign_key_check=\[\]' "$RUNNER_TEMP/act1-evidence/bus.stdout"[0m
+2026-11-15T00:13:08.5900394Z [36;1mtest -z "$(git status --porcelain)"[0m
+2026-11-15T00:13:08.5947088Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-15T00:13:08.5947374Z env:
+2026-11-15T00:13:08.5947597Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.5947935Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-11-15T00:13:08.5948273Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.5948570Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.5948880Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.5949179Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-11-15T00:13:08.5949468Z ##[endgroup]
+2026-11-15T00:13:08.6263422Z ##[group]Run actions/upload-artifact@v4
+2026-11-15T00:13:08.6263669Z with:
+2026-11-15T00:13:08.6263840Z   name: act1-step01b-43657057150
+2026-11-15T00:13:08.6264083Z   path: /home/runner/work/_temp/act1-evidence/
+2026-11-15T00:13:08.6264320Z   retention-days: 30
+2026-11-15T00:13:08.6264519Z   if-no-files-found: warn
+2026-11-15T00:13:08.6264709Z   compression-level: 6
+2026-11-15T00:13:08.6264898Z   overwrite: false
+2026-11-15T00:13:08.6265083Z   include-hidden-files: false
+2026-11-15T00:13:08.6265274Z env:
+2026-11-15T00:13:08.6265482Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.6265835Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-11-15T00:13:08.6266365Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.6266678Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.6266977Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-15T00:13:08.6267317Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-11-15T00:13:08.6267578Z ##[endgroup]
+2026-11-15T00:13:08.7672141Z (node:2225) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-15T00:13:08.7673300Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-15T00:13:08.9095500Z With the provided path, there will be 75 files uploaded
+2026-11-15T00:13:08.9096387Z Artifact name is valid!
+2026-11-15T00:13:08.9096702Z Root directory input is valid!
+2026-11-15T00:13:09.1631588Z Beginning upload of artifact content to blob storage
+2026-11-15T00:13:09.3102681Z (node:2225) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-15T00:13:09.7585966Z Uploaded bytes 881849
+2026-11-15T00:13:09.8153110Z Finished uploading artifact content to blob storage!
+2026-11-15T00:13:09.8154026Z SHA256 digest of uploaded artifact zip is 663f1d0645846dee0bef61f9f934a039b735a0a42a4c44c1a1152e0e62a6ee72
+2026-11-15T00:13:09.8154931Z Finalizing artifact upload
+2026-11-15T00:13:10.1778520Z Artifact act1-step01b-43657057150.zip successfully finalized. Artifact ID 14137972635
+2026-11-15T00:13:10.1779608Z Artifact act1-step01b-43657057150 has been successfully uploaded! Final size is 881849 bytes. Artifact ID is 14137972635
+2026-11-15T00:13:10.1780850Z Artifact download URL: https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43657057150/artifacts/14137972635
+2026-11-15T00:13:10.1984199Z Post job cleanup.
+2026-11-15T00:13:10.3004980Z (node:2238) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-15T00:13:10.3006769Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-15T00:13:10.3260918Z Post job cleanup.
+2026-11-15T00:13:10.4076948Z [command]/usr/bin/git version
+2026-11-15T00:13:10.4127718Z git version 2.56.1
+2026-11-15T00:13:10.4199022Z Temporarily overriding HOME='/home/runner/work/_temp/8b63edf2-d9e4-43f6-ac98-28688a6718cb' before making global git config changes
+2026-11-15T00:13:10.4200236Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-15T00:13:10.4201374Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-15T00:13:10.4255335Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-15T00:13:10.4318091Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-15T00:13:10.4678015Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-15T00:13:10.4731104Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-15T00:13:10.5073029Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-15T00:13:10.5105998Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-15T00:13:10.5501086Z Cleaning up orphan processes
+2026-11-15T00:13:10.5773997Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
