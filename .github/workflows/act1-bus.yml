@@ -6,23 +6,27 @@ on:
       - 'development/bus/*.py'
       - 'development/bus/replay.sh'
       - '.github/workflows/act1-bus.yml'
+  pull_request:
+    branches: [dev/a6-attribution-hardening-20261115]
 permissions:
   contents: read
 jobs:
   offline:
+    if: github.event_name == 'push' || (github.head_ref == 'dev/act1-data-bus-and-collectors' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Run bus and inherited offline suites
         shell: bash
         run: |
-          test "$GITHUB_REF_NAME" = dev/act1-data-bus-and-collectors
+          test "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = dev/act1-data-bus-and-collectors
           git rev-parse HEAD
           bash development/bus/replay.sh "$RUNNER_TEMP/act1-evidence"
       - name: Verify offline boundary and evidence
