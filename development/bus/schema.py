@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from functools import lru_cache
 
-VERSION = 1
+VERSION = 2
 APP_ID = 0x4D534255
 SOURCES = ('REAL_OBSERVED_UNVERIFIED','RESEARCH_IMPORT_UNVERIFIED','SYNTHETIC_REPLAY')
 TIME = ('event_time','first_published_at','system_received_at')
@@ -61,6 +61,33 @@ for name in ('raw_payloads','schema_migrations',*TABLES):
         INIT.append(f"""CREATE TRIGGER {name}_no_{op.lower()} BEFORE {op} ON {name}
                        BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END""")
 MIGRATIONS = {1: tuple(INIT)}
+
+# v2 only: snapshot quotes are not OHLC bars, and gap audits are not observations.
+EXT = {
+    'market_snapshots': dict(exchange='TEXT',instrument='TEXT',price_basis='TEXT',price='TEXT',field_path='TEXT'),
+    'collection_scans': dict(exchange='TEXT',instrument='TEXT',interval='TEXT',
+                             range_start_at='TEXT',range_end_at='TEXT',missing_bars='INTEGER'),
+    'collection_gaps': dict(exchange='TEXT',instrument='TEXT',interval='TEXT',gap_open_at='TEXT',
+                            gap_end_at='TEXT',missing_bars='INTEGER'),
+}
+V2=[]
+for name, fields in EXT.items():
+    columns=', '.join(f'{k} {typ} NOT NULL' for k,typ in fields.items())
+    V2.append(f"""CREATE TABLE {name}(
+        id INTEGER PRIMARY KEY, record_key TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1),
+        raw_id INTEGER NOT NULL REFERENCES raw_payloads(id), source_type TEXT NOT NULL,
+        event_time TEXT NOT NULL, first_published_at TEXT, system_received_at TEXT NOT NULL,
+        {columns}, UNIQUE(record_key,revision)
+    ) STRICT""")
+    for op in ('UPDATE','DELETE'):
+        V2.append(f"""CREATE TRIGGER {name}_no_{op.lower()} BEFORE {op} ON {name}
+                       BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END""")
+MIGRATIONS[2]=tuple(V2)
+TABLES.update(EXT)
+SCOPE.update(market_snapshots=('exchange','instrument','price_basis','event_time'),
+             collection_scans=('exchange','instrument','interval'),
+             collection_gaps=('exchange','instrument','interval','gap_open_at','gap_end_at','event_time'))
+
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
@@ -253,6 +280,15 @@ class Writer:
         return self._c.execute(f'INSERT INTO {table} ({names}) VALUES ({",".join("?" for _ in row)})',
                                tuple(row.values())).lastrowid
 
+    def latest(self,table,key):
+        check(self.active and table in TABLES,'RECORD_FIELDS')
+        return self._c.execute(f'SELECT * FROM {table} WHERE record_key=? ORDER BY revision DESC LIMIT 1',
+                               (key,)).fetchone()
+
+    def source_types(self,source):
+        check(self.active,'TRANSACTION_CLOSED')
+        return tuple(r[0] for r in self._c.execute('SELECT DISTINCT source_type FROM raw_payloads WHERE source=?',(source,)))
+
     def raw(self,*,receipt_key,source_type,source,request,http_status,system_received_at,sha256,body):
         check(isinstance(body,bytes) and len(body)<=16*1024*1024 and digest(body)==sha256,'RAW_SHA_OR_SIZE')
         check(source_type in SOURCES and isinstance(source,str) and bool(source.strip()),'SOURCE_REQUIRED')
@@ -289,8 +325,8 @@ class Writer:
             check(raw['source_type']==last['source_type'] and all(row[k]==last[k] for k in SCOPE.get(table,())),
                   'REVISION_SCOPE')
         if table=='market_bars':
-            m=re.fullmatch(r'([1-9][0-9]{0,3})(m|H|D)',fields['interval'])
-            check(m and fields['price_basis'] in ('TRADE','MARK','INDEX'),'BAR_CONTRACT')
+            m=re.fullmatch(r'([1-9][0-9]{0,3})(m|H|D)(utc)?' ,fields['interval'])
+            check(m and (not m[3] or fields['interval']=='1Dutc') and fields['price_basis'] in ('TRADE','MARK','INDEX'),'BAR_CONTRACT')
             width=int(m[1])*{'m':60,'H':3600,'D':86400}[m[2]]
             check(datetime.fromisoformat(fields['close_at'])-datetime.fromisoformat(fields['open_at'])==timedelta(seconds=width),'BAR_INTERVAL')
             check(fields['closed'] in (0,1) and fields['open_at']<=event<=fields['close_at']
@@ -336,6 +372,15 @@ class Writer:
         elif table=='grid_runs':
             check(not last and fields['run_id']==record_key and fields['side'] in ('LONG','SHORT','NEUTRAL')
                   and event<=received,'IMMUTABLE_GRID_RUN')
+        elif table=='market_snapshots':
+            check(fields['price_basis'] in ('TRADE','MARK') and number(fields['price'])>0
+                  and event<=received,'SNAPSHOT_CONTRACT')
+        elif table=='collection_scans':
+            check(fields['range_start_at']<=fields['range_end_at']<=event<=received
+                  and fields['missing_bars']>=0,'SCAN_CONTRACT')
+        elif table=='collection_gaps':
+            check(fields['gap_open_at']<fields['gap_end_at']<=event<=received and fields['missing_bars']>0,
+                  'GAP_CONTRACT')
         elif table=='alerts':
             check(fields['alert_id']==record_key and event<=received and fields['delivery_status'] in
                   ('NOT_SENT','DELIVERY_UNVERIFIED'),'DELIVERY_NOT_VERIFIED')

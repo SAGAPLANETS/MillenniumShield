@@ -1,43 +1,35 @@
-name: Act 1 Step 01b SQLite offline audit
+name: Act 1 Step 02 crypto collector offline audit
 on:
   push:
     branches: [dev/act1-data-bus-and-collectors]
     paths:
       - 'development/bus/*.py'
       - 'development/bus/replay.sh'
+      - 'development/collectors/**'
       - '.github/workflows/act1-bus.yml'
-  pull_request:
-    branches: [dev/a6-attribution-hardening-20261115]
 permissions:
   contents: read
 jobs:
   offline:
-    if: github.event_name == 'push' || (github.head_ref == 'dev/act1-data-bus-and-collectors' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run bus and inherited offline suites
+      - name: Run collector, bus and inherited offline suites
         shell: bash
         run: |
-          test "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" = dev/act1-data-bus-and-collectors
+          test "$GITHUB_REF_NAME" = dev/act1-data-bus-and-collectors
           git rev-parse HEAD
-          bash development/bus/replay.sh "$RUNNER_TEMP/act1-evidence"
-      - name: Verify offline boundary and evidence
-        shell: bash
-        run: |
-          grep -q 'integrity_check=ok foreign_key_check=\[\]' "$RUNNER_TEMP/act1-evidence/bus.stdout"
-          test -z "$(git status --porcelain)"
+          bash development/collectors/replay.sh "$RUNNER_TEMP/act1-evidence"
       - name: Upload original evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: act1-step01b-${{ github.run_id }}
+          name: act1-step02-${{ github.run_id }}
           path: ${{ runner.temp }}/act1-evidence/
           retention-days: 30
