@@ -1,0 +1,7 @@
+# Step 03 exact-head CI and scope receipt
+
+Implementation `a8a08b7f877176a3e8c990f8cd0b70baa9bfa1e1`, parent `3be4964694c35dcca0728067086336b34f51335d`. [Run 43664006137](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43664006137) **success**; [Job 132659275988](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43664006137/job/132659275988) **success**. [Original Artifact 14140949553](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43664006137/artifacts/14140949553) SHA256 `06bd1e5da5b33ba8d13f7b548e08095399eef294477c932d278ebe23c76e39ca`. Re-downloaded artifact and independently matched all 97 internal checksums; 14 recorded exits are zero. SQLite backup independently checked: v3, integrity ok, foreign keys clean, five raw payload SHA256 hashes valid, synthetic mode only. Environment: Linux Python 3.12.16 / SQLite 3.46.1.
+
+Macro 10/10; exact frozen Step 02 9/9; separately, Step 02 behavioral checks against v3 8/8; bus 11/11; ledger 10/10, validation 6/6, optimization 5/5, W6 localhost HTTP 7/7 plus original S1/W8/A6 co-existence replay exited 0. No replacement of the frozen Step 02 test expecting v2; new migration test exercises v2→v3 and rollback.
+
+Macro live source `BLOCKED_REAL_SOURCE`, 0 real GETs; Windows `NOT_RUN`. No Step 04. Prior OKX smoke run 43661835045/artifact 14140611257 still exists as separate Step 02 evidence. Checked main unchanged and both PR #9/#10 open, Draft and unmerged. This evidence-only receipt does not change the code SHA tested above.
