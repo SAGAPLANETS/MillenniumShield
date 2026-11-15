@@ -234,9 +234,26 @@ def _matches(value, fmt):
 
 
 def number(value):
-    need(isinstance(value,str) and 0<len(value)<=24 and
-         re.fullmatch(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)',value),'INVALID_NUMBER')
-    return str(Decimal(value).normalize())
+    # 24 integer digits + 18 fraction digits + decimal point + sign from the bus contract.
+    need(isinstance(value,str) and 0<len(value)<=44 and
+         re.fullmatch(r'[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)',value),'INVALID_NUMBER')
+    decimal=Decimal(value)
+    # Explicit fixed-point formatting is exact without Decimal.normalize()'s
+    # context rounding. Only remove insignificant fractional zeros.
+    fixed=format(decimal,'f')
+    if '.' in fixed:
+        fixed=fixed.rstrip('0').rstrip('.')
+    if decimal.is_zero():
+        fixed='0'
+    bus.number(fixed)
+    return fixed
+
+
+def same_observation_value(left,right):
+    """Compare valid decimal spellings without rewriting frozen observations."""
+    if left is None or right is None:
+        return left is right
+    return bus.number(left)==bus.number(right)
 
 
 def dated_csv(raw, columns, datefmt):
@@ -404,7 +421,7 @@ def append_observation(w, raw_id, provider, o, now):
         fields['period']=o.period
     publication = stamp(o.published) if o.published else None
     old = w.latest(table,key)
-    if old and old['first_published_at']==publication and (o.kind=='SCHEDULE' or old['event_time']==event) and all(old[k]==v for k,v in fields.items()):
+    if old and old['first_published_at']==publication and (o.kind=='SCHEDULE' or old['event_time']==event) and all(same_observation_value(old[k],v) if k=='value' else old[k]==v for k,v in fields.items()):
         return False
     w.append(table,record_key=key,revision=old['revision']+1 if old else 1,raw_id=raw_id,
              event_time=event,first_published_at=publication,system_received_at=stamp(now),**fields)

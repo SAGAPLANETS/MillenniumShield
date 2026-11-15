@@ -77,10 +77,10 @@ def _macro_payload(row,request,start,received,schedules,cache):
                 for o in macro.parse(key,row['body'],received,schedules,release)
             }
         o=cache[rid].get(row['record_key'])
-        if o and (o.series,o.kind,o.value,o.unit,macro.stamp(o.event),
+        if o and macro.same_observation_value(o.value,row['value']) and (o.series,o.kind,o.unit,macro.stamp(o.event),
                   macro.stamp(o.scheduled) if o.scheduled else None,
                   macro.stamp(o.published) if o.published else None)==(
-                      row['series'],row['kind'],row['value'],row['unit'],row['event_time'],
+                      row['series'],row['kind'],row['unit'],row['event_time'],
                       row['scheduled_at'],row['first_published_at']) and (
                           'period' not in row.keys() or row['period']==o.period):
             return feed
