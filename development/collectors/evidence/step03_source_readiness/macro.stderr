@@ -1,0 +1,14 @@
+test_official_contract_shapes_quotes_and_revision (__main__.Tests.test_official_contract_shapes_quotes_and_revision) ... ok
+test_all_calendar_parsers_and_actual_series (__main__.Tests.test_all_calendar_parsers_and_actual_series) ... ok
+test_schedule_revision_no_lookahead (__main__.Tests.test_schedule_revision_no_lookahead) ... ok
+test_weekend_holiday_early_close_and_independent_outage (__main__.Tests.test_weekend_holiday_early_close_and_independent_outage) ... ok
+test_retry_partial_timeout_recovery_and_no_redirect (__main__.Tests.test_retry_partial_timeout_recovery_and_no_redirect) ... ok
+test_malformed_future_conflict_no_partial_rows (__main__.Tests.test_malformed_future_conflict_no_partial_rows) ... ok
+test_real_source_gate_and_clock_skew (__main__.Tests.test_real_source_gate_and_clock_skew) ... ok
+test_atomic_normalization_preserves_raw (__main__.Tests.test_atomic_normalization_preserves_raw) ... ok
+test_surprise_requires_pre_release_and_uses_first_revision (__main__.Tests.test_surprise_requires_pre_release_and_uses_first_revision) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.218s
+
+OK

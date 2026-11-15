@@ -1,0 +1,23 @@
+treasury 200 436 dc2c387162af0013c4da3fc4c597524578be3d4d23f1e9c6ee6e0a49c1e9a8f6
+sqlite US10Y 218 0
+sqlite US2Y 218 0
+cpi_calendar 200 14 cece37b1f964eed1cd51215764a55fb26e310da31b441ab9c65758989c9afc17
+fomc_calendar 200 16 ccabfed5084c7de633dfca33025197a2c626dc7273fd3e40d7ee2a6902317526
+sqlite CPI 14 0
+sqlite FOMC 16 0
+target treasury home.treasury.gov /resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value=2026
+target vix cdn.cboe.com /api/global/us_indices/daily_prices/VIX_History.csv
+target wti fred.stlouisfed.org /graph/fredgraph.csv?id=DCOILWTICO&cosd=2026-07-04
+target cpi_calendar www.bls.gov /schedule/news_release/cpi.htm
+target nfp_calendar www.bls.gov /schedule/news_release/empsit.htm
+target pce_calendar www.bea.gov /news/schedule/full
+target fomc_calendar www.federalreserve.gov /monetarypolicy/fomccalendars.htm
+target fomc_actual www.federalreserve.gov /newsevents/pressreleases/monetary20261028a.htm
+target cpi_actual api.bls.gov /publicAPI/v2/timeseries/data/CUSR0000SA0
+target nfp_actual api.bls.gov /publicAPI/v2/timeseries/data/CES0000000001
+target pce_actual fred.stlouisfed.org /graph/fredgraph.csv?id=PCEPI&cosd=2026-07-04
+normalization 1000 1E+3 rejected DECIMAL_STRING_REQUIRED
+normalization 159000 1.59E+5 rejected DECIMAL_STRING_REQUIRED
+normalization 159000.0 1.59E+5 rejected DECIMAL_STRING_REQUIRED
+normalization 159001 159001 accepted
+normalization 0.0 0 accepted
