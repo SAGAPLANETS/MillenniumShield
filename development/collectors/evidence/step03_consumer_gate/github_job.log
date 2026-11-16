@@ -1,0 +1,217 @@
+﻿2026-11-16T11:12:50.6623342Z Current runner version: '2.338.2'
+2026-11-16T11:12:50.6651691Z ##[group]Runner Image Provisioner
+2026-11-16T11:12:50.6652703Z Hosted Compute Agent
+2026-11-16T11:12:50.6653501Z Version: 20261103.629
+2026-11-16T11:12:50.6654285Z Commit: 15dbd9ccb5dbf34fae002b6ed1a2670f52df37bc
+2026-11-16T11:12:50.6655237Z Build Date: 2026-11-03T17:26:59Z
+2026-11-16T11:12:50.6656119Z Worker ID: {a283821e-612f-4f24-8f50-30b945f9b978}
+2026-11-16T11:12:50.6656964Z Region: westus3
+2026-11-16T11:12:50.6658710Z Cloud: Azure
+2026-11-16T11:12:50.6659355Z ##[endgroup]
+2026-11-16T11:12:50.6661308Z ##[group]Operating System
+2026-11-16T11:12:50.6662240Z Ubuntu
+2026-11-16T11:12:50.6662853Z 26.04.1
+2026-11-16T11:12:50.6663593Z LTS
+2026-11-16T11:12:50.6664218Z ##[endgroup]
+2026-11-16T11:12:50.6664889Z ##[group]Runner Image
+2026-11-16T11:12:50.6665732Z Image: ubuntu-26.04
+2026-11-16T11:12:50.6666405Z Version: 20261111.196.1
+2026-11-16T11:12:50.6668038Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261111.196/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-16T11:12:50.6670009Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261111.196
+2026-11-16T11:12:50.6671955Z ##[endgroup]
+2026-11-16T11:12:50.6673261Z ##[group]GITHUB_TOKEN Permissions
+2026-11-16T11:12:50.6676120Z Contents: read
+2026-11-16T11:12:50.6676837Z Metadata: read
+2026-11-16T11:12:50.6677647Z ##[endgroup]
+2026-11-16T11:12:50.6680083Z Secret source: Actions
+2026-11-16T11:12:50.6681416Z Cache mode: write
+2026-11-16T11:12:50.6682343Z Prepare workflow directory
+2026-11-16T11:12:50.7210297Z Prepare all required actions
+2026-11-16T11:12:50.7267140Z Getting action download info
+2026-11-16T11:12:51.0761596Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-16T11:12:51.1958202Z Download action repository 'actions/setup-python@v5' (SHA:a26af69be951a213d495a4c3e4e4022e16d87065)
+2026-11-16T11:12:51.3117083Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-11-16T11:12:51.6316093Z Complete job name: offline
+2026-11-16T11:12:51.7190824Z ##[group]Run actions/checkout@v4
+2026-11-16T11:12:51.7192455Z with:
+2026-11-16T11:12:51.7193237Z   persist-credentials: false
+2026-11-16T11:12:51.7194015Z   fetch-depth: 0
+2026-11-16T11:12:51.7194799Z   repository: SAGAPLANETS/MillenniumShield-Updates
+2026-11-16T11:12:51.7202889Z   token: ***
+2026-11-16T11:12:51.7203588Z   ssh-strict: true
+2026-11-16T11:12:51.7204251Z   ssh-user: git
+2026-11-16T11:12:51.7204885Z   clean: true
+2026-11-16T11:12:51.7205563Z   sparse-checkout-cone-mode: true
+2026-11-16T11:12:51.7206388Z   fetch-tags: false
+2026-11-16T11:12:51.7207061Z   show-progress: true
+2026-11-16T11:12:51.7207738Z   lfs: false
+2026-11-16T11:12:51.7208359Z   submodules: false
+2026-11-16T11:12:51.7209046Z   set-safe-directory: true
+2026-11-16T11:12:51.7209815Z   allow-unsafe-pr-checkout: false
+2026-11-16T11:12:51.7211021Z ##[endgroup]
+2026-11-16T11:12:51.9429779Z Syncing repository: SAGAPLANETS/MillenniumShield-Updates
+2026-11-16T11:12:51.9433497Z ##[group]Getting Git version info
+2026-11-16T11:12:51.9435937Z Working directory is '/home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates'
+2026-11-16T11:12:51.9438929Z [command]/usr/bin/git version
+2026-11-16T11:12:51.9442763Z git version 2.56.1
+2026-11-16T11:12:51.9448353Z ##[endgroup]
+2026-11-16T11:12:51.9477882Z Temporarily overriding HOME='/home/runner/work/_temp/476ac6cf-2377-447d-aeaa-5fbf432286cf' before making global git config changes
+2026-11-16T11:12:51.9481653Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-16T11:12:51.9485788Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-16T11:12:51.9542283Z Deleting the contents of '/home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates'
+2026-11-16T11:12:51.9581360Z ##[group]Initializing the repository
+2026-11-16T11:12:51.9584205Z [command]/usr/bin/git init /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-16T11:12:51.9707687Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-16T11:12:51.9711074Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-16T11:12:51.9715368Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-16T11:12:51.9733025Z hint: call:
+2026-11-16T11:12:51.9734402Z hint:
+2026-11-16T11:12:51.9736120Z hint: 	git config --global init.defaultBranch <name>
+2026-11-16T11:12:51.9737795Z hint:
+2026-11-16T11:12:51.9740424Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-16T11:12:51.9744410Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-16T11:12:51.9747141Z hint:
+2026-11-16T11:12:51.9748411Z hint: 	git branch -m <name>
+2026-11-16T11:12:51.9750013Z hint:
+2026-11-16T11:12:51.9751974Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-16T11:12:51.9755592Z Initialized empty Git repository in /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates/.git/
+2026-11-16T11:12:51.9761601Z [command]/usr/bin/git remote add origin https://github.com/SAGAPLANETS/MillenniumShield-Updates
+2026-11-16T11:12:51.9844533Z ##[endgroup]
+2026-11-16T11:12:51.9846234Z ##[group]Disabling automatic garbage collection
+2026-11-16T11:12:51.9847747Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-16T11:12:51.9984900Z ##[endgroup]
+2026-11-16T11:12:52.0002304Z ##[group]Setting up auth
+2026-11-16T11:12:52.0009897Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-16T11:12:52.0015998Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-16T11:12:52.0524217Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-16T11:12:52.0538135Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-16T11:12:52.0798644Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-16T11:12:52.0825178Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-16T11:12:52.1087560Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-16T11:12:52.1115009Z ##[endgroup]
+2026-11-16T11:12:52.1130038Z ##[group]Fetching the repository
+2026-11-16T11:12:52.1133591Z [command]/usr/bin/git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+2026-11-16T11:12:53.1198407Z From https://github.com/SAGAPLANETS/MillenniumShield-Updates
+2026-11-16T11:12:53.1202149Z  * [new branch]      audit/eth-202611-replay-anchors -> origin/audit/eth-202611-replay-anchors
+2026-11-16T11:12:53.1203566Z  * [new branch]      audit/step02-live-public-get-20261115 -> origin/audit/step02-live-public-get-20261115
+2026-11-16T11:12:53.1204819Z  * [new branch]      audit/step03-batch-a1-calendar-20261116 -> origin/audit/step03-batch-a1-calendar-20261116
+2026-11-16T11:12:53.1206115Z  * [new branch]      audit/step03-bea-pce-policy-20261116 -> origin/audit/step03-bea-pce-policy-20261116
+2026-11-16T11:12:53.1207482Z  * [new branch]      audit/step03-causal-bridge-negative-20261115 -> origin/audit/step03-causal-bridge-negative-20261115
+2026-11-16T11:12:53.1208954Z  * [new branch]      audit/step03-decimal-remediation-20261116 -> origin/audit/step03-decimal-remediation-20261116
+2026-11-16T11:12:53.1210373Z  * [new branch]      audit/step03-degraded-consumer-gate -> origin/audit/step03-degraded-consumer-gate
+2026-11-16T11:12:53.1212060Z  * [new branch]      audit/step03-official-calendar-one-get-20261116 -> origin/audit/step03-official-calendar-one-get-20261116
+2026-11-16T11:12:53.1214314Z  * [new branch]      audit/step03-source-governance-offline-20261116 -> origin/audit/step03-source-governance-offline-20261116
+2026-11-16T11:12:53.1216238Z  * [new branch]      audit/step03-source-readiness-offline-20261116 -> origin/audit/step03-source-readiness-offline-20261116
+2026-11-16T11:12:53.1217827Z  * [new branch]      audit/step03-us-treasury-one-get-20261116 -> origin/audit/step03-us-treasury-one-get-20261116
+2026-11-16T11:12:53.1219188Z  * [new branch]      dev/a6-attribution-hardening-20261115 -> origin/dev/a6-attribution-hardening-20261115
+2026-11-16T11:12:53.1220444Z  * [new branch]      dev/a6-grid-reconciliation-20261114 -> origin/dev/a6-grid-reconciliation-20261114
+2026-11-16T11:12:53.1221859Z  * [new branch]      dev/a6-w6-integration -> origin/dev/a6-w6-integration
+2026-11-16T11:12:53.1222994Z  * [new branch]      dev/act1-data-bus-and-collectors -> origin/dev/act1-data-bus-and-collectors
+2026-11-16T11:12:53.1224411Z  * [new branch]      dev/act1-step03-macro-collectors -> origin/dev/act1-step03-macro-collectors
+2026-11-16T11:12:53.1225544Z  * [new branch]      dev/s1-runtime-w6-20261114 -> origin/dev/s1-runtime-w6-20261114
+2026-11-16T11:12:53.1226604Z  * [new branch]      dev/w6-unified-readonly-20261114 -> origin/dev/w6-unified-readonly-20261114
+2026-11-16T11:12:53.1227886Z  * [new branch]      dev/w8-gemini-redteam-20261114 -> origin/dev/w8-gemini-redteam-20261114
+2026-11-16T11:12:53.1229115Z  * [new branch]      dev/w8-issue4-gates-20261114 -> origin/dev/w8-issue4-gates-20261114
+2026-11-16T11:12:53.1230310Z  * [new branch]      dev/w8-live-forward-20261114 -> origin/dev/w8-live-forward-20261114
+2026-11-16T11:12:53.1231810Z  * [new branch]      governance/mission-reset-20261115 -> origin/governance/mission-reset-20261115
+2026-11-16T11:12:53.1233072Z  * [new branch]      main                  -> origin/main
+2026-11-16T11:12:53.1236442Z [command]/usr/bin/git branch --list --remote origin/audit/step03-degraded-consumer-gate
+2026-11-16T11:12:53.1247911Z   origin/audit/step03-degraded-consumer-gate
+2026-11-16T11:12:53.1263510Z [command]/usr/bin/git rev-parse refs/remotes/origin/audit/step03-degraded-consumer-gate
+2026-11-16T11:12:53.1277190Z 6f20bbd2233536887b96395e877980fdac11203d
+2026-11-16T11:12:53.1286148Z ##[endgroup]
+2026-11-16T11:12:53.1287744Z ##[group]Determining the checkout info
+2026-11-16T11:12:53.1289357Z ##[endgroup]
+2026-11-16T11:12:53.1290289Z [command]/usr/bin/git sparse-checkout disable
+2026-11-16T11:12:53.1358521Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-16T11:12:53.1380244Z ##[group]Checking out the ref
+2026-11-16T11:12:53.1383101Z [command]/usr/bin/git checkout --progress --force -B audit/step03-degraded-consumer-gate refs/remotes/origin/audit/step03-degraded-consumer-gate
+2026-11-16T11:12:53.1722605Z Switched to a new branch 'audit/step03-degraded-consumer-gate'
+2026-11-16T11:12:53.1728662Z branch 'audit/step03-degraded-consumer-gate' set up to track 'origin/audit/step03-degraded-consumer-gate'.
+2026-11-16T11:12:53.1740421Z ##[endgroup]
+2026-11-16T11:12:53.1787537Z [command]/usr/bin/git log -1 --format=%H
+2026-11-16T11:12:53.1807892Z 6f20bbd2233536887b96395e877980fdac11203d
+2026-11-16T11:12:53.1817454Z ##[group]Removing auth
+2026-11-16T11:12:53.1827607Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-16T11:12:53.1852320Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-16T11:12:53.2111430Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-16T11:12:53.2135218Z http.https://github.com/.extraheader
+2026-11-16T11:12:53.2148773Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-16T11:12:53.2182087Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-16T11:12:53.2429510Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-16T11:12:53.2457835Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-16T11:12:53.2691756Z ##[endgroup]
+2026-11-16T11:12:53.3012450Z ##[group]Run actions/setup-python@v5
+2026-11-16T11:12:53.3012871Z with:
+2026-11-16T11:12:53.3013194Z   python-version: 3.12
+2026-11-16T11:12:53.3013527Z   check-latest: false
+2026-11-16T11:12:53.3015854Z   token: ***
+2026-11-16T11:12:53.3016203Z   update-environment: true
+2026-11-16T11:12:53.3016577Z   allow-prereleases: false
+2026-11-16T11:12:53.3016929Z   freethreaded: false
+2026-11-16T11:12:53.3017260Z ##[endgroup]
+2026-11-16T11:12:53.4149146Z ##[group]Installed versions
+2026-11-16T11:12:53.4293292Z (node:2167) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-16T11:12:53.4295098Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-16T11:12:53.4311484Z Successfully set up CPython (3.12.16)
+2026-11-16T11:12:53.4331790Z ##[endgroup]
+2026-11-16T11:12:53.4501256Z ##[group]Run test "$GITHUB_REF_NAME" = audit/step03-degraded-consumer-gate
+2026-11-16T11:12:53.4502244Z [36;1mtest "$GITHUB_REF_NAME" = audit/step03-degraded-consumer-gate[0m
+2026-11-16T11:12:53.4503241Z [36;1mbash development/collectors/replay_step03_consumer_gate.sh "$RUNNER_TEMP/step03-gate"[0m
+2026-11-16T11:12:53.4587960Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-16T11:12:53.4588687Z env:
+2026-11-16T11:12:53.4589251Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:12:53.4590049Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-11-16T11:12:53.4590831Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:12:53.4591765Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:12:53.4592458Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:12:53.4593175Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-11-16T11:12:53.4593880Z ##[endgroup]
+2026-11-16T11:13:08.3938283Z ##[group]Run actions/upload-artifact@v4
+2026-11-16T11:13:08.3938550Z with:
+2026-11-16T11:13:08.3938739Z   name: step03-consumer-gate-43855734882
+2026-11-16T11:13:08.3938982Z   path: /home/runner/work/_temp/step03-gate/
+2026-11-16T11:13:08.3939214Z   retention-days: 30
+2026-11-16T11:13:08.3939403Z   if-no-files-found: warn
+2026-11-16T11:13:08.3939593Z   compression-level: 6
+2026-11-16T11:13:08.3939769Z   overwrite: false
+2026-11-16T11:13:08.3939951Z   include-hidden-files: false
+2026-11-16T11:13:08.3940142Z env:
+2026-11-16T11:13:08.3940359Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:13:08.3940687Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-11-16T11:13:08.3941272Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:13:08.3941569Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:13:08.3941862Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-11-16T11:13:08.3942209Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-11-16T11:13:08.3942466Z ##[endgroup]
+2026-11-16T11:13:08.5374425Z (node:2279) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-16T11:13:08.5375656Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-16T11:13:08.5724725Z With the provided path, there will be 139 files uploaded
+2026-11-16T11:13:08.5725372Z Artifact name is valid!
+2026-11-16T11:13:08.5725669Z Root directory input is valid!
+2026-11-16T11:13:08.9291585Z Beginning upload of artifact content to blob storage
+2026-11-16T11:13:09.1955144Z (node:2279) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-16T11:13:09.7386289Z Uploaded bytes 946827
+2026-11-16T11:13:09.8034452Z Finished uploading artifact content to blob storage!
+2026-11-16T11:13:09.8043453Z SHA256 digest of uploaded artifact zip is 88fa555664fcf4d4ca02e4fed4f3de7377241ea1784c6526531f22ca3575cd1b
+2026-11-16T11:13:09.8044422Z Finalizing artifact upload
+2026-11-16T11:13:10.2115652Z Artifact step03-consumer-gate-43855734882.zip successfully finalized. Artifact ID 14220402885
+2026-11-16T11:13:10.2117204Z Artifact step03-consumer-gate-43855734882 has been successfully uploaded! Final size is 946827 bytes. Artifact ID is 14220402885
+2026-11-16T11:13:10.2117985Z Artifact download URL: https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/43855734882/artifacts/14220402885
+2026-11-16T11:13:10.2305448Z Post job cleanup.
+2026-11-16T11:13:10.3347752Z (node:2291) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-16T11:13:10.3348937Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-16T11:13:10.3545847Z Post job cleanup.
+2026-11-16T11:13:10.4512217Z [command]/usr/bin/git version
+2026-11-16T11:13:10.4541730Z git version 2.56.1
+2026-11-16T11:13:10.4642902Z Temporarily overriding HOME='/home/runner/work/_temp/b3bc6243-fb49-487e-adc5-4205d9cf2fb3' before making global git config changes
+2026-11-16T11:13:10.4653144Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-16T11:13:10.4671820Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/MillenniumShield-Updates/MillenniumShield-Updates
+2026-11-16T11:13:10.4795702Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-16T11:13:10.4872982Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-16T11:13:10.5545833Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-16T11:13:10.5642177Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-16T11:13:10.5942736Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-16T11:13:10.6032297Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-16T11:13:10.6443771Z Cleaning up orphan processes
+2026-11-16T11:13:10.6753099Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

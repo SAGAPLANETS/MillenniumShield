@@ -1,0 +1,1 @@
+bash development/collectors/replay_step03_decimal.sh /home/runner/work/_temp/step03-gate/inherited-evidence 

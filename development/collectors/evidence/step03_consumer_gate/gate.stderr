@@ -1,0 +1,15 @@
+test_empty_and_unknown_default_deny (__main__.Tests.test_empty_and_unknown_default_deny) ... ok
+test_failures_never_admit_pre_failure_value (__main__.Tests.test_failures_never_admit_pre_failure_value) ... ok
+test_fixtures_research_and_forged_values_cannot_promote (__main__.Tests.test_fixtures_research_and_forged_values_cannot_promote) ... ok
+test_ingest_rollback_and_unverified_latest_are_fail_closed (__main__.Tests.test_ingest_rollback_and_unverified_latest_are_fail_closed) ... ok
+test_raw_only_ok_does_not_inherit_an_old_observation (__main__.Tests.test_raw_only_ok_does_not_inherit_an_old_observation) ... ok
+test_revision_time_and_null_publication (__main__.Tests.test_revision_time_and_null_publication) ... ok
+test_schedule_is_typed_and_never_actual (__main__.Tests.test_schedule_is_typed_and_never_actual) ... ok
+test_stale_closed_and_blind_separate (__main__.Tests.test_stale_closed_and_blind_separate) ... ok
+test_two_dependency_profiles_never_fill_or_leak (__main__.Tests.test_two_dependency_profiles_never_fill_or_leak) ... ok
+test_unformed_daily_close_and_unknown_formation_are_disabled (__main__.Tests.test_unformed_daily_close_and_unknown_formation_are_disabled) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.491s
+
+OK
