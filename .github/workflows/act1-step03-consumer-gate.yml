@@ -1,0 +1,35 @@
+name: Step03 degraded consumer gate offline audit
+on:
+  push:
+    branches: [audit/step03-degraded-consumer-gate]
+    paths:
+      - '.github/workflows/act1-step03-consumer-gate.yml'
+      - 'development/collectors/step03_consumer_gate.py'
+      - 'development/collectors/test_step03_consumer_gate.py'
+      - 'development/collectors/replay_step03_consumer_gate.sh'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Replay offline consumer and inherited suites
+        shell: bash
+        run: |
+          test "$GITHUB_REF_NAME" = audit/step03-degraded-consumer-gate
+          bash development/collectors/replay_step03_consumer_gate.sh "$RUNNER_TEMP/step03-gate"
+      - name: Upload original evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step03-consumer-gate-${{ github.run_id }}
+          path: ${{ runner.temp }}/step03-gate/
+          retention-days: 30
