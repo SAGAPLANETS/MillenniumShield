@@ -136,6 +136,11 @@ def _series(reader, inst, period, at, decision, pins):
     if heartbeat is not None:
         need(heartbeat['record_key'] == scope, 'BLOCKED_BAR_HEARTBEAT_SCOPE')
         try:
+            # Research imports can supply bars, never collector health.
+            need(heartbeat['raw_type'] == crypto.REAL, 'HEARTBEAT_REQUIRES_REAL_SOURCE')
+            request = json.loads(heartbeat['request_json'])
+            need(request.get('ingest_role', 'DIRECT') == 'DIRECT',
+                 'HISTORICAL_IMPORT_IS_NOT_HEALTH_EVIDENCE')
             page = _approved_bars_page(heartbeat, pins, inst, period, cache)
             need(page, 'BLOCKED_HEARTBEAT_NO_CLOSED_BARS')
             need(heartbeat['event_time'] == heartbeat['receipt_time'],

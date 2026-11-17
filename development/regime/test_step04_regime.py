@@ -165,13 +165,7 @@ class GateTests(unittest.TestCase):
     def test_07b_track_blind_does_not_return_cached_features(self):
         self.build()
         self.assertEqual(self.evaluate()['gate_status'],'DEGRADED')
-        with self.db.read() as reader:
-            raw_id = reader.execute('SELECT id FROM raw_payloads ORDER BY id LIMIT 1')[0][0]
-        with self.db.submit() as tx:
-            track = ETH+'|BARS|1H'
-            tx.append('track_heartbeats',record_key=track,revision=1,raw_id=raw_id,track=track,
-                      event_time=c.iso(self.at),first_published_at=None,system_received_at=c.iso(self.at),
-                      market_state='OPEN',health='ERROR',last_success_at=None,ttl_seconds=4500)
+        self.heartbeat(health='ERROR',last_success=None)
         self.blocked(self.evaluate(),'BLOCKED_BAR_TRACK_HEALTH')
 
     def test_07c_bar_ttl_is_specific_to_period(self):
@@ -187,7 +181,7 @@ class GateTests(unittest.TestCase):
 
     def heartbeat(self, *, health='OK', receipt_pin=True, source='OKX',
                   source_type=c.REAL, host=c.HOST, kind='BARS', instrument=ETH,
-                  period='1H', last_success=AT):
+                  period='1H', last_success=AT, historical=False):
         """Synthetic test receipt shaped like the live BARS collector output."""
         self.next_key += 1
         key = 'heartbeat-'+str(self.next_key)
@@ -202,16 +196,34 @@ class GateTests(unittest.TestCase):
         track = ETH+'|BARS|1H'
         with self.db.submit() as tx:
             old = tx.latest('track_heartbeats',track)
+            role = dict(ingest_role='HISTORICAL_IMPORT') if historical else {}
+            target = a.warmup.target if historical else c.request_path
             rid = tx.raw(receipt_key=key,source_type=source_type,source=source,
                          request=dict(host=host,method='GET',kind=kind,error=None,
                                       bounded_body_complete=True,started_at=now,
-                                      path=c.request_path('BARS',instrument,period)),
+                                      path=target('BARS',instrument,period,None),**role),
                          http_status=200,system_received_at=now,sha256=sha,body=body)
-            tx.append('track_heartbeats',record_key=track,revision=old['revision']+1 if old else 1,
-                      raw_id=rid,track=track,event_time=now,first_published_at=None,
-                      system_received_at=now,market_state='OPEN',health=health,
-                      last_success_at=c.iso(last_success) if last_success is not None else None,
-                      ttl_seconds=4500)
+            revision = old['revision']+1 if old else 1
+            last = c.iso(last_success) if last_success is not None else None
+            fields = dict(record_key=track,revision=revision,raw_id=rid,track=track,
+                          event_time=now,first_published_at=None,system_received_at=now,
+                          market_state='OPEN',health=health,last_success_at=last,ttl_seconds=4500)
+            changed_source = old is not None and old['source_type'] != source_type
+            if not changed_source:
+                tx.append('track_heartbeats',**fields)
+            else:
+                # The frozen writer already rejects a cross-grade revision.
+                with self.assertRaisesRegex(ValueError,'REVISION_SCOPE'):
+                    tx.append('track_heartbeats',**fields)
+        if changed_source:
+            # Fault injection into this disposable fixture only. Exercise the
+            # reader's independent boundary for a persisted cross-grade row.
+            with sqlite3.connect(self.db.path) as con:
+                con.execute("""INSERT INTO track_heartbeats
+                    (record_key,revision,raw_id,source_type,event_time,first_published_at,
+                     system_received_at,track,market_state,health,last_success_at,ttl_seconds)
+                    VALUES (?,?,?,?,?,NULL,?,?,'OPEN',?,?,4500)""",
+                    (track,revision,rid,source_type,now,now,track,health,last))
         return key
 
     def test_07e_unpinned_ok_cannot_cover_blind(self):
@@ -257,6 +269,27 @@ class GateTests(unittest.TestCase):
         self.build()
         self.heartbeat(source_type=c.MOCK)
         self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+
+    def _historical_heartbeat_cannot_recover(self, raw_type):
+        self.build()
+        # Imported bars are still usable with no heartbeat.
+        self.assertEqual(self.evaluate()['gate_status'],'DEGRADED')
+        self.heartbeat(health='ERROR',last_success=None)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_TRACK_HEALTH')
+        self.at += timedelta(seconds=1)
+        key = self.heartbeat(source_type=raw_type,historical=True)
+        self.assertIn(key,self.pins)
+        sidecar = self.root/'must_not_write.sqlite'
+        result = a.evaluate_and_store(self.db,sidecar,c.iso(self.at),self.pins)
+        self.blocked(result,'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+        self.assertIsNone(result['state_id'])
+        self.assertFalse(sidecar.exists())
+
+    def test_07j_pinned_research_import_cannot_cover_real_error(self):
+        self._historical_heartbeat_cannot_recover(a.GRADE)
+
+    def test_07k_real_tagged_historical_import_is_not_direct_health(self):
+        self._historical_heartbeat_cannot_recover(c.REAL)
 
     def test_08_old_1h_regression_and_independent_clocks(self):
         self.build()
