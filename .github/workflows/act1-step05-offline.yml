@@ -1,0 +1,63 @@
+name: Step 05 offline audit
+on:
+  push:
+    branches: [dev/step05-forecast-offline-20261117]
+    paths: [.github/workflows/act1-step05-offline.yml]
+permissions:
+  contents: read
+jobs:
+  fixed-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: 8831603c767ee4d8a58c941ee00f861727ad63b4
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step05-evidence"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          mkdir -p "$EVIDENCE"
+          printf 'run_id=%s\nrun_attempt=%s\nworkflow_commit=%s\nsource_commit=%s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_SHA" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8831603c767ee4d8a58c941ee00f861727ad63b4
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify fixed source and runtime
+        shell: bash
+        run: |
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            git diff --exit-code HEAD -- development
+            printf '%s  %s\n' \
+              e8dc51b279070f2e24004754553a50758108e12017b86cdddefb3a5ce6778088 development/forecast/step05_offline.py \
+              d899cd1a479528e21ac178e88e647231a613970ac820105d13b8e5901240e004 development/forecast/test_step05_offline.py | sha256sum --check
+            sha256sum development/forecast/{step05_offline,test_step05_offline}.py
+            python -c 'import sys, sqlite3; print(sys.version); print("SQLite", sqlite3.sqlite_version); assert sys.version_info[:2] == (3, 12); sqlite3.connect(":memory:").execute("CREATE TABLE smoke (id INTEGER) STRICT"); print("SQLite STRICT: OK")'
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+      - name: Run original suite without network
+        shell: bash
+        run: |
+          if sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -m unittest -v development.forecast.test_step05_offline > "$EVIDENCE/unittest.log" 2>&1; then
+            rc=0
+          else
+            rc=$?
+          fi
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/unittest.log"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          grep -E '^Ran 22 tests? in ' "$EVIDENCE/unittest.log"
+      - name: Upload original evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step05-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
