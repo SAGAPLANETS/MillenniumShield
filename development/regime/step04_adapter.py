@@ -80,7 +80,7 @@ def _request_cursor(request, inst, period):
     return historical, cursor
 
 
-def _verify_row(row, pins, inst, period, cache):
+def _approved_bars_page(row, pins, inst, period, cache):
     need(row['raw_type'] in SOURCE_TYPES and row['source'] == 'OKX'
          and row['http_status'] == 200, 'BLOCKED_SOURCE_IDENTITY')
     # Same frozen receipt verification as as_known(), inside the Bus.read
@@ -105,11 +105,16 @@ def _verify_row(row, pins, inst, period, cache):
             need(entry[0] not in seen, 'BLOCKED_DUPLICATE_RAW_OPEN')
             seen.add(entry[0])
         cache[key] = {fields['open_at']: (event, fields) for _, event, fields in parsed}
+    return cache[key]
+
+
+def _verify_row(row, pins, inst, period, cache):
+    page = _approved_bars_page(row, pins, inst, period, cache)
     need(row['system_received_at'] == row['receipt_time'] and row['source_type'] == row['raw_type']
          and (row['first_published_at'] is None
               or bus.stamp(row['first_published_at']) <= row['receipt_time']),
          'BLOCKED_RECEIPT_CLOCK')
-    found = cache[key].get(row['open_at'])
+    found = page.get(row['open_at'])
     need(found is not None, 'BLOCKED_RAW_CONFIRM_OR_ROW_MISSING')
     event, fields = found
     need(row['event_time'] == event and all(row[k] == v for k, v in fields.items()),
@@ -118,15 +123,27 @@ def _verify_row(row, pins, inst, period, cache):
 
 def _series(reader, inst, period, at, decision, pins):
     scope = inst + '|BARS|' + period
-    hb = reader.execute("""SELECT d.*,r.request_json,r.http_status FROM track_heartbeats d
-        JOIN raw_payloads r ON r.id=d.raw_id
-        WHERE d.track=? AND d.system_received_at<=? AND r.system_received_at<=? AND d.event_time<=?
+    # Select the latest visible heartbeat before authenticating it. Filtering
+    # out invalid receipts in SQL would turn a bad latest state into fallback.
+    hb = reader.execute("""SELECT d.*,r.receipt_key,r.sha256,r.body,r.request_json,r.http_status,
+               r.system_received_at AS receipt_time,r.source_type AS raw_type,r.source
+        FROM track_heartbeats d LEFT JOIN raw_payloads r ON r.id=d.raw_id
+        WHERE d.track=? AND d.system_received_at<=?
         ORDER BY d.system_received_at DESC,d.revision DESC,d.id DESC LIMIT 1""",
-                        (scope, at, at, at))
-    if hb:
-        need(bus.freshness(hb[0], at) == 'FRESH', 'BLOCKED_BAR_TRACK_HEALTH')
-        need(hb[0]['http_status'] == 200 and json.loads(hb[0]['request_json']).get('error') is None,
-             'BLOCKED_BAR_TRACK_FAILURE')
+                        (scope, at))
+    heartbeat = hb[0] if hb else None
+    cache = {}
+    if heartbeat is not None:
+        need(heartbeat['record_key'] == scope, 'BLOCKED_BAR_HEARTBEAT_SCOPE')
+        try:
+            page = _approved_bars_page(heartbeat, pins, inst, period, cache)
+            need(page, 'BLOCKED_HEARTBEAT_NO_CLOSED_BARS')
+            need(heartbeat['event_time'] == heartbeat['receipt_time'],
+                 'BLOCKED_HEARTBEAT_CLOCK')
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError,
+                ArithmeticError, RecursionError) as exc:
+            raise Blocked('BLOCKED_BAR_HEARTBEAT_EVIDENCE') from exc
+        need(bus.freshness(heartbeat, at) == 'FRESH', 'BLOCKED_BAR_TRACK_HEALTH')
     # A backfill may have no collector heartbeat. Its observation freshness
     # still has to satisfy this explicit bar-clock contract.
     width = crypto.WIDTH[period]
@@ -149,8 +166,8 @@ def _series(reader, inst, period, at, decision, pins):
     need(0 <= (decision - latest).total_seconds() <= 2 * width + 180, 'BLOCKED_BAR_TTL')
     need(len(opens) >= WINDOW, 'BLOCKED_BAR_GAP_DETECTED')
     opens = opens[-WINDOW:]
-    cache = {}
     result = []
+    heartbeat_success_verified = False
     previous = None
     for point in opens:
         start = datetime.fromisoformat(point)
@@ -170,11 +187,18 @@ def _series(reader, inst, period, at, decision, pins):
             need(row['closed'] == 1 and close == row['close_at'] and close <= row['event_time'] <= at
                  and row['event_time'] <= row['system_received_at'], 'BLOCKED_BAR_NOT_CLOSED_OR_FUTURE')
             _verify_row(row, pins, inst, period, cache)
+            if (heartbeat is not None and row['event_time'] == heartbeat['last_success_at']
+                    and row['system_received_at'] <= heartbeat['receipt_time']):
+                heartbeat_success_verified = True
             prior = row
         result.append({k: prior[k] for k in ('exchange','instrument','interval','price_basis',
                        'open_at','close_at','event_time','system_received_at','first_published_at',
                        'open','high','low','close','volume','record_key','revision',
                        'receipt_key','sha256','source_type')})
+    if heartbeat is not None:
+        # The collector attaches the final page of a paginated scan to its
+        # heartbeat; last_success_at can name a bar from an earlier page.
+        need(heartbeat_success_verified, 'BLOCKED_BAR_HEARTBEAT_LAST_SUCCESS')
     return result
 
 

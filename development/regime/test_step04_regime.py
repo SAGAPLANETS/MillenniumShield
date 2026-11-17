@@ -185,6 +185,79 @@ class GateTests(unittest.TestCase):
         self.build(overrides={(ETH,'1H'):dict(source_type=c.MOCK)})
         self.blocked(self.evaluate(),'BLOCKED_SOURCE_IDENTITY')
 
+    def heartbeat(self, *, health='OK', receipt_pin=True, source='OKX',
+                  source_type=c.REAL, host=c.HOST, kind='BARS', instrument=ETH,
+                  period='1H', last_success=AT):
+        """Synthetic test receipt shaped like the live BARS collector output."""
+        self.next_key += 1
+        key = 'heartbeat-'+str(self.next_key)
+        now = c.iso(self.at)
+        start = c.boundary(self.at,period)-c.WIDTH[period]
+        body = json.dumps(dict(code='0',data=[
+            [str(start*1000),'100','104','96','100','10','10','1000','1']
+        ])).encode()
+        sha = b.digest(body)
+        if receipt_pin:
+            self.pins[key] = sha
+        track = ETH+'|BARS|1H'
+        with self.db.submit() as tx:
+            old = tx.latest('track_heartbeats',track)
+            rid = tx.raw(receipt_key=key,source_type=source_type,source=source,
+                         request=dict(host=host,method='GET',kind=kind,error=None,
+                                      bounded_body_complete=True,started_at=now,
+                                      path=c.request_path('BARS',instrument,period)),
+                         http_status=200,system_received_at=now,sha256=sha,body=body)
+            tx.append('track_heartbeats',record_key=track,revision=old['revision']+1 if old else 1,
+                      raw_id=rid,track=track,event_time=now,first_published_at=None,
+                      system_received_at=now,market_state='OPEN',health=health,
+                      last_success_at=c.iso(last_success) if last_success is not None else None,
+                      ttl_seconds=4500)
+        return key
+
+    def test_07e_unpinned_ok_cannot_cover_blind(self):
+        self.build()
+        self.heartbeat(health='ERROR',last_success=None)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_TRACK_HEALTH')
+        self.at += timedelta(seconds=1)
+        self.heartbeat(receipt_pin=False,last_success=self.at)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+
+    def test_07f_latest_wrong_source_or_track_cannot_fall_back_to_healthy(self):
+        self.build()
+        self.heartbeat()
+        self.assertEqual(self.evaluate()['gate_status'],'DEGRADED')
+        for bad in (dict(source='OTHER'),dict(host='different.invalid'),
+                    dict(kind='MARK'),dict(instrument=BTC),dict(period='4H')):
+            with self.subTest(bad=bad):
+                self.at += timedelta(seconds=1)
+                self.heartbeat(**bad)
+                self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+
+    def test_07g_approved_matching_heartbeat_can_restore_research_gate(self):
+        self.build()
+        self.heartbeat(health='ERROR',last_success=None)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_TRACK_HEALTH')
+        self.at += timedelta(seconds=1)
+        key = self.heartbeat()
+        self.assertEqual(self.evaluate()['gate_status'],'DEGRADED')
+        pin = self.pins.pop(key)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+        self.pins[key] = '0'*64
+        self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+        self.pins[key] = pin
+        self.assertEqual(self.evaluate()['gate_status'],'DEGRADED')
+
+    def test_07h_approved_page_does_not_validate_invented_last_success(self):
+        self.build()
+        self.at += timedelta(seconds=1)
+        self.heartbeat(last_success=self.at)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_LAST_SUCCESS')
+
+    def test_07i_pinned_synthetic_source_cannot_supply_heartbeat(self):
+        self.build()
+        self.heartbeat(source_type=c.MOCK)
+        self.blocked(self.evaluate(),'BLOCKED_BAR_HEARTBEAT_EVIDENCE')
+
     def test_08_old_1h_regression_and_independent_clocks(self):
         self.build()
         # Distinct UTC boundary and path: must not affect UTC+8 daily input.
