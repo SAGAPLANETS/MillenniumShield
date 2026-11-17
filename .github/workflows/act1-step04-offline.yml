@@ -1,0 +1,60 @@
+name: Step 04 offline audit
+on:
+  push:
+    branches: [dev/step04-regime-offline-20261117]
+    paths: [.github/workflows/act1-step04-offline.yml]
+permissions:
+  contents: read
+jobs:
+  fixed-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: aeccbb656944dc8ddcc6c63f3e616fb87a67f0cf
+      EVIDENCE: ${{ runner.temp }}/step04-evidence
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          mkdir -p "$EVIDENCE"
+          printf 'run_id=%s\nrun_attempt=%s\nworkflow_commit=%s\nsource_commit=%s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_SHA" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: aeccbb656944dc8ddcc6c63f3e616fb87a67f0cf
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify fixed source and runtime
+        shell: bash
+        run: |
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            git diff --exit-code HEAD -- development
+            sha256sum development/regime/{aegis_w3_regime,step04_adapter,test_step04_regime}.py
+            printf '%s  %s\n' 0459a8f375924cea581d5b6a72f5e15b0b521c216a3cd2e65b3ddaa2fffaaf43 development/regime/aegis_w3_regime.py | sha256sum --check
+            python -c 'import sys, sqlite3; print(sys.version); print("SQLite", sqlite3.sqlite_version); assert sys.version_info[:2] == (3, 12)'
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+      - name: Run original suite without network
+        shell: bash
+        run: |
+          if sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -m unittest -v development.regime.test_step04_regime > "$EVIDENCE/unittest.log" 2>&1; then
+            rc=0
+          else
+            rc=$?
+          fi
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/unittest.log"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          grep -E '^Ran 24 tests? in ' "$EVIDENCE/unittest.log"
+      - name: Upload original evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step04-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
