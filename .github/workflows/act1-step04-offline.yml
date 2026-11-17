@@ -11,11 +11,12 @@ jobs:
     timeout-minutes: 15
     env:
       SOURCE_SHA: aeccbb656944dc8ddcc6c63f3e616fb87a67f0cf
-      EVIDENCE: ${{ runner.temp }}/step04-evidence
     steps:
       - name: Initialize evidence
         shell: bash
         run: |
+          EVIDENCE="$RUNNER_TEMP/step04-evidence"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$EVIDENCE"
           printf 'run_id=%s\nrun_attempt=%s\nworkflow_commit=%s\nsource_commit=%s\n' \
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_SHA" > "$EVIDENCE/run.txt"
