@@ -1,0 +1,81 @@
+name: Step05 phase5 offline evidence
+on:
+  push:
+    branches: [dev/step05-phase5-materialization-20261119]
+    paths: [.github/workflows/act1-step05-phase5-offline.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: 32f9cf2f6a66de0259d80fd0739dc3d1dbdd0f15
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step05-phase5"
+          mkdir -p "$EVIDENCE/input"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'STEP02_ARCHIVE=%s/input/step02.zip\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'run_id=%s\nrun_attempt=%s\nworkflow_commit=%s\nsource_commit=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_SHA" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/materialize-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 32f9cf2f6a66de0259d80fd0739dc3d1dbdd0f15
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Download only approved GitHub artifact before isolation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api repos/SAGAPLANETS/MillenniumShield-Updates/actions/artifacts/14140611257/zip > "$STEP02_ARCHIVE"
+          printf '%s  %s\n' c8b3f604876f7b8aab6f66ff8ff1ea31e6d5707b22fc424dd2f111dae9cb81fa "$STEP02_ARCHIVE" | sha256sum --check | tee "$EVIDENCE/archive-download.log"
+      - name: Verify frozen source and runtime
+        shell: bash
+        run: |
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            git diff --exit-code HEAD -- development
+            printf '%s\n' \
+              'b1e4f1889fa1cdd8ee337a87fb8f6afeb70939c7fe6df5539fba0774c6e6ba4d  development/forecast/model_spec_manifest.json' \
+              '874a8b5306776a40c06bdc6abf08e022fc080842450df1f36b4c5b9016b739ee  development/forecast/step05_phase5_bridge.py' \
+              'a87c06c0ea0073f0bed7b7d2cb93f3b1a049a764840604766a55834c4ce120d7  development/forecast/test_step05_phase5.py' | sha256sum --check
+            python -c 'import sys,sqlite3; print(sys.version); print("SQLite",sqlite3.sqlite_version); assert sys.version_info[:2]==(3,12); sqlite3.connect(":memory:").execute("create table smoke(id integer) strict"); print("STRICT OK")'
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+      - name: Run original 34 and new 10 tests without network
+        shell: bash
+        run: |
+          if sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env STEP02_ARCHIVE="$STEP02_ARCHIVE" "$(command -v python)" -m unittest -v development.forecast.test_step05_offline development.forecast.test_step05_evidence development.forecast.test_step05_phase5 > "$EVIDENCE/unittest.log" 2>&1; then rc=0; else rc=$?; fi
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/unittest.log"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          grep -E '^Ran 44 tests? in ' "$EVIDENCE/unittest.log"
+      - name: Materialize isolated research database without network
+        shell: bash
+        run: |
+          if sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -m development.forecast.step05_phase5_bridge --archive "$STEP02_ARCHIVE" --output "$EVIDENCE/materialized" > "$EVIDENCE/materialize.log" 2>&1; then rc=0; else rc=$?; fi
+          printf '%s\n' "$rc" > "$EVIDENCE/materialize-exit.txt"
+          cat "$EVIDENCE/materialize.log"
+          exit "$rc"
+      - name: Hash original evidence
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload original evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step05-phase5-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
