@@ -1,0 +1,61 @@
+name: Step08 offline deterministic equity candidate
+on:
+  push:
+    branches: [dev/step08-deterministic-equity-20261119]
+    paths: [.github/workflows/act1-step08-deterministic-equity.yml]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: 99a9557cf18f0354a779594869ce89c0b3746ad6
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step08-equity"
+          mkdir -p "$EVIDENCE"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'run_id=%s\nrun_attempt=%s\nworkflow_sha=%s\nsource_sha=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$SOURCE_SHA" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 99a9557cf18f0354a779594869ce89c0b3746ad6
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Freeze and verify runtime
+        shell: bash
+        run: |
+          {
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            git diff --exit-code HEAD -- development
+            python -c 'import sys, sqlite3; print(sys.version); print("SQLite",sqlite3.sqlite_version); assert sys.version_info[:2] == (3,12)'
+            python -c 'import hashlib; from pathlib import Path; paths=("development/a6/grid.py","development/a6/optimization.py","development/step08/equity.py","development/step08/test_equity.py"); [print(p,hashlib.sha256(Path(p).read_bytes()).hexdigest()) for p in paths]'
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+      - name: Run offline tests with network namespace isolated
+        shell: bash
+        run: |
+          if sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest -v development.step08.test_equity development.a6.tests.test_optimization > "$EVIDENCE/unittest.log" 2>&1; then rc=0; else rc=$?; fi
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/unittest.log"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          grep -E '^Ran [0-9]+ tests? in ' "$EVIDENCE/unittest.log"
+      - name: Hash evidence
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload evidence even on test failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step08-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
