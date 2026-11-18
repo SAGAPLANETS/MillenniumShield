@@ -360,7 +360,24 @@ class ForecastLedger:
         return ident
 
     def issue(self, spec):
+        return self._seal(issue_payload(spec))
+
+    def issue_with_evidence(self, spec, source_db, *, review_bytes,
+                            trusted_review_sha256, calibration_bytes):
+        """Seal verification alongside a real research abstention; never lift PIT."""
+        from .step05_evidence import verify
+
         p = issue_payload(spec)
+        require(p['mode'] == 'RESEARCH_ONLY_RETROACTIVE' and p['status'] == 'ABSTAIN',
+                'RESEARCH_EVIDENCE_SCOPE_REQUIRED')
+        p['evidence'] = verify(source_db, p, review_bytes=review_bytes,
+                               trusted_review_sha256=trusted_review_sha256,
+                               calibration_bytes=calibration_bytes)
+        p['abstain_reasons'].append('PIT_NOT_PROVEN' if p['evidence']['status'] != 'ABSTAIN'
+                                    else 'EVIDENCE_' + p['evidence']['reason'])
+        return self._seal(p)
+
+    def _seal(self, p):
         p['vintage_id'] = 'S05_' + digest(p)
         self._append('forecasts', p['vintage_id'], p)
         return p['vintage_id']
