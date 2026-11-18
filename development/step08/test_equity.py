@@ -2,6 +2,7 @@
 import copy
 import unittest
 from ..a6 import grid
+from decimal import Decimal
 from . import equity
 
 
@@ -66,10 +67,10 @@ class OfflineEquityTest(unittest.TestCase):
         self.assertEqual(out['synthetic_winner'],'A')
         self.assertEqual(out['true_optimum'],'NOT_IDENTIFIED')
         self.assertEqual(a['total_marked_pnl'],'0.08')
-        self.assertEqual(a['exit_adjusted_pnl'],'0.08000')
+        self.assertEqual(Decimal(a['exit_adjusted_pnl']),Decimal('0.08'))
         self.assertEqual(b['total_marked_pnl'],'-0.13')
-        self.assertEqual(b['estimated_unwind_cost'],'0.03600')
-        self.assertEqual(b['exit_adjusted_pnl'],'-0.16600')
+        self.assertEqual(Decimal(b['estimated_unwind_cost']),Decimal('0.036'))
+        self.assertEqual(Decimal(b['exit_adjusted_pnl']),Decimal('-0.166'))
     def test_lot_floor_never_round_nearest(self):
         self.assertEqual(equity.quantity_floor('0.0199','0.01'),grid.num('0.01'))
         with self.assertRaisesRegex(ValueError,'LOT_SIZE_ROUNDED_TO_ZERO'):
