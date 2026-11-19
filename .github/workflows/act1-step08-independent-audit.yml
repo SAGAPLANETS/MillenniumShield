@@ -1,0 +1,90 @@
+name: Step08 Work independent isolated audit
+on:
+  push:
+    branches: ["dev/step08-work-independent-audit-20261119"]
+    paths: [".github/workflows/act1-step08-independent-audit.yml"]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step08-independent"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          mkdir -p "$EVIDENCE"
+          printf 'source_sha=2c714f87ee3faa561b4d7dc5bf0026a120e24d5b\nworkflow_sha=%s\nrun_id=%s\nattempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/before-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2c714f87ee3faa561b4d7dc5bf0026a120e24d5b
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Verify fixed source and frozen dependencies
+        shell: bash
+        run: |
+          {
+            test "$(git rev-parse HEAD)" = "2c714f87ee3faa561b4d7dc5bf0026a120e24d5b"
+            git diff --exit-code
+            python --version
+            python -c "import sqlite3; print('SQLite',sqlite3.sqlite_version)"
+            sha256sum -c <<'HASHES'
+          d8d7cb1b0e1e7ed408c41e3fc30ecdef6c78d415a37232445c937c17196d06ef  development/step08/equity.py
+          3d30af594de9addc0899eb36e0c36519c5c47966e0146ff4e4f42db3baead40e  development/step08/test_independent_audit.py
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          f265216fe7814f8eb370080c197a2b73f0f7393026320714d669a1317ada27e6  development/a6/optimization.py
+          7c595a806b277f966c023dd4472aee168ecb01bcd5de62d426bb9a913779de5a  development/step08/test_equity.py
+          HASHES
+            git show 3afc440a2ad695ad072db53e4d2ad55c574bc110:development/step08/equity.py > "$EVIDENCE/original-equity.py"
+            printf '7d500772a5eb0dc63eda6d4d48ea8bb930e225b22340c40f29060ab0b2a94f91  %s/original-equity.py\n' "$EVIDENCE" | sha256sum -c
+            git archive HEAD development/step08 > "$EVIDENCE/step08-source.tar"
+          } > "$EVIDENCE/preflight.log" 2>&1
+      - name: Reproduce three original P1 failures without network
+        shell: bash
+        run: |
+          set +e
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env ORIGINAL_EQUITY_PATH="$EVIDENCE/original-equity.py" python - <<'PY' > "$EVIDENCE/before-red.log" 2>&1
+          import importlib.util, os, sys, unittest
+          import development.step08.test_equity as fixture
+          import development.step08.test_independent_audit as red
+          spec=importlib.util.spec_from_file_location("development.step08.audit_original",os.environ["ORIGINAL_EQUITY_PATH"])
+          old=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(old)
+          fixture.equity=old
+          names=["test_p1_contract_multiplier_must_be_comparable","test_p1_different_observed_mark_paths_cannot_be_ranked_together","test_p1_exit_cost_cannot_bypass_minimum_final_equity"]
+          result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(red.IndependentAudit(name) for name in names))
+          sys.exit(1 if len(result.failures)==3 and not result.errors else 2)
+          PY
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/before-exit.txt"
+          cat "$EVIDENCE/before-red.log"
+          test "$rc" = 1
+      - name: Run original and independent regressions without network
+        shell: bash
+        run: |
+          set +e
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python -m unittest -v development.step08.test_equity development.step08.test_independent_audit development.a6.test_grid development.a6.test_optimization > "$EVIDENCE/unittest.log" 2>&1
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/unittest.log"
+          exit "$rc"
+      - name: Hash raw evidence
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: step08-work-independent-evidence
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 30
