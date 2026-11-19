@@ -50,8 +50,10 @@ jobs:
         shell: bash
         run: |
           set +e
-          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env ORIGINAL_EQUITY_PATH="$EVIDENCE/original-equity.py" python - <<'PY' > "$EVIDENCE/before-red.log" 2>&1
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env ORIGINAL_EQUITY_PATH="$EVIDENCE/original-equity.py" "$(command -v python)" - <<'PY' > "$EVIDENCE/before-red.log" 2>&1
           import importlib.util, os, sys, unittest
+          print('isolated_runtime', sys.version)
+          assert sys.version_info[:2] == (3,12)
           import development.step08.test_equity as fixture
           import development.step08.test_independent_audit as red
           spec=importlib.util.spec_from_file_location("development.step08.audit_original",os.environ["ORIGINAL_EQUITY_PATH"])
@@ -69,8 +71,9 @@ jobs:
       - name: Run original and independent regressions without network
         shell: bash
         run: |
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -c "import sys; print(sys.version); assert sys.version_info[:2] == (3,12)" > "$EVIDENCE/isolated-runtime.log" 2>&1
           set +e
-          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- python -m unittest -v development.step08.test_equity development.step08.test_independent_audit development.a6.test_grid development.a6.test_optimization > "$EVIDENCE/unittest.log" 2>&1
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -m unittest -v development.step08.test_equity development.step08.test_independent_audit development.a6.tests.test_grid development.a6.tests.test_optimization > "$EVIDENCE/unittest.log" 2>&1
           rc=$?
           printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
           cat "$EVIDENCE/unittest.log"
