@@ -38,3 +38,15 @@ The separate fixed-source isolated CI supplies actual Run, Job and Artifact in t
 - No economic edge, calibration, PIT or live safety claims follow from synthetic ranking.
 
 Verdict: original candidate HOLD_P1; patched branch WORK_SELF_TEST_ONLY / CANDIDATE_STEP08_P1_FIX_FOR_CHAT_REVIEW. No P0 found in covered scope; unknown inputs remain unproven. No Step08 full product acceptance. PIT_VALID=0; REAL_ACCOUNT_VALIDATED=NO; PREDICTIVE_EDGE=INSUFFICIENT_EVIDENCE; FORMAL_TRADE_PERMISSION=DENY; AUTO_TRADE=PROHIBITED; STEP09=NOT_AUTHORIZED.
+
+## Executed isolated CI evidence — final handoff
+
+- Business source: 2c714f87ee3faa561b4d7dc5bf0026a120e24d5b.
+- CI-only final commit: dbbb3f7f2b01192ae893c27a44346145ab593926.
+- Run [44436855263](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/44436855263), Job 135267752294, Artifact [14488159562](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/44436855263/artifacts/14488159562).
+- Artifact ZIP SHA256: e3218edea821600053376f7498c77a9a1860ec2b6166f38181041829dacaf002. Work downloaded actual ZIP, checked CRC and every SHA256SUMS entry.
+- Python3.12.16 / SQLite3.46.1, explicit interpreter under sudo unshare --net. Original three P1 assertions fail as expected (exit1); patched full suite38/38 passes (exit0). Fixed-source and frozen A6 hashes pass. No market GET, account or trading operation.
+- First audit CI Run44436751623 / Job135267408284 / Artifact14488487812 FAILED and is preserved. Its original negative reproduction3/3 and patched Step08 23/23 ran; A6 test module paths were mistakenly specified without ".tests", causing2 import errors. Additionally sudo selected system Python3.14 rather than setup Python. This is NOT accepted Python3.12 full-suite evidence.
+- Only the new audit workflow was corrected: actual A6 test paths and absolute Python executable plus in-isolation3.12 assertion. No business or test assertions were changed between the two CI runs. First artifact ZIP SHA256 a462610e073d197182a53e8c4c0e54eee36ee54f08504c19b2572b1ef172896b; CRC and all member hashes also verified.
+- Independent branch: dev/step08-work-independent-audit-20261119. Final report-only commit is not a new tested business revision; use the business/CI pins above. Original author branch and PR14 remain untouched. Only4 paths differ from the fixed review baseline: equity.py, test_independent_audit.py, this report and the new independent workflow.
+- Delivery verdict remains CANDIDATE_STEP08_P1_FIX_FOR_CHAT_REVIEW / WORK_SELF_TEST_ONLY. Original candidate HOLD_P1. Stop for Chat re-review; Step09 not authorized.
