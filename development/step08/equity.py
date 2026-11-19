@@ -114,10 +114,16 @@ def compare(raw, expected_sha256):
             model = _ledger(candidate, rounded, step, doc['as_of'])
             end = model['rows'][-1]
             beginning = model['rows'][0]
-            # Fair comparison: exactly the same asset, side, initial cash and
-            # valuation time/price; flows after start remain performance-neutral.
+            # Same contract units and observed mark path, not just final price.
+            # A common sparse path still cannot certify unobserved intrabar risk.
+            first_event = candidate['ledger']['events'][0]
+            multiplier = _amount(first_event['multiplier'], positive=True)
+            mark_path = tuple((e['at'], _amount(e['price'], positive=True))
+                              for e in candidate['ledger']['events']
+                              if e['type'] in ('BOT_START', 'PRICE_MARK'))
             identity = (model['instrument'], model['side'], model['as_of'],
-                        beginning['initial_investment'], end['mark'], end['mark_at'])
+                        beginning['initial_investment'], end['mark'], end['mark_at'],
+                        multiplier, first_event['at'], mark_path)
             grid.require(reference is None or identity == reference,
                          'NONCOMPARABLE_MARK_OR_CAPITAL')
             reference = identity
@@ -130,7 +136,6 @@ def compare(raw, expected_sha256):
             grid.require(equity - flows == total, 'FLOW_NEUTRAL_IDENTITY')
             quantity = _amount(end['open_position_qty'], nonnegative=True)
             mark = _amount(end['mark'], positive=True)
-            multiplier = _amount(candidate['ledger']['events'][0]['multiplier'], positive=True)
             notional = quantity * mark * multiplier
             fee_est = notional * fee
             slip_est = notional * slip
@@ -149,6 +154,8 @@ def compare(raw, expected_sha256):
                 gates.append('MIN_COMPLETED_GROUPS')
             if equity < min_equity or equity <= 0:
                 gates.append('MIN_FINAL_EQUITY')
+            if equity - unwind_est < min_equity or equity - unwind_est <= 0:
+                gates.append('MIN_EXIT_ADJUSTED_EQUITY')
             if worst is None or worst > max_ratio:
                 gates.append('SAMPLED_EXPOSURE_TO_EQUITY_LIMIT')
             results.append(dict(
