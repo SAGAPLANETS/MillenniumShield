@@ -28,7 +28,7 @@ jobs:
           d8785483ad3c2b333b2a50e90c201090a163f8880c4c4fbbd8d771f833dec58f  development/step08/order_guard.py
           68fea3c776e5e933ac05c86cb78bdb308c203e8ee136aa3e68a78305e6253160  development/step09/sandbox.py
           e2cc76dd9e43cef8ee36ea25a8d0dc6f4be6819a6e7aa1284a90c0552b9e4e37  development/step09/test_v3_a6_evidence.py
-          871fb396b4d0ab23b97b326072426422697d659729d8ca9bb0cd623c3bc14954  development/step09/test_v3_p1_order_guard.py
+          3a8e05174ddf80e54ed91ea0228cc3258cf21d24a451fa73a74fb7e01aa2538d  development/step09/test_v3_p1_order_guard.py
           HASHES
       - name: Run V3 original 26 plus 4 P1 and frozen A6/PR14 regression without network
         shell: bash
