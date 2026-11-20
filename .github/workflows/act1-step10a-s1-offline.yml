@@ -1,0 +1,48 @@
+name: Step10-A S1 offline sentinel isolated gate
+on:
+  push:
+    branches: [dev/step10a-s1-offline-sentinel-20261121]
+permissions:
+  contents: read
+jobs:
+  step10a-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Freeze baseline, scope and Python
+        shell: bash
+        run: |
+          python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3,12)'
+          git diff --exit-code HEAD
+          git diff --name-only 857a2c846e0425a39e0a01630a1dbf1a41cb4711...HEAD > /tmp/step10-changed.txt
+          python - <<'PY'
+          from pathlib import Path
+          changed=set(Path('/tmp/step10-changed.txt').read_text().splitlines())
+          allowed={'.github/workflows/act1-step10a-s1-offline.yml','development/step10/sentinel.py','development/step10/test_sentinel.py'}
+          assert changed==allowed, f'INVALID_SCOPE:{changed}'
+          PY
+          sha256sum -c <<'HASHES'
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          d8d7cb1b0e1e7ed408c41e3fc30ecdef6c78d415a37232445c937c17196d06ef  development/step08/equity.py
+          c4c91831df1474eb25e849afeaefe3542c289f408f4b98d7c9adcd2df5303e20  development/step10/sentinel.py
+          3c80f03e5c4277b5718a9223debcc6c4335fd1a1024f2be787aea65f6c0f7289  development/step10/test_sentinel.py
+          HASHES
+      - name: Run Step10-A 14 tests and inherited 76 regression tests without network
+        shell: bash
+        run: |
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest -v \
+            development.step10.test_sentinel \
+            development.step09.test_v3_a6_evidence \
+            development.step09.test_v3_p1_order_guard \
+            development.step08.test_equity \
+            development.step08.test_independent_audit \
+            development.a6.tests.test_grid \
+            development.a6.tests.test_optimization \
+            development.a6.tests.test_validation
