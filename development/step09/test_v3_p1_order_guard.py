@@ -66,6 +66,46 @@ class V3P1OrderGuardTests(unittest.TestCase):
         self.assertEqual(tuple(x[3] for x in replay.versioned_fifo_lots),('V1','V1','V2'))
         self.assertEqual(tuple(x[0] for x in replay.versioned_fifo_lots),(Decimal('1.50'),Decimal('2.27'),Decimal('4.50')))
 
+    def test_historical_order_and_snapshot_are_frozen_before_and_after_resize(self):
+        gate = OrderGatewaySandbox(max_order_qty='3.77', lot_sz='0.01')
+        original = gate.receive_order(order_id='FROZEN', group_id='G1',
+                                      order_qty='3.77', group_qty='3.77')
+        partial = gate.record_fill(order_id='FROZEN', qty='1.50')
+        snapshot = gate.active_config('V1')
+        gate.add_strategy_investment(max_order_qty='5.66')
+        for obj, attr, injected in (
+            (original, 'config_version', 'V2'),
+            (partial, 'config_version', 'V2'),
+            (partial, 'order_qty', Decimal('5.66')),
+            (snapshot, 'max_order_qty', Decimal('5.66')),
+        ):
+            with self.subTest(attribute=attr):
+                with self.assertRaises(FrozenInstanceError):
+                    setattr(obj, attr, injected)
+        with self.assertRaises(ConfigVersionError):
+            gate.record_fill(order_id='FROZEN', qty='2.27', config_version='V2')
+        with self.assertRaises(OversizedOrderError):
+            gate.record_fill(order_id='FROZEN', qty='5.00')
+        completed = gate.record_fill(order_id='FROZEN', qty='2.27', config_version='V1')
+        self.assertEqual(completed.config_version, 'V1')
+        self.assertEqual(completed.filled_qty, Decimal('3.77'))
+        self.assertEqual(gate.active_config('V1').max_order_qty, Decimal('3.77'))
+
+    def test_all_five_actions_keep_liquidation_unverified(self):
+        from .test_v3_a6_evidence import fixture, run_sim
+        stressed = run_sim(fixture(mark='5500'), target_mark='6000')
+        self.assertEqual(stressed['liquidation_status'], 'UNVERIFIED')
+        self.assertNotIn('liquidated', stressed)
+        for action, result in stressed['actions'].items():
+            with self.subTest(action=action):
+                self.assertNotIn('liquidated', result)
+                self.assertEqual(result['liquidation_status'], 'UNVERIFIED')
+                self.assertIs(result['executable'], False)
+                self.assertIsNone(result['trading_action'])
+        self.assertFalse(stressed['actions']['EXIT_REARM']['rearm_eligible'])
+        self.assertEqual(stressed['FORMAL_TRADE_PERMISSION'], 'DENY')
+        self.assertEqual(stressed['AUTO_TRADE'], 'PROHIBITED')
+
     def test_reject_oversized_order_against_config(self):
         with self.assertRaises(OversizedOrderError):
             audit_a6_order_events(doc(fill(order_qty='4.00',group_qty='3.77')),Decimal('0.01'))
