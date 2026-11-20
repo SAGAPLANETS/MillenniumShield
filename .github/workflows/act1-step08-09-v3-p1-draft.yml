@@ -1,0 +1,43 @@
+name: Step08-09 V3 P1 isolated offline gate
+on:
+  push:
+    branches: [dev/step08-09-v3-p1-minimal-20261121]
+permissions:
+  contents: read
+jobs:
+  v3-a6-independent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify Python 3.12, frozen A6 and original Step08
+        shell: bash
+        run: |
+          python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3,12)'
+          git diff --exit-code HEAD
+          sha256sum -c <<'HASHES'
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          d8d7cb1b0e1e7ed408c41e3fc30ecdef6c78d415a37232445c937c17196d06ef  development/step08/equity.py
+          9dd2c7649e9271e135310626d6815e692777d43bd92a2a16e07bdcedcc0f9c6e  development/step08/optimizer.py
+          d8785483ad3c2b333b2a50e90c201090a163f8880c4c4fbbd8d771f833dec58f  development/step08/order_guard.py
+          68fea3c776e5e933ac05c86cb78bdb308c203e8ee136aa3e68a78305e6253160  development/step09/sandbox.py
+          e2cc76dd9e43cef8ee36ea25a8d0dc6f4be6819a6e7aa1284a90c0552b9e4e37  development/step09/test_v3_a6_evidence.py
+          871fb396b4d0ab23b97b326072426422697d659729d8ca9bb0cd623c3bc14954  development/step09/test_v3_p1_order_guard.py
+          HASHES
+      - name: Run V3 original 26 plus 4 P1 and frozen A6/PR14 regression without network
+        shell: bash
+        run: |
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest -v \
+            development.step09.test_v3_a6_evidence \
+            development.step09.test_v3_p1_order_guard \
+            development.step08.test_equity \
+            development.step08.test_independent_audit \
+            development.a6.tests.test_grid \
+            development.a6.tests.test_optimization \
+            development.a6.tests.test_validation
