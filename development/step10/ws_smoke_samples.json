@@ -1,0 +1,28 @@
+{
+  "source_run": 44877162049,
+  "source_artifact": 14696457044,
+  "source_artifact_zip_sha256": "a800b47345f555667b442b11048c19465d56119e791b1526466f46420a6919f9",
+  "role": "ARCHIVED_REAL_SAMPLE_REPLAY_NOT_LIVE",
+  "samples": {
+    "BTC-USDT-SWAP:mark-price": {
+      "received_at_utc": "2026-11-21T06:47:00.306+00:00",
+      "sha256": "b83231584de25392253466ebd7fc91c2dea8dc456ec8a23ee30c52dda12086c6",
+      "raw": "{\"arg\":{\"channel\":\"mark-price\",\"instId\":\"BTC-USDT-SWAP\"},\"data\":[{\"instId\":\"BTC-USDT-SWAP\",\"instType\":\"SWAP\",\"markPx\":\"57323.3\",\"ts\":\"1795243620152\"}]}"
+    },
+    "ETH-USDT-SWAP:mark-price": {
+      "received_at_utc": "2026-11-21T06:47:00.306+00:00",
+      "sha256": "610b3fde9afad5050a73bc92f012842e21e5ec3411873a3adfde18d54b0f6c02",
+      "raw": "{\"arg\":{\"channel\":\"mark-price\",\"instId\":\"ETH-USDT-SWAP\"},\"data\":[{\"instId\":\"ETH-USDT-SWAP\",\"instType\":\"SWAP\",\"markPx\":\"1624.73\",\"ts\":\"1795243620160\"}]}"
+    },
+    "ETH-USDT-SWAP:trades": {
+      "received_at_utc": "2026-11-21T06:47:00.306+00:00",
+      "sha256": "d219851a967319d69063aadcca13b3c9959311bc76a1942b3295c999bd0a4bd3",
+      "raw": "{\"arg\":{\"channel\":\"trades\",\"instId\":\"ETH-USDT-SWAP\"},\"data\":[{\"instId\":\"ETH-USDT-SWAP\",\"tradeId\":\"4565270903\",\"px\":\"1625\",\"sz\":\"11\",\"side\":\"buy\",\"ts\":\"1795243620251\",\"count\":\"1\",\"source\":\"0\",\"seqId\":354678041804}]}"
+    },
+    "BTC-USDT-SWAP:trades": {
+      "received_at_utc": "2026-11-21T06:47:00.306+00:00",
+      "sha256": "acc6ddcab933dd60767472f452bc4304cad68d729f535056339dd591c05b21fb",
+      "raw": "{\"arg\":{\"channel\":\"trades\",\"instId\":\"BTC-USDT-SWAP\"},\"data\":[{\"instId\":\"BTC-USDT-SWAP\",\"tradeId\":\"3111048463\",\"px\":\"57339.4\",\"sz\":\"0.03\",\"side\":\"buy\",\"ts\":\"1795243620252\",\"count\":\"2\",\"source\":\"0\",\"seqId\":356116826119}]}"
+    }
+  }
+}
