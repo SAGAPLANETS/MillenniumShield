@@ -1,0 +1,497 @@
+name: Step10B LIVE-INTEGRATION-S1 public OKX WSS acceptance
+on:
+  push:
+    branches: [dev/step10b-live-s1-20261121]
+    paths:
+      - '.github/workflows/step10b-live-s1-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-s1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Initialize S1 evidence directory
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step10b-live-s1"
+          mkdir -p "$EVIDENCE"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'workflow_sha=%s\nbase_sha=4fa538ab23aaf86be31de379fa8d3b04609ed197\nrun_id=%s\nattempt=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/live-180s-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/live-180s-audit-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/fault-6a-reconnect-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/fault-6b-single-ttl-exit.txt"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned websockets 16.0
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-input websockets==16.0
+
+      - name: Preflight frozen hashes, budget calculation, and scope check
+        id: preflight
+        shell: bash
+        run: |
+          {
+            test "$GITHUB_REF_NAME" = "dev/step10b-live-s1-20261121"
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            git merge-base --is-ancestor 4fa538ab23aaf86be31de379fa8d3b04609ed197 "$GITHUB_SHA"
+            git rev-parse HEAD
+            python3 -c 'import sys,sqlite3,websockets;print(sys.version);print("SQLite",sqlite3.sqlite_version);print("websockets",websockets.__version__);assert sys.version_info[:2]==(3,12);assert websockets.__version__=="16.0"'
+            cat <<'EOF' | sha256sum -c -
+          e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2  development/step10/ws_connector.py
+          92cab6326386d64e012e4d80d14f00fd431f1fc1e6cf05c3619889561da74689  development/step10/test_ws_connector.py
+          0dcc18b032e69fe4aab975b7faf46cd3271187f2db64c923c45058575500e1a9  development/bus/schema.py
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          EOF
+            git diff --name-only 4fa538ab23aaf86be31de379fa8d3b04609ed197...HEAD > "$EVIDENCE/changed-files.txt"
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          import sys; sys.path.insert(0, os.getcwd())
+          from development.step10 import ws_connector as c
+
+          changed = set(Path(os.environ['EVIDENCE'], 'changed-files.txt').read_text().splitlines())
+          allowed = {'.github/workflows/step10b-live-s1-integration.yml'}
+          assert changed == allowed, f'OUT_OF_SCOPE_CHANGE: {changed}'
+
+          # Pre-run budget audit for 180-second public OKX 4-stream run
+          budget = dict(
+              connector_module='development.step10.ws_connector',
+              endpoint=c.URL,
+              streams=sorted([f"{inst}|{ch}" for inst, ch in c.STREAMS]),
+              planned_seconds=180,
+              required_continuous_fresh_seconds=120.0,
+              connector_max_connections=3,
+              connector_max_frames=300000,
+              connector_max_bytes=268435456,
+              single_frame_reserve_bytes=262144,
+              effective_usable_bytes=268435456 - 262144,
+              baseline_60s_smoke_run_id=44877162049,
+              baseline_60s_observed_frames=52595,
+              baseline_60s_capture_seconds=60.001,
+              projected_180s_frames_at_observed_rate=round(52595 / 60.001 * 180),
+              frame_headroom_at_observed_rate=round(300000 / (52595 / 60.001 * 180), 2),
+              budget_note="Measured rate is observational, not an upper bound; budget exhaustion is a real test failure.",
+              safety_gates=c.SAFETY,
+          )
+          Path(os.environ['EVIDENCE'], 'budget-calculation.json').write_text(json.dumps(budget, indent=2))
+          print(json.dumps(budget, indent=2))
+          PY
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+
+      - name: Stage 1 - Live Public OKX WSS 180s End-to-End Run (frozen ws_connector.run)
+        env:
+          STEP10B_LIVE_READONLY_OPT_IN: '1'
+        shell: bash
+        run: |
+          set +e
+          # The frozen CLI offers only --seconds, hardwiring a 100k-frame default.
+          # Use its same audited run() entry point with explicit finite S1 budgets.
+          python3 - <<'PY' > "$EVIDENCE/live-180s-summary.json" 2> "$EVIDENCE/live-180s-stderr.log"
+          import asyncio, json, os, time
+          from pathlib import Path
+          from development.step10 import ws_connector as c
+          assert os.environ.get('STEP10B_LIVE_READONLY_OPT_IN') == '1', 'EXPLICIT_PUBLIC_WSS_OPT_IN_REQUIRED'
+          db_path = Path(os.environ['EVIDENCE']) / 'live_s1_180s.sqlite'
+          assert not db_path.exists(), 'S1_DATABASE_ALREADY_EXISTS'
+          db = c.bus.Bus(db_path)
+          db.initialize()
+          started = time.monotonic()
+          result = asyncio.run(c.run(db, seconds=180, max_connections=3,
+                                     max_frames=300000, max_bytes=268435456, mode=c.REAL))
+          result['runner_elapsed_seconds'] = round(time.monotonic() - started, 3)
+          print(json.dumps(result, indent=2))
+          raise SystemExit(c.exit_code(result))
+          PY
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/live-180s-exit.txt"
+          cat "$EVIDENCE/live-180s-summary.json"
+          cat "$EVIDENCE/live-180s-stderr.log"
+          test "$rc" = 0 || exit "$rc"
+
+      - name: Stage 1 Audit - Verify ACKs, Snapshots, Timestamps, and Continuous >=120s Four-Stream FRESH Window
+        shell: bash
+        run: |
+          set +e
+          python3 - <<'PY' > "$EVIDENCE/live-180s-audit.json" 2> "$EVIDENCE/live-180s-audit.err"
+          from datetime import datetime, timedelta, timezone
+          import hashlib, json, os, sqlite3
+          from pathlib import Path
+          import sys; sys.path.insert(0, os.getcwd())
+          from development.step10 import ws_connector as c
+
+          ev_dir = Path(os.environ['EVIDENCE'])
+          db_path = ev_dir / 'live_s1_180s.sqlite'
+          summary = json.loads((ev_dir / 'live-180s-summary.json').read_text())
+          cli_exit = int((ev_dir / 'live-180s-exit.txt').read_text().strip())
+
+          conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+          conn.row_factory = sqlite3.Row
+
+          integrity = conn.execute('PRAGMA integrity_check').fetchone()[0]
+          fk_violations = conn.execute('PRAGMA foreign_key_check').fetchall()
+          assert integrity == 'ok', f'SQLITE_INTEGRITY_FAIL: {integrity}'
+          assert len(fk_violations) == 0, f'SQLITE_FK_FAIL: {fk_violations}'
+
+          # 1. Audit raw_payloads (WSS frames vs LOCAL_HEALTH checkpoints, SHA256 digest match, 4 stream ACKs)
+          raw_rows = conn.execute('SELECT id, receipt_key, source_type, request_json, system_received_at, sha256, body FROM raw_payloads ORDER BY id').fetchall()
+          wss_raw_count = 0
+          health_raw_count = 0
+          sha256_mismatches = 0
+          observed_acks = set()
+          continuous_fresh_max_sec = 0.0
+          fresh_start_dt = None
+          prev_fresh_dt = None
+          current_fresh_session = None
+          max_allowed_checkpoint_gap_sec = 2.5
+          health_checkpoints = []
+
+          for r in raw_rows:
+              body_bytes = bytes(r['body'])
+              if hashlib.sha256(body_bytes).hexdigest() != r['sha256']:
+                  sha256_mismatches += 1
+              assert r['source_type'] == c.REAL, f"UNEXPECTED_RAW_SOURCE_TYPE: {r['source_type']}"
+              req = json.loads(r['request_json'])
+              if req.get('transport') == 'WSS':
+                  wss_raw_count += 1
+                  try:
+                      doc = json.loads(body_bytes.decode('utf-8'))
+                      if isinstance(doc, dict) and doc.get('event') == 'subscribe':
+                          arg = doc.get('arg', {})
+                          observed_acks.add(f"{arg.get('instId')}|{arg.get('channel')}")
+                  except Exception:
+                      pass
+              elif req.get('transport') == 'LOCAL_HEALTH':
+                  health_raw_count += 1
+                  st = json.loads(body_bytes.decode('utf-8'))
+                  ts_dt = datetime.fromisoformat(r['system_received_at'])
+                  is_fresh = (
+                      st.get('state') == 'FRESH'
+                      and all(st.get('tracks', {}).get(f"{inst}|{ch}") == 'FRESH' for inst, ch in c.STREAMS)
+                  )
+                  health_checkpoints.append((ts_dt, st.get('state'), st.get('session')))
+                  session = st.get('session')
+                  gap = (ts_dt - prev_fresh_dt).total_seconds() if prev_fresh_dt else None
+                  if is_fresh and session:
+                      # A new session, missing checkpoint, or wall-clock anomaly breaks continuity.
+                      if (fresh_start_dt is None or session != current_fresh_session or
+                              gap is None or not (0 <= gap <= max_allowed_checkpoint_gap_sec)):
+                          fresh_start_dt = ts_dt
+                      current_fresh_session = session
+                      prev_fresh_dt = ts_dt
+                      span = (ts_dt - fresh_start_dt).total_seconds()
+                      continuous_fresh_max_sec = max(continuous_fresh_max_sec, span)
+                  else:
+                      fresh_start_dt = None
+                      prev_fresh_dt = None
+                      current_fresh_session = None
+
+          # 2. Audit market_snapshots (per-stream counts, timestamp skew <= 120s, positive prices)
+          snap_rows = conn.execute(
+              'SELECT id, record_key, source_type, event_time, first_published_at, system_received_at, instrument, price_basis, price FROM market_snapshots ORDER BY id'
+          ).fetchall()
+          per_stream_snapshots = {
+              'BTC-USDT-SWAP|TRADE': 0,
+              'BTC-USDT-SWAP|MARK': 0,
+              'ETH-USDT-SWAP|TRADE': 0,
+              'ETH-USDT-SWAP|MARK': 0,
+          }
+          timestamp_violations = 0
+          for s in snap_rows:
+              assert s['source_type'] == c.REAL, f"UNEXPECTED_SNAP_SOURCE_TYPE: {s['source_type']}"
+              assert s['first_published_at'] is None, 'FIRST_PUBLISHED_AT_MUST_BE_NONE'
+              k = f"{s['instrument']}|{s['price_basis']}"
+              assert k in per_stream_snapshots, f'UNEXPECTED_STREAM_KEY: {k}'
+              per_stream_snapshots[k] += 1
+              ev_dt = datetime.fromisoformat(s['event_time'])
+              rx_dt = datetime.fromisoformat(s['system_received_at'])
+              diff_sec = (rx_dt - ev_dt).total_seconds()
+              if not (0.0 <= diff_sec <= 120.0):
+                  timestamp_violations += 1
+
+          # 3. Audit track_heartbeats
+          hb_rows = conn.execute(
+              'SELECT track, health, COUNT(*) as cnt, MAX(revision) as max_rev, MAX(last_success_at) as last_ok FROM track_heartbeats GROUP BY track, health ORDER BY track, health'
+          ).fetchall()
+          hb_summary = [dict(track=r['track'], health=r['health'], count=r['cnt'], max_revision=r['max_rev'], last_success_at=r['last_ok']) for r in hb_rows]
+
+          expected_acks = sorted([f"{inst}|{ch}" for inst, ch in c.STREAMS])
+          audit_report = dict(
+              cli_exit_code=cli_exit,
+              runner_summary=summary,
+              sqlite_integrity=integrity,
+              foreign_key_violations=len(fk_violations),
+              raw_payloads_total=len(raw_rows),
+              raw_payloads_wss_frames=wss_raw_count,
+              raw_payloads_health_checkpoints=health_raw_count,
+              raw_sha256_mismatches=sha256_mismatches,
+              observed_four_acks=sorted(observed_acks),
+              all_four_acks_verified=(sorted(observed_acks) == expected_acks),
+              market_snapshots_total=len(snap_rows),
+              market_snapshots_per_stream=per_stream_snapshots,
+              all_four_streams_populated=all(v > 0 for v in per_stream_snapshots.values()),
+              timestamp_skew_violations=timestamp_violations,
+              track_heartbeats_summary=hb_summary,
+              max_continuous_four_stream_fresh_seconds=round(continuous_fresh_max_sec, 3),
+              continuous_window_max_checkpoint_gap_sec=max_allowed_checkpoint_gap_sec,
+              continuous_window_requires_single_session=True,
+              continuous_120s_fresh_gate_passed=(continuous_fresh_max_sec >= 120.0),
+              safety_gates=dict(
+                  PIT_VALID=summary.get('PIT_VALID'),
+                  FORMAL_TRADE_PERMISSION=summary.get('FORMAL_TRADE_PERMISSION'),
+                  AUTO_TRADE=summary.get('AUTO_TRADE'),
+              ),
+          )
+          print(json.dumps(audit_report, indent=2))
+
+          assert cli_exit == 0, f'RUN_EXIT_NONZERO: {cli_exit}'
+          assert summary.get('runner_elapsed_seconds', 0) >= 179.0, f'PREMATURE_STOP: {summary.get("runner_elapsed_seconds")}'
+          assert not any(e.get('message') == 'REQUEST_BUDGET_EXHAUSTED' for e in summary.get('errors', [])), 'BUDGET_EXHAUSTED'
+          assert sha256_mismatches == 0, f'RAW_SHA256_MISMATCHES: {sha256_mismatches}'
+          assert sorted(observed_acks) == expected_acks, f'MISSING_ACKS: {observed_acks}'
+          assert all(v > 0 for v in per_stream_snapshots.values()), f'EMPTY_STREAM: {per_stream_snapshots}'
+          assert timestamp_violations == 0, f'TIMESTAMP_SKEW_VIOLATIONS: {timestamp_violations}'
+          assert health_raw_count >= 120, f'INSUFFICIENT_HEALTH_CHECKPOINTS: {health_raw_count}'
+          assert continuous_fresh_max_sec >= 120.0, f'CONTINUOUS_FRESH_BELOW_120S: {continuous_fresh_max_sec}s < 120.0s'
+          assert summary.get('PIT_VALID') == 0 and summary.get('FORMAL_TRADE_PERMISSION') == 'DENY' and summary.get('AUTO_TRADE') == 'PROHIBITED'
+          PY
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/live-180s-audit-exit.txt"
+          cat "$EVIDENCE/live-180s-audit.json"
+          cat "$EVIDENCE/live-180s-audit.err"
+          test "$rc" = 0 || exit "$rc"
+
+      - name: Stage 2 (Item 6A) - Independent MOCK Socket Disconnect & Reconnect Verification
+        if: ${{ always() && steps.preflight.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          python3 - <<'PY' > "$EVIDENCE/fault-6a-reconnect.json" 2> "$EVIDENCE/fault-6a-reconnect.err"
+          import asyncio, json, os
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+          from unittest.mock import patch, AsyncMock
+          import sys; sys.path.insert(0, os.getcwd())
+          from development.step10 import ws_connector as c
+          from development.step10.test_ws_connector import ack, frame, T
+
+          # Independent Item 6A acceptance: Inject mid-run socket drop (OSError) after 4-stream FRESH,
+          # verify transition to BLIND on disconnect, automatic reconnect on attempt 2, 4 new subscribe ACKs,
+          # and 4 new data frames required before restoring FRESH.
+          ev_dir = Path(os.environ['EVIDENCE'])
+          db_path = ev_dir / 'fault_6a_reconnect.sqlite'
+          if db_path.exists():
+              db_path.unlink()
+          db = c.bus.Bus(db_path)
+          db.initialize()
+
+          sockets = []
+          cp_states = []
+          health_states = []
+          orig_cp = c.Sink.checkpoint
+          orig_health = c.Sink.health
+
+          def spy_health(self, now, m):
+              st = orig_health(self, now, m)
+              health_states.append(dict(session=st['session'], state=st['state']))
+              return st
+
+          def spy_cp(self, now, m):
+              st = orig_cp(self, now, m)
+              cp_states.append(dict(session=st['session'], state=st['state'], tracks=dict(st['tracks'])))
+              return st
+
+          class DropAndReconnectSocket:
+              async def __aenter__(self): return self
+              async def __aexit__(self, *_): pass
+              async def send(self, data): self.sent.append(data)
+              def __init__(self):
+                  self.sent = []
+                  idx = len(sockets)
+                  at = c.utcnow()
+                  self.incoming = [
+                      a for k in sorted(c.STREAMS)
+                      for a in (ack(k), frame(k, at, ident=f'conn{idx}-1', price=str(100 + idx)))
+                  ]
+              async def recv(self):
+                  if self.incoming:
+                      return self.incoming.pop(0)
+                  raise OSError('INJECTED_NETWORK_DISCONNECT_6A')
+
+          def conn_factory(url, **kw):
+              s = DropAndReconnectSocket()
+              sockets.append(s)
+              return s
+
+          async def run_6a():
+              with patch.object(c, 'NoRedirect', side_effect=conn_factory), \
+                   patch.object(c.Sink, 'checkpoint', spy_cp), \
+                   patch.object(c.Sink, 'health', spy_health), \
+                   patch.object(c.asyncio, 'sleep', new=AsyncMock()):
+                  return await c.run(db, seconds=3, max_connections=2, mode='SYNTHETIC_REPLAY')
+
+          res = asyncio.run(run_6a())
+          distinct_sessions = sorted({x['session'] for x in cp_states if x['session']})
+          fresh_sessions = sorted({x['session'] for x in health_states if x['state'] == 'FRESH'})
+          blind_checkpoints = sorted({x['session'] for x in cp_states if x['state'] == 'BLIND'})
+          report = dict(
+              item='6A_INDEPENDENT_NETWORK_DISCONNECT_RECONNECT',
+              attempts=res['attempts'],
+              frames=res['frames'],
+              ever_four_stream_fresh=res['ever_four_stream_fresh'],
+              injected_errors=res['errors'],
+              distinct_sessions_count=len(distinct_sessions),
+              fresh_sessions_count=len(fresh_sessions),
+              blind_checkpoint_sessions_count=len(blind_checkpoints),
+              resubscribe_verified=all(json.loads(s.sent[0]) == dict(op='subscribe', args=c.SUBS) for s in sockets),
+              exit_code=c.exit_code(res),
+          )
+          print(json.dumps(report, indent=2))
+          assert res['attempts'] == 2
+          assert res['frames'] == 16
+          assert res['ever_four_stream_fresh'] is True
+          assert len(distinct_sessions) >= 2 and len(sockets) == 2
+          assert len(fresh_sessions) == 2, f'SECOND_SESSION_NOT_FRESH: {fresh_sessions}'
+          assert fresh_sessions[0] in blind_checkpoints and fresh_sessions[1] in blind_checkpoints, 'DISCONNECT_NOT_BLIND' 
+          assert report['resubscribe_verified'] is True
+          assert any('INJECTED_NETWORK_DISCONNECT_6A' in e['message'] for e in res['errors'])
+          PY
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/fault-6a-reconnect-exit.txt"
+          cat "$EVIDENCE/fault-6a-reconnect.json"
+          cat "$EVIDENCE/fault-6a-reconnect.err"
+          test "$rc" = 0 || exit "$rc"
+
+      - name: Stage 3 (Item 6B) - Independent MOCK Single-Stream 120s TTL Expiry Verification
+        if: ${{ always() && steps.preflight.outcome == 'success' }}
+        shell: bash
+        run: |
+          set +e
+          python3 - <<'PY' > "$EVIDENCE/fault-6b-single-ttl.json" 2> "$EVIDENCE/fault-6b-single-ttl.err"
+          import asyncio, json, os
+          from datetime import timedelta
+          from pathlib import Path
+          from unittest.mock import patch
+          import sys; sys.path.insert(0, os.getcwd())
+          from development.step10 import ws_connector as c
+          from development.step10.test_ws_connector import ack, frame, T
+
+          # Independent Item 6B acceptance: Connection stays open (NO disconnect), 3 streams continue updating at t=105s,
+          # while 1 stream (ETH-USDT-SWAP|trades) stalls after t=1.0s. Verify that at t=121.0s (age=120.0s) state is FRESH,
+          # and at t=122.0s (age=121.0s > 120s TTL) the independent timer transitions global state to BLIND with 3 FRESH + 1 BLIND.
+          ev_dir = Path(os.environ['EVIDENCE'])
+          db_path = ev_dir / 'fault_6b_single_ttl.sqlite'
+          if db_path.exists():
+              db_path.unlink()
+          db = c.bus.Bus(db_path)
+          db.initialize()
+
+          mono = [1.0]
+          cp_log = []
+          wait_calls = []
+          orig_cp = c.Sink.checkpoint
+
+          def spy_cp(self, now, m):
+              st = orig_cp(self, now, m)
+              cp_log.append((round(m, 3), st['state'], dict(st['tracks'])))
+              return st
+
+          class SingleStreamStallSocket:
+              async def __aenter__(self): return self
+              async def __aexit__(self, *_): pass
+              async def send(self, data): self.sent.append(data)
+              def __init__(self):
+                  self.sent = []
+                  self.phase = 0
+                  self.init = [
+                      a for k in sorted(c.STREAMS)
+                      for a in (ack(k), frame(k, T + timedelta(seconds=1), ident='1', price='100'))
+                  ]
+              async def recv(self):
+                  if self.init:
+                      return self.init.pop(0)
+                  self.phase += 1
+                  if self.phase in (1, 2, 3):
+                      mono[0] = 105.0
+                      k = sorted(c.STREAMS)[self.phase - 1]
+                      return frame(k, T + timedelta(seconds=105), ident='2', price='101')
+                  if self.phase == 4:
+                      mono[0] = 120.0
+                      raise asyncio.TimeoutError()
+                  if self.phase == 5:
+                      raise asyncio.TimeoutError()
+                  mono[0] = 130.0
+                  raise OSError('END_6B_TEST')
+
+          async def fake_wait_for(coro, timeout):
+              wait_calls.append((round(mono[0], 3), round(timeout, 3)))
+              try:
+                  return await coro
+              except asyncio.TimeoutError:
+                  mono[0] += timeout
+                  raise
+
+          async def run_6b():
+              with patch.object(c, 'NoRedirect', return_value=SingleStreamStallSocket()), \
+                   patch.object(c.time, 'monotonic', side_effect=lambda: mono[0]), \
+                   patch.object(c, 'utcnow', side_effect=lambda: T + timedelta(seconds=mono[0])), \
+                   patch.object(c.asyncio, 'wait_for', side_effect=fake_wait_for), \
+                   patch.object(c.Sink, 'checkpoint', spy_cp), \
+                   patch.object(c.asyncio, 'sleep', return_value=None):
+                  return await c.run(db, seconds=125, max_connections=1, mode='SYNTHETIC_REPLAY')
+
+          res = asyncio.run(run_6b())
+          at_121 = [(st, tr) for m, st, tr in cp_log if m == 121.0]
+          at_122 = [(st, tr) for m, st, tr in cp_log if m == 122.0]
+          report = dict(
+              item='6B_SYNTHETIC_SINGLE_STREAM_120S_TTL_FAULT_INJECTION',
+              attempts=res['attempts'],
+              max_wait_for_timeout_sec=max(t for _, t in wait_calls),
+              state_at_120s_age=at_121[0][0] if at_121 else None,
+              tracks_at_120s_age=at_121[0][1] if at_121 else None,
+              state_at_121s_age=at_122[0][0] if at_122 else None,
+              tracks_at_121s_age=at_122[0][1] if at_122 else None,
+          )
+          print(json.dumps(report, indent=2))
+          assert res['attempts'] == 1
+          assert report['max_wait_for_timeout_sec'] <= 1.0
+          assert report['state_at_120s_age'] == 'FRESH'
+          assert report['state_at_121s_age'] == 'BLIND'
+          assert list(report['tracks_at_121s_age'].values()).count('FRESH') == 3
+          assert report['tracks_at_121s_age']['ETH-USDT-SWAP|trades'] == 'BLIND'
+          PY
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/fault-6b-single-ttl-exit.txt"
+          cat "$EVIDENCE/fault-6b-single-ttl.json"
+          cat "$EVIDENCE/fault-6b-single-ttl.err"
+          test "$rc" = 0 || exit "$rc"
+
+      - name: Compute SHA256SUMS across all S1 evidence artifacts
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload S1 evidence bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step10b-live-s1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
