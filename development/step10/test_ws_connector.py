@@ -173,6 +173,7 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
                 r=await c.run(db,seconds=2,max_connections=2,mode='SYNTHETIC_REPLAY')
             self.assertEqual(r['attempts'],2)
             self.assertTrue(r['ever_four_stream_fresh'])
+            self.assertEqual(c.exit_code(r),0)
             self.assertEqual(r['status'],'BLIND')
             for s in sockets:self.assertEqual(json.loads(s.sent[0]),dict(op='subscribe',args=c.SUBS))
 
@@ -187,6 +188,7 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(c,'NoRedirect',return_value=Socket()):
                 r=await c.run(db,seconds=2,max_connections=3,max_frames=1,mode='SYNTHETIC_REPLAY')
             self.assertEqual(r['frames'],1);self.assertEqual(r['attempts'],1)
+            self.assertEqual(c.exit_code(r),2)
             self.assertEqual(r['status'],'BLIND')
 
 

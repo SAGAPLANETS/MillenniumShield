@@ -171,6 +171,10 @@ class NoRedirect(connect):
     def process_redirect(self, exc): return exc
 
 
+def exit_code(summary):
+    return 0 if summary['ever_four_stream_fresh'] else 2
+
+
 async def run(db, *, seconds=60, max_connections=3, max_frames=100000, max_bytes=67108864, mode=REAL):
     """Finite budgets shared by all reconnects. One socket owns subscribe and recv."""
     if not (0<seconds<=3600 and 1<=max_connections<=10 and max_frames>0 and max_bytes>0):
@@ -231,4 +235,6 @@ if __name__=='__main__':
     if not args.run_public_wss: p.error('Explicit --run-public-wss required; obey execution-domain rules')
     if args.db.exists(): p.error('Use a new isolated local database')
     db=bus.Bus(args.db);db.initialize()
-    print(json.dumps(asyncio.run(run(db,seconds=args.seconds)),indent=2))
+    result=asyncio.run(run(db,seconds=args.seconds))
+    print(json.dumps(result,indent=2))
+    raise SystemExit(exit_code(result))
