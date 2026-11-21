@@ -1,0 +1,101 @@
+name: Step10B P1 45 offline regression gate
+on:
+  push:
+    branches: [dev/step10b-p1-ci-20261121]
+    paths:
+      - 'development/step10/ws_connector.py'
+      - 'development/step10/test_ws_connector.py'
+      - '.github/workflows/step10b-p1-45-offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step10b-p1-45-offline"
+          mkdir -p "$EVIDENCE"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'workflow_sha=%s\nbase_sha=c5f5a8a69f20c6c17146641acfc0ae8683494eb5\nrun_id=%s\nattempt=%s\nmarket_connections=0\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned websockets 16.0
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check --no-input websockets==16.0
+      - name: Verify patched SHA256 and frozen boundaries
+        shell: bash
+        run: |
+          {
+            test "$GITHUB_REF_NAME" = 'dev/step10b-p1-ci-20261121'
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git rev-parse HEAD)" != 'c5f5a8a69f20c6c17146641acfc0ae8683494eb5'
+            git merge-base --is-ancestor c5f5a8a69f20c6c17146641acfc0ae8683494eb5 HEAD
+            git rev-parse HEAD
+            python -c 'import sys,sqlite3,websockets;print(sys.version);print("SQLite",sqlite3.sqlite_version);print("websockets",websockets.__version__);assert sys.version_info[:2]==(3,12);assert websockets.__version__=="16.0"'
+            cat <<'EOF' | sha256sum -c -
+          e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2  development/step10/ws_connector.py
+          92cab6326386d64e012e4d80d14f00fd431f1fc1e6cf05c3619889561da74689  development/step10/test_ws_connector.py
+          0dcc18b032e69fe4aab975b7faf46cd3271187f2db64c923c45058575500e1a9  development/bus/schema.py
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          EOF
+            git diff --name-only c5f5a8a69f20c6c17146641acfc0ae8683494eb5 HEAD > "$EVIDENCE/changed-files.txt"
+            python - <<'PY'
+          import os
+          from pathlib import Path
+          changed = set(Path(os.environ['EVIDENCE'], 'changed-files.txt').read_text().splitlines())
+          required = {
+              'development/step10/ws_connector.py',
+              'development/step10/test_ws_connector.py',
+              '.github/workflows/step10b-p1-45-offline.yml',
+          }
+          assert changed == required, f'OUT_OF_SCOPE_OR_MISSING: {changed ^ required}'
+          print('Verified minimal change set:', sorted(changed))
+          PY
+            sha256sum development/step10/ws_connector.py \
+                      development/step10/test_ws_connector.py \
+                      development/step10/sentinel.py \
+                      development/step10/test_sentinel.py \
+                      development/step10/ws_smoke.py \
+                      development/bus/schema.py \
+                      development/bus/test_bus.py \
+                      development/a6/grid.py > "$EVIDENCE/source-hashes.txt"
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+      - name: Run full 45 offline regression tests under network isolation
+        shell: bash
+        run: |
+          set +e
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest -v \
+            development.step10.test_ws_connector \
+            development.step10.test_sentinel \
+            development.bus.test_bus > "$EVIDENCE/tests.log" 2>&1
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/tests.log"
+          test "$rc" = 0 || exit "$rc"
+          grep -E '^Ran 45 tests in ' "$EVIDENCE/tests.log"
+      - name: Hash raw evidence
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step10b-p1-45-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
