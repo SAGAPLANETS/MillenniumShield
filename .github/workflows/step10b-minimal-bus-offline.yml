@@ -1,0 +1,100 @@
+name: Step10B minimal Bus offline validation
+on:
+  push:
+    branches: ["dev/step10b-minimal-bus-20261121"]
+    paths: [".github/workflows/step10b-minimal-bus-offline.yml"]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step10b-minimal"
+          mkdir -p "$EVIDENCE"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'source_sha=0bde71a49b24f52db6f63652e284fa29cdce36db\nworkflow_sha=%s\nrun_id=%s\nattempt=%s\nmarket_connections=0\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0bde71a49b24f52db6f63652e284fa29cdce36db
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Install pinned client before network isolation
+        run: python -m pip install --disable-pip-version-check websockets==16.0 > "$EVIDENCE/dependency.log" 2>&1
+      - name: Verify pins and frozen boundaries
+        shell: bash
+        run: |
+          {
+            test "$(git rev-parse HEAD)" = "0bde71a49b24f52db6f63652e284fa29cdce36db"
+            sha256sum -c <<'HASHES'
+          084bd3887fa1d5d2e8746c749e6c9f68c5edea826cd53e34832e6ea55c43ae3d  development/step10/ws_connector.py
+          546f7d8120a1364efe73cb53a4b2757ac30a65620116554470a4e47a658db0c5  development/step10/test_ws_connector.py
+          6a3203b079774b0dabf8fd0a2412d1c31d65a1d6506bcf9de21aef3f8430bdae  development/step10/ws_smoke_samples.json
+          0dcc18b032e69fe4aab975b7faf46cd3271187f2db64c923c45058575500e1a9  development/bus/schema.py
+          c4c91831df1474eb25e849afeaefe3542c289f408f4b98d7c9adcd2df5303e20  development/step10/sentinel.py
+          c9270ab713d46c1fb7bf241341fbd49ab7865c97e8b22bfe2dcf81870103d3b1  development/step10/ws_smoke.py
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          HASHES
+            python - <<'PY'
+          import subprocess
+          changed=set(subprocess.check_output(['git','diff','--name-only','06a6e1a4332c28419d2ffde3b06b1f103756246f','HEAD'],text=True).splitlines())
+          assert changed=={'development/step10/ws_connector.py','development/step10/test_ws_connector.py','development/step10/ws_smoke_samples.json','development/step10/WORK_MINIMAL_INTEGRATION_FOR_CHAT_AUDIT.md'},changed
+          print('scope',sorted(changed))
+          PY
+            git diff 06a6e1a4332c28419d2ffde3b06b1f103756246f HEAD > "$EVIDENCE/source.patch"
+            git archive HEAD development/step10 > "$EVIDENCE/step10-source.tar"
+          } > "$EVIDENCE/preflight.log" 2>&1
+      - name: Run offline socket, Bus and Step10A tests without network
+        shell: bash
+        run: |
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -c "import sys,sqlite3,websockets;print(sys.version);print(sqlite3.sqlite_version);print(websockets.__version__);assert sys.version_info[:2]==(3,12)" > "$EVIDENCE/runtime.log" 2>&1
+          set +e
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env PYTHONDONTWRITEBYTECODE=1 "$(command -v python)" -m unittest -v development.step10.test_ws_connector development.step10.test_sentinel development.bus.test_bus > "$EVIDENCE/tests.log" 2>&1
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/test-exit.txt"
+          cat "$EVIDENCE/tests.log"
+          test "$rc" = 0 || exit "$rc"
+          grep '^Ran 41 tests in ' "$EVIDENCE/tests.log"
+      - name: Materialize four archived real samples under no-network isolation
+        shell: bash
+        run: |
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env EVIDENCE="$EVIDENCE" "$(command -v python)" - <<'PY' > "$EVIDENCE/replay.log" 2>&1
+          import json,os,hashlib
+          from pathlib import Path
+          from development.step10 import ws_connector as c
+          root=Path(os.environ['EVIDENCE'])
+          db=c.bus.Bus(root/'replay.sqlite');db.initialize()
+          s=c.Sink(db,mode='RESEARCH_IMPORT_UNVERIFIED');s.reset(connected=True)
+          f=json.loads(Path('development/step10/ws_smoke_samples.json').read_text())
+          for sample in f['samples'].values():
+              raw=sample['raw']
+              assert hashlib.sha256(raw.encode()).hexdigest()==sample['sha256']
+              assert s.ingest(raw,c.when(sample['received_at_utc']),1)['rows']==1
+          with db.read() as r:
+              records=r.execute('SELECT * FROM market_snapshots')
+              assert len(records)==4 and all(x['source_type']=='RESEARCH_IMPORT_UNVERIFIED' for x in records)
+              assert len(r.execute('SELECT * FROM raw_payloads'))==4
+              assert r.execute('PRAGMA integrity_check')[0][0]=='ok'
+              assert r.execute('PRAGMA foreign_key_check')==[]
+          print('ARCHIVED_REAL_REPLAY_NOT_NEW_CONNECTION: 4 raw / 4 snapshots, integrity=ok, foreign_keys=[]')
+          PY
+      - name: Hash evidence
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: step10b-minimal-bus-evidence
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 30
