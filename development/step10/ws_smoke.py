@@ -85,7 +85,7 @@ async def collect(report):
                        max_size=262144) as ws:
         report["connected_at_utc"] = stamp()
         report["phase"] = "SUBSCRIBE"
-        await ws.send(json.dumps({"id": "shield-step10b-smoke",
+        await ws.send(json.dumps({"id": "Shield10B20261121",
                                   "op": "subscribe", "args": SUBS}))
         report["sent"] = len(SUBS)
         report["phase"] = "CAPTURE"
