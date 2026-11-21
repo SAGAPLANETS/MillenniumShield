@@ -44,3 +44,18 @@ Requires Python3.12 / websockets==16.0. No keys or account data.
 
 Status: WORK_SELF_TEST_ONLY / STEP10B_MINIMAL_INTEGRATION_CANDIDATE, pending Chat independent audit. New candidate REAL_CONNECTION_ACCEPTANCE=NOT_RUN. PIT_VALID=0, REAL_ACCOUNT_VALIDATED=NO, PREDICTIVE_EDGE=INSUFFICIENT_EVIDENCE, FORMAL_TRADE_PERMISSION=DENY, AUTO_TRADE=PROHIBITED.
 Fixed business/CI SHAs, actual isolated CI logs and artifact hashes are added after execution. Stop for Chat, do not merge or expand.
+
+## Final executed evidence — 2026-11-21
+- Business SHA: f9bbf60a45513b202ffce229dccbd1944ed14812.
+- Final fixed-source CI SHA: 258f88b1e8b95078aa6c6f5bdf96a6a0cf0bccf2.
+- Independent branch: dev/step10b-minimal-bus-20261121.
+- [Run44878199433](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/44878199433), [Job136767496467](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/44878199433/job/136767496467), [Artifact14696208087](https://github.com/SAGAPLANETS/MillenniumShield-Updates/actions/runs/44878199433/artifacts/14696208087).
+- Python3.12.16, SQLite3.46.1, websockets16.0, explicit Python executable in sudo -n unshare --net.
+-41/41 PASS, test-exit0. Actual artifact downloaded: ZIP SHA25613c149bff310a44c6df42f0fa8493e87e1ff10db39368890fdff63358dd53385, CRC and all12 SHA256SUMS members matched.
+- CI-produced replay.sqlite independently reopened read-only:4 historical raw receipts/4 snapshots, all raw BLOB hashes match, integrity=ok, FK check empty. Source TAR bytes match Work-executed connector/test and frozen sentinel.
+- Initial candidate0bde71a49b24f52db6f63652e284fa29cdce36db + CI1661c32300483711dcd580b81478e9a337c7aba3 also passed Run44878032651 / Job136766984265 / Artifact14696477210 (ZIP05109db6b7f61fc8bc9137abce743b3ed427525835f338be0aaf97eec16c8c4b). Preserved, not rewritten.
+- Final small follow-up makes CLI exit2 if four-stream freshness was never observed, with assertions in existing runtime tests. Exit0 means four-stream freshness was observed at least once, NOT continuous60s health, delivery or production acceptance. Summary preserves errors and endsBLIND when stopped. Final CI above tests this exact follow-up; no failing assertions were skipped.
+- Final source hashes: ws_connector.py34c0e648f3bdc32c43dfaa4134f2da4b7aaa5054a8b4c41e3a0572371912fbb3; test_ws_connector.py76bb3833077c05dfa0e49f060852925696e3f1e3b84e0eacbb8fefc8068a8c43; sample fixture6a3203b079774b0dabf8fd0a2412d1c31d65a1d6506bcf9de21aef3f8430bdae.
+- Final change scope versus06a6...:five new files only (connector,test,4-sample fixture,this report,independent offline workflow). Existing smoke/Step10-A/A6/Bus/REST files untouched. No PR merge.
+
+交接裁决：OFFLINE_MINIMAL_INTEGRATION_CANDIDATE_PASS / WORK_SELF_TEST_ONLY。真实新连接器、真实重连/持续吞吐、Step10-A真实报警及通知端到端尚未验收。既有60秒烟测通过不替代这些门槛。完成后停工交Chat独立审计。
