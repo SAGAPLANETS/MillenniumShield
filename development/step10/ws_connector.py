@@ -48,24 +48,33 @@ class Sink:
                 raise ValueError('SEPARATE_DATABASE_PER_SOURCE_MODE')
         self.session = None
         self.sequence = 0
+        self.order = 0
         self.acks, self.latest = set(), {}
         self.connected = False
+        self.invalidated = False
         self.last_clock = None
 
     def reset(self, connected=False):
         self.session = uuid.uuid4().hex
         self.sequence = 0
+        self.order = 0
         self.acks, self.latest = set(), {}
         self.connected = connected
+        self.invalidated = False
+
+    def invalidate(self):
+        self.connected = False
+        self.invalidated = True
+        self.acks, self.latest = set(), {}
 
     def health(self, now, monotonic):
         fresh = {}
         rollback = self.last_clock is not None and (now < self.last_clock[0] or monotonic < self.last_clock[1])
-        if rollback: self.connected = False
+        if rollback: self.invalidate()
         self.last_clock = (now, monotonic)
         for key in sorted(STREAMS):
             row = self.latest.get(key)
-            fresh['|'.join(key)] = ('FRESH' if self.connected and key in self.acks and row and
+            fresh['|'.join(key)] = ('FRESH' if self.connected and not self.invalidated and key in self.acks and row and
                 timedelta(0) <= now-row[0] <= TTL and timedelta(0) <= now-row[1] <= TTL and
                 0 <= monotonic-row[2] <= 120 else 'BLIND')
         return dict(state='FRESH' if all(v=='FRESH' for v in fresh.values()) else 'BLIND',
@@ -73,8 +82,13 @@ class Sink:
                     session=self.session, **SAFETY)
 
     def ingest(self, raw, received, monotonic):
-        if not self.session: raise ValueError('SESSION_REQUIRED')
+        if not self.session or self.invalidated or not self.connected:
+            raise ValueError('SESSION_REQUIRED')
         received = when(received.isoformat())
+        if self.last_clock is not None and (received < self.last_clock[0] or monotonic < self.last_clock[1]):
+            self.last_clock = (received, monotonic)
+            self.invalidate()
+            raise ValueError('CLOCK_ROLLBACK')
         if type(raw) is not str or len(raw.encode())>262144: raise ValueError('FRAME_SIZE_OR_TYPE')
         self.sequence += 1
         body = raw.encode('utf-8')
@@ -129,15 +143,18 @@ class Sink:
                         event_time=bus.stamp(event.isoformat()),first_published_at=None,
                         system_received_at=bus.stamp(received.isoformat()),exchange='OKX',instrument=key[0],
                         price_basis='TRADE' if key[1]=='trades' else 'MARK',price=price,field_path='data[].'+field)
-                    advanced.append((event,price,record))
+                    self.order+=1
+                    advanced.append((event,self.order,price,record))
             if advanced:
-                event,price,record=max(advanced)
+                # Select purely by (event_time, arrival_order) — never by lexicographical price string.
+                event,order,price,record=max(advanced,key=lambda item:(item[0],item[1]))
                 previous=self.latest.get(key)
-                if previous is None or event>previous[0]:
-                    self.latest[key]=(event,received,monotonic,price,rid,record)
+                prev_order=previous[6] if previous and len(previous)>6 else -1
+                if previous is None or (event,order)>(previous[0],prev_order):
+                    self.latest[key]=(event,received,monotonic,price,rid,record,order)
             return dict(kind='DATA',raw_id=rid,rows=len(advanced))
         except Exception:
-            self.connected=False
+            self.invalidate()
             raise
 
     def checkpoint(self, now, monotonic):
@@ -193,26 +210,55 @@ async def run(db, *, seconds=60, max_connections=3, max_frames=100000, max_bytes
                 sink.reset(connected=True)
                 await ws.send(json.dumps(dict(op='subscribe',args=SUBS)))
                 ping_sent=None
+                last_rx=time.monotonic()
                 checkpoint_at=0
                 while time.monotonic()<end:
                     # Reserve one maximum-sized message before receiving it.
                     if summary['frames']>=max_frames or summary['bytes']+262144>max_bytes:
                         raise RuntimeError('REQUEST_BUDGET_EXHAUSTED')
-                    if time.monotonic()-checkpoint_at>=1:
-                        health=sink.checkpoint(utcnow(),time.monotonic())
+                    now_m=time.monotonic()
+                    if now_m-checkpoint_at>=1:
+                        health=sink.checkpoint(utcnow(),now_m)
                         summary['ever_four_stream_fresh'] |= health['state']=='FRESH'
                         checkpoint_at=time.monotonic()
-                    try: raw=await asyncio.wait_for(ws.recv(),min(20,end-time.monotonic()))
+                        if not sink.connected or sink.invalidated:
+                            raise RuntimeError('SESSION_INVALIDATED')
+                    now_m=time.monotonic()
+                    rem=end-now_m
+                    if rem<=0: break
+                    next_cp=max(0.0,checkpoint_at+1.0-now_m)
+                    expiries=[
+                        min((row[0]+TTL-utcnow()).total_seconds(),
+                            (row[1]+TTL-utcnow()).total_seconds(),
+                            row[2]+120.0-now_m)
+                        for row in sink.latest.values()
+                    ]
+                    pos_exp=[e for e in expiries if e>0]
+                    wait_sec=min([1.0,rem,next_cp]+pos_exp) if checkpoint_at>0 else min([1.0,rem]+pos_exp)
+                    try: raw=await asyncio.wait_for(ws.recv(),max(0.001,min(wait_sec,rem)))
                     except asyncio.TimeoutError:
-                        if ping_sent is not None: raise TimeoutError('PONG_TIMEOUT')
-                        await ws.send('ping');ping_sent=time.monotonic();continue
+                        now_m=time.monotonic()
+                        health=sink.checkpoint(utcnow(),now_m)
+                        summary['ever_four_stream_fresh'] |= health['state']=='FRESH'
+                        checkpoint_at=now_m
+                        if not sink.connected or sink.invalidated:
+                            raise RuntimeError('SESSION_INVALIDATED')
+                        if ping_sent is not None:
+                            if now_m-ping_sent>=20: raise TimeoutError('PONG_TIMEOUT')
+                        elif now_m-last_rx>=20:
+                            await ws.send('ping');ping_sent=now_m
+                        continue
                     if ping_sent is not None and time.monotonic()-ping_sent>20: raise TimeoutError('PONG_TIMEOUT')
                     size=len(raw.encode()) if type(raw) is str else len(raw)
                     if summary['frames']>=max_frames or summary['bytes']+size>max_bytes:
                         raise RuntimeError('REQUEST_BUDGET_EXHAUSTED')
                     summary['frames']+=1;summary['bytes']+=size
-                    result=sink.ingest(raw,utcnow(),time.monotonic())
-                    summary['ever_four_stream_fresh'] |= sink.health(utcnow(),time.monotonic())['state']=='FRESH'
+                    last_rx=time.monotonic()
+                    result=sink.ingest(raw,utcnow(),last_rx)
+                    health=sink.health(utcnow(),time.monotonic())
+                    summary['ever_four_stream_fresh'] |= health['state']=='FRESH'
+                    if not sink.connected or sink.invalidated:
+                        raise RuntimeError('SESSION_INVALIDATED')
                     if result['kind']=='PONG': ping_sent=None
         except Exception as exc:
             summary['errors'].append(dict(at=utcnow().isoformat(),type=type(exc).__name__,message=str(exc)))
