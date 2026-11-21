@@ -1,0 +1,31 @@
+name: Step10B isolated public OKX WebSocket smoke
+on:
+  push:
+    branches:
+      - dev/step10b-wss-live-smoke-20261121
+    paths:
+      - .github/workflows/step10b-live-ws-smoke.yml
+      - development/step10/ws_smoke.py
+permissions:
+  contents: read
+jobs:
+  public-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned WebSocket library
+        run: python -m pip install --disable-pip-version-check 'websockets==16.0'
+      - name: Read-only BTC ETH four-stream 60s probe
+        run: python development/step10/ws_smoke.py --output evidence/step10b_ws_smoke.json
+      - name: Save evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step10b-public-wss-evidence
+          path: evidence/step10b_ws_smoke.json
+          if-no-files-found: warn
+          retention-days: 7
