@@ -16,11 +16,11 @@ jobs:
           EVIDENCE="$RUNNER_TEMP/step10b-minimal"
           mkdir -p "$EVIDENCE"
           printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
-          printf 'source_sha=0bde71a49b24f52db6f63652e284fa29cdce36db\nworkflow_sha=%s\nrun_id=%s\nattempt=%s\nmarket_connections=0\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
+          printf 'source_sha=f9bbf60a45513b202ffce229dccbd1944ed14812\nworkflow_sha=%s\nrun_id=%s\nattempt=%s\nmarket_connections=0\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
           printf 'NOT_RUN\n' > "$EVIDENCE/test-exit.txt"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 0bde71a49b24f52db6f63652e284fa29cdce36db
+          ref: f9bbf60a45513b202ffce229dccbd1944ed14812
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -32,10 +32,10 @@ jobs:
         shell: bash
         run: |
           {
-            test "$(git rev-parse HEAD)" = "0bde71a49b24f52db6f63652e284fa29cdce36db"
+            test "$(git rev-parse HEAD)" = "f9bbf60a45513b202ffce229dccbd1944ed14812"
             sha256sum -c <<'HASHES'
-          084bd3887fa1d5d2e8746c749e6c9f68c5edea826cd53e34832e6ea55c43ae3d  development/step10/ws_connector.py
-          546f7d8120a1364efe73cb53a4b2757ac30a65620116554470a4e47a658db0c5  development/step10/test_ws_connector.py
+          34c0e648f3bdc32c43dfaa4134f2da4b7aaa5054a8b4c41e3a0572371912fbb3  development/step10/ws_connector.py
+          76bb3833077c05dfa0e49f060852925696e3f1e3b84e0eacbb8fefc8068a8c43  development/step10/test_ws_connector.py
           6a3203b079774b0dabf8fd0a2412d1c31d65a1d6506bcf9de21aef3f8430bdae  development/step10/ws_smoke_samples.json
           0dcc18b032e69fe4aab975b7faf46cd3271187f2db64c923c45058575500e1a9  development/bus/schema.py
           c4c91831df1474eb25e849afeaefe3542c289f408f4b98d7c9adcd2df5303e20  development/step10/sentinel.py
@@ -45,7 +45,7 @@ jobs:
             python - <<'PY'
           import subprocess
           changed=set(subprocess.check_output(['git','diff','--name-only','06a6e1a4332c28419d2ffde3b06b1f103756246f','HEAD'],text=True).splitlines())
-          assert changed=={'development/step10/ws_connector.py','development/step10/test_ws_connector.py','development/step10/ws_smoke_samples.json','development/step10/WORK_MINIMAL_INTEGRATION_FOR_CHAT_AUDIT.md'},changed
+          assert changed=={'development/step10/ws_connector.py','development/step10/test_ws_connector.py','development/step10/ws_smoke_samples.json','development/step10/WORK_MINIMAL_INTEGRATION_FOR_CHAT_AUDIT.md','.github/workflows/step10b-minimal-bus-offline.yml'},changed
           print('scope',sorted(changed))
           PY
             git diff 06a6e1a4332c28419d2ffde3b06b1f103756246f HEAD > "$EVIDENCE/source.patch"
