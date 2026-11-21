@@ -1,0 +1,626 @@
+name: Step10B LIVE-INTEGRATION-S2 public OKX WSS OS network fault recovery
+on:
+  push:
+    branches: [dev/step10b-live-s2-20261122]
+    paths:
+      - '.github/workflows/step10b-live-s2-network-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-s2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Initialize S2 evidence directory
+        shell: bash
+        run: |
+          EVIDENCE="$RUNNER_TEMP/step10b-live-s2"
+          mkdir -p "$EVIDENCE"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          printf 'workflow_sha=%s\nbase_sha=6e64bd8d222f4eac9953ed3a1720796fd9f4c592\nrun_id=%s\nattempt=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE/run.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/firewall-capability-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/live-s2-connector-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/live-s2-orchestrator-exit.txt"
+          printf 'NOT_RUN\n' > "$EVIDENCE/live-s2-audit-exit.txt"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned websockets 16.0
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-input websockets==16.0
+
+      - name: Preflight frozen hashes, scope check, and OS netfilter capability check
+        shell: bash
+        run: |
+          {
+            git rev-parse HEAD
+            python3 -c 'import sys,sqlite3,websockets;print(sys.version);print("SQLite",sqlite3.sqlite_version);print("websockets",websockets.__version__);assert sys.version_info[:2]==(3,12);assert websockets.__version__=="16.0"'
+            cat <<'EOF' | sha256sum -c -
+          e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2  development/step10/ws_connector.py
+          92cab6326386d64e012e4d80d14f00fd431f1fc1e6cf05c3619889561da74689  development/step10/test_ws_connector.py
+          0dcc18b032e69fe4aab975b7faf46cd3271187f2db64c923c45058575500e1a9  development/bus/schema.py
+          df782931830afa76739f1f0a9e563744fa2170c241e7d2af323675a89fdfbb69  development/a6/grid.py
+          EOF
+            git diff --name-only 6e64bd8d222f4eac9953ed3a1720796fd9f4c592...HEAD > "$EVIDENCE/changed-files.txt"
+            python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, os.getcwd())
+          from pathlib import Path
+          changed = set(Path(os.environ['EVIDENCE'], 'changed-files.txt').read_text().splitlines())
+          allowed = {'.github/workflows/step10b-live-s2-network-recovery.yml'}
+          assert changed == allowed, f'OUT_OF_SCOPE_CHANGE: {changed}'
+          print('Verified S2 workflow-only change set:', sorted(changed))
+          PY
+            # Verify Netfilter WRITE capability, not merely read-only -S permission.
+            if ! (sudo -n iptables -S OUTPUT >/dev/null 2>&1 && sudo -n iptables -N MS_S2_PROBE && sudo -n iptables -X MS_S2_PROBE); then
+              sudo -n iptables -X MS_S2_PROBE >/dev/null 2>&1 || true
+              printf 'BLOCKED_ENVIRONMENT\n' > "$EVIDENCE/firewall-capability-exit.txt"
+              echo 'BLOCKED_ENVIRONMENT: IPv4 Netfilter write capability unavailable'
+              exit 78
+            fi
+            printf '0\n' > "$EVIDENCE/firewall-capability-exit.txt"
+            echo 'IPv4 Netfilter write capability verified; IPv6 checked if actual endpoint uses it.'
+          } > "$EVIDENCE/preflight.log" 2>&1
+          cat "$EVIDENCE/preflight.log"
+
+      - name: Stage 1 - Live Public OKX WSS 180s Run with Controlled OS Packet Drop Injection & Auto-Recovery
+        shell: bash
+        run: |
+          set +e
+          DB_PATH="$EVIDENCE/live_s2_recovery.sqlite"
+          rm -f "$DB_PATH"
+          CHAIN_V4="MS_S2_DROP_V4"
+          CHAIN_V6="MS_S2_DROP_V6"
+
+          cleanup_firewall() {
+            {
+              while sudo -n iptables -D INPUT -j "$CHAIN_V4" 2>/dev/null; do :; done
+              while sudo -n iptables -D OUTPUT -j "$CHAIN_V4" 2>/dev/null; do :; done
+              sudo -n iptables -F "$CHAIN_V4" 2>/dev/null || true
+              sudo -n iptables -X "$CHAIN_V4" 2>/dev/null || true
+
+              while sudo -n ip6tables -D INPUT -j "$CHAIN_V6" 2>/dev/null; do :; done
+              while sudo -n ip6tables -D OUTPUT -j "$CHAIN_V6" 2>/dev/null; do :; done
+              sudo -n ip6tables -F "$CHAIN_V6" 2>/dev/null || true
+              sudo -n ip6tables -X "$CHAIN_V6" 2>/dev/null || true
+              printf '[%s] OS_FIREWALL_CLEANUP_EXECUTED\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ)"
+            } >> "$EVIDENCE/fault-injection-timeline.log" 2>&1
+          }
+          trap cleanup_firewall EXIT INT TERM
+
+          # Ensure clean initial firewall state
+          cleanup_firewall
+
+          # Resolve ws.okx.com IPv4 and IPv6 addresses before starting connector
+          python3 - <<'PY' > "$EVIDENCE/okx_resolved_ips.json"
+          import json, socket
+          infos = socket.getaddrinfo('ws.okx.com', 443, proto=socket.IPPROTO_TCP)
+          ipv4 = sorted({x[4][0] for x in infos if x[0] == socket.AF_INET})
+          ipv6 = sorted({x[4][0] for x in infos if x[0] == socket.AF_INET6})
+          print(json.dumps(dict(host='ws.okx.com', port=443, ipv4=ipv4, ipv6=ipv6), indent=2))
+          PY
+          cat "$EVIDENCE/okx_resolved_ips.json"
+
+          # Run frozen connector directly with finite S1-proven high-volume limits;
+          # CLI's 100,000-frame budget may expire prematurely during market bursts.
+          python3 - <<'PY' > "$EVIDENCE/live-s2-summary.json" 2> "$EVIDENCE/live-s2-stderr.log" &
+          import asyncio, json, os
+          from pathlib import Path
+          from development.step10 import ws_connector as c
+          db = c.bus.Bus(Path(os.environ['EVIDENCE']) / 'live_s2_recovery.sqlite')
+          db.initialize()
+          summary = asyncio.run(c.run(db, seconds=180, max_connections=3,
+                                      max_frames=300000, max_bytes=268435456, mode=c.REAL))
+          print(json.dumps(summary, indent=2))
+          raise SystemExit(c.exit_code(summary))
+          PY
+          CONN_PID=$!
+          export CONN_PID
+          printf '[%s] CONNECTOR_STARTED pid=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ)" "$CONN_PID" >> "$EVIDENCE/fault-injection-timeline.log"
+
+          # Orchestrate controlled OS packet drop injection after Session 1 achieves 4-stream FRESH:
+          # ws_connector.py waits 20s of silence before sending 'ping', and another 20s before raising PONG_TIMEOUT (~40s total detection window).
+          python3 - <<'PY' >> "$EVIDENCE/fault-injection-timeline.log" 2>&1
+          from datetime import datetime, timezone
+          import ipaddress, json, os, re, sqlite3, subprocess, time
+          from pathlib import Path
+
+          ev_dir = Path(os.environ['EVIDENCE'])
+          db_path = ev_dir / 'live_s2_recovery.sqlite'
+          ip_info = json.loads((ev_dir / 'okx_resolved_ips.json').read_text())
+          ipv4_list = ip_info.get('ipv4', [])
+          ipv6_list = ip_info.get('ipv6', [])
+          chain_v4 = 'MS_S2_DROP_V4'
+          chain_v6 = 'MS_S2_DROP_V6'
+
+          def now_iso():
+              return datetime.now(timezone.utc).isoformat()
+
+          def query_latest_health():
+              if not db_path.exists():
+                  return None
+              try:
+                  conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
+                  row = conn.execute(
+                      "SELECT id, system_received_at, body FROM raw_payloads WHERE json_extract(request_json, '$.transport')='LOCAL_HEALTH' ORDER BY id DESC LIMIT 1"
+                  ).fetchone()
+                  conn.close()
+                  if not row:
+                      return None
+                  doc = json.loads(bytes(row[2]).decode('utf-8'))
+                  return dict(raw_id=row[0], at=row[1], state=doc.get('state'), session=doc.get('session'), tracks=doc.get('tracks'))
+              except Exception:
+                  return None
+
+          # Phase 1: Wait up to 35s for Session 1 to reach 4-stream FRESH
+          session1 = None
+          session1_fresh_at = None
+          deadline_p1 = time.monotonic() + 35.0
+          while time.monotonic() < deadline_p1:
+              h = query_latest_health()
+              if h and h.get('state') == 'FRESH' and h.get('session'):
+                  session1 = h['session']
+                  session1_fresh_at = h['at']
+                  print(f"[{now_iso()}] PHASE1_PRE_FAULT_FRESH_VERIFIED session1={session1} raw_id={h['raw_id']} at={session1_fresh_at}", flush=True)
+                  break
+              time.sleep(0.5)
+
+          if not session1:
+              raise RuntimeError('PHASE1_TIMEOUT_WAITING_FOR_INITIAL_FOUR_STREAM_FRESH')
+
+          # Keep Session 1 in normal FRESH state for 4 seconds to accumulate clean pre-fault snapshots
+          time.sleep(4.0)
+          again = query_latest_health()
+          if not again or again['session'] != session1 or again['state'] != 'FRESH':
+              raise RuntimeError('SESSION1_NOT_STILL_FRESH_BEFORE_INJECTION')
+
+          # Verify the actual established TCP peer rather than assuming a DNS answer
+          # necessarily matches the socket selected by the live connector.
+          ss = subprocess.run(['sudo', '-n', 'ss', '-Htnp', 'state', 'established'],
+                              capture_output=True, text=True, check=True)
+          pid_mark = f"pid={os.environ['CONN_PID']},"
+          actual_peers = set()
+          for line in ss.stdout.splitlines():
+              if pid_mark not in line:
+                  continue
+              cols = line.split()
+              if len(cols) < 5:
+                  continue
+              try:
+                  ip_text, port = cols[4].rsplit(':', 1)
+                  ip_text = str(ipaddress.ip_address(ip_text.strip('[]')))
+                  if port == '443': actual_peers.add(ip_text)
+              except ValueError:
+                  continue
+          resolved = set(ipv4_list + ipv6_list)
+          if len(actual_peers) != 1 or not actual_peers <= resolved:
+              raise RuntimeError(f'ACTIVE_OKX_TCP_PEER_NOT_VERIFIED: {actual_peers}, DNS={resolved}')
+          active_peer = next(iter(actual_peers))
+          if not ipv4_list and not ipv6_list:
+              raise RuntimeError('NO_OKX_IPS_RESOLVED')
+
+          # Phase 2: Inject OS-level packet drop for the real live socket, not mock WSS.
+          subprocess.run(['sudo', '-n', 'iptables', '-N', chain_v4], check=True)
+          for ip in ipv4_list:
+              subprocess.run(['sudo', '-n', 'iptables', '-A', chain_v4, '-s', ip, '-p', 'tcp', '--sport', '443', '-j', 'DROP'], check=True)
+              subprocess.run(['sudo', '-n', 'iptables', '-A', chain_v4, '-d', ip, '-p', 'tcp', '--dport', '443', '-j', 'DROP'], check=True)
+          subprocess.run(['sudo', '-n', 'iptables', '-I', 'INPUT', '1', '-j', chain_v4], check=True)
+          subprocess.run(['sudo', '-n', 'iptables', '-I', 'OUTPUT', '1', '-j', chain_v4], check=True)
+
+          if ipv6_list:
+              subprocess.run(['sudo', '-n', 'ip6tables', '-N', chain_v6], check=True)
+              for ip6 in ipv6_list:
+                  subprocess.run(['sudo', '-n', 'ip6tables', '-A', chain_v6, '-s', ip6, '-p', 'tcp', '--sport', '443', '-j', 'DROP'], check=True)
+                  subprocess.run(['sudo', '-n', 'ip6tables', '-A', chain_v6, '-d', ip6, '-p', 'tcp', '--dport', '443', '-j', 'DROP'], check=True)
+              subprocess.run(['sudo', '-n', 'ip6tables', '-I', 'INPUT', '1', '-j', chain_v6], check=True)
+              subprocess.run(['sudo', '-n', 'ip6tables', '-I', 'OUTPUT', '1', '-j', chain_v6], check=True)
+
+          fault_injected_at = now_iso()  # only after all chains are active
+          print(f"[{fault_injected_at}] PHASE2_OS_PACKET_DROP_INJECTED active_peer={active_peer} ipv4={ipv4_list} ipv6={ipv6_list}", flush=True)
+
+          # Wait for ws_connector.py (20s silence -> ping -> 20s PONG_TIMEOUT -> finally: checkpoint BLIND) to record BLIND or new session
+          blind_observed_at = None
+          blind_raw_id = None
+          deadline_p2 = time.monotonic() + 55.0
+          while time.monotonic() < deadline_p2:
+              if db_path.exists():
+                  try:
+                      conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
+                      rows = conn.execute(
+                          "SELECT id, system_received_at, body FROM raw_payloads WHERE json_extract(request_json, '$.transport')='LOCAL_HEALTH' AND system_received_at >= ? ORDER BY id ASC",
+                          (fault_injected_at,),
+                      ).fetchall()
+                      conn.close()
+                      for r_id, r_at, r_body in rows:
+                          doc = json.loads(bytes(r_body).decode('utf-8'))
+                          if doc.get('state') == 'BLIND':
+                              blind_observed_at = r_at
+                              blind_raw_id = r_id
+                              break
+                  except Exception:
+                      pass
+              if blind_observed_at:
+                  print(f"[{now_iso()}] PHASE2_FAULT_DETECTED_AND_BLIND_RECORDED raw_id={blind_raw_id} at={blind_observed_at}", flush=True)
+                  break
+              time.sleep(0.5)
+
+          if not blind_observed_at:
+              raise RuntimeError('NO_BLIND_CHECKPOINT_DURING_OS_PACKET_DROP')
+
+          # Read kernel DROP packet counters BEFORE clearing rules. A second FRESH
+          # without observed kernel drops must never be accepted as fault recovery.
+          counter_evidence = {}
+          for family, chain, ip_list in [('ipv4', chain_v4, ipv4_list), ('ipv6', chain_v6, ipv6_list)]:
+              if not ip_list:
+                  continue
+              cmd = 'iptables' if family == 'ipv4' else 'ip6tables'
+              table = subprocess.run(['sudo', '-n', cmd, '-L', chain, '-nvx'],
+                                     capture_output=True, text=True, check=True).stdout
+              packets = sum(int(m.group(1)) for m in
+                            (re.match(r'^\s*(\d+)\s+\d+\s+DROP\b', l) for l in table.splitlines()) if m)
+              counter_evidence[family] = dict(chain=chain, drop_packets=packets, table=table)
+          drop_packets_total = sum(e['drop_packets'] for e in counter_evidence.values())
+          (ev_dir / 'fault-drop-counters.json').write_text(json.dumps(counter_evidence, indent=2) + '\n')
+          if drop_packets_total <= 0:
+              raise RuntimeError('NO_VERIFIED_KERNEL_PACKET_DROPS')
+
+          # Phase 3: Remove OS packet drop rules immediately so reconnect succeeds and establishes Session 2
+          while subprocess.run(['sudo', '-n', 'iptables', '-D', 'INPUT', '-j', chain_v4], capture_output=True).returncode == 0:
+              pass
+          while subprocess.run(['sudo', '-n', 'iptables', '-D', 'OUTPUT', '-j', chain_v4], capture_output=True).returncode == 0:
+              pass
+          subprocess.run(['sudo', '-n', 'iptables', '-F', chain_v4], capture_output=True)
+          subprocess.run(['sudo', '-n', 'iptables', '-X', chain_v4], capture_output=True)
+
+          while subprocess.run(['sudo', '-n', 'ip6tables', '-D', 'INPUT', '-j', chain_v6], capture_output=True).returncode == 0:
+              pass
+          while subprocess.run(['sudo', '-n', 'ip6tables', '-D', 'OUTPUT', '-j', chain_v6], capture_output=True).returncode == 0:
+              pass
+          subprocess.run(['sudo', '-n', 'ip6tables', '-F', chain_v6], capture_output=True)
+          subprocess.run(['sudo', '-n', 'ip6tables', '-X', chain_v6], capture_output=True)
+          for cmd in ['iptables', 'ip6tables']:
+              if cmd == 'ip6tables' and not ipv6_list: continue
+              rules = subprocess.run(['sudo', '-n', cmd, '-S'],
+                                     capture_output=True, text=True, check=True).stdout
+              if chain_v4 in rules or chain_v6 in rules:
+                  raise RuntimeError('FIREWALL_RULES_NOT_FULLY_CLEARED')
+          fault_cleared_at = now_iso()  # after removal and verification
+          print(f"[{fault_cleared_at}] PHASE3_OS_PACKET_DROP_CLEARED_NETWORK_RESTORED", flush=True)
+
+          # Phase 4: Wait for a distinct new session (session2 != session1) to achieve 4-stream FRESH
+          session2 = None
+          session2_fresh_at = None
+          deadline_p4 = time.monotonic() + 35.0
+          while time.monotonic() < deadline_p4:
+              h = query_latest_health()
+              if h and h.get('state') == 'FRESH' and h.get('session') and h.get('session') != session1:
+                  session2 = h['session']
+                  session2_fresh_at = h['at']
+                  print(f"[{now_iso()}] PHASE4_POST_FAULT_RECOVERY_FRESH_VERIFIED session2={session2} raw_id={h['raw_id']} at={session2_fresh_at}", flush=True)
+                  break
+              time.sleep(0.5)
+
+          if session2 is None:
+              raise RuntimeError('NO_DISTINCT_SESSION2_RECOVERY_FRESH')
+
+          timeline_meta = dict(
+              fault_mode='OS_NETFILTER_IPTABLES_TCP_443_DROP',
+              active_peer_ip=active_peer,
+              drop_packets_total=drop_packets_total,
+              resolved_ipv4=ipv4_list,
+              resolved_ipv6=ipv6_list,
+              session1_id=session1,
+              session1_fresh_at=session1_fresh_at,
+              fault_injected_at=fault_injected_at,
+              blind_observed_at=blind_observed_at,
+              blind_raw_id=blind_raw_id,
+              fault_cleared_at=fault_cleared_at,
+              session2_id=session2,
+              session2_fresh_at=session2_fresh_at,
+          )
+          (ev_dir / 'fault-injection-meta.json').write_text(json.dumps(timeline_meta, indent=2))
+          PY
+
+          orchestrator_rc=$?
+          printf '%s\n' "$orchestrator_rc" > "$EVIDENCE/live-s2-orchestrator-exit.txt"
+          # Clear immediately on ANY orchestration failure; never leave a live
+          # DROP rule in place while waiting for a potentially hung connector.
+          cleanup_firewall
+          if [ "$orchestrator_rc" -ne 0 ]; then
+            kill "$CONN_PID" 2>/dev/null || true
+          fi
+          wait "$CONN_PID"
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/live-s2-connector-exit.txt"
+          cat "$EVIDENCE/fault-injection-timeline.log"
+          cat "$EVIDENCE/live-s2-summary.json" 2>/dev/null || true
+          cat "$EVIDENCE/live-s2-stderr.log"
+          test "$orchestrator_rc" -eq 0 || exit "$orchestrator_rc"
+          test "$rc" -eq 0 || exit "$rc"
+
+      - name: Stage 2 - S2 Five-Stage Session Recovery & SQLite Integrity Audit
+        shell: bash
+        run: |
+          set +e
+          python3 - <<'PY' > "$EVIDENCE/live-s2-audit.json" 2> "$EVIDENCE/live-s2-audit.err"
+          from datetime import datetime
+          import hashlib, json, os, sqlite3, sys
+          sys.path.insert(0, os.getcwd())
+          from pathlib import Path
+          from development.step10 import ws_connector as c
+
+          ev_dir = Path(os.environ['EVIDENCE'])
+          db_path = ev_dir / 'live_s2_recovery.sqlite'
+          summary = json.loads((ev_dir / 'live-s2-summary.json').read_text())
+          meta = json.loads((ev_dir / 'fault-injection-meta.json').read_text())
+          cli_exit = int((ev_dir / 'live-s2-connector-exit.txt').read_text().strip())
+          orchestrator_exit = int((ev_dir / 'live-s2-orchestrator-exit.txt').read_text().strip())
+          injected_at = datetime.fromisoformat(meta['fault_injected_at'])
+          cleared_at = datetime.fromisoformat(meta['fault_cleared_at'])
+
+          conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+          conn.row_factory = sqlite3.Row
+
+          integrity = conn.execute('PRAGMA integrity_check').fetchone()[0]
+          fk_violations = conn.execute('PRAGMA foreign_key_check').fetchall()
+          assert integrity == 'ok', f'SQLITE_INTEGRITY_FAIL: {integrity}'
+          assert len(fk_violations) == 0, f'SQLITE_FK_FAIL: {fk_violations}'
+
+          expected_streams = sorted([f"{inst}|{ch}" for inst, ch in c.STREAMS])
+          expected_snap_streams = sorted([f"{inst}|{'TRADE' if ch == 'trades' else 'MARK'}" for inst, ch in c.STREAMS])
+
+          # 1. Inspect all raw_payloads by session: ACKs, WSS frames, LOCAL_HEALTH transitions, and SHA256 integrity
+          raw_rows = conn.execute(
+              'SELECT id, receipt_key, source_type, request_json, system_received_at, sha256, body FROM raw_payloads ORDER BY id ASC'
+          ).fetchall()
+
+          sha256_mismatches = 0
+          session_acks = {}
+          session_wss_frames = {}
+          health_timeline = []
+
+          for r in raw_rows:
+              body_bytes = bytes(r['body'])
+              if hashlib.sha256(body_bytes).hexdigest() != r['sha256']:
+                  sha256_mismatches += 1
+              assert r['source_type'] == c.REAL, f"UNEXPECTED_RAW_SOURCE_TYPE: {r['source_type']}"
+              req = json.loads(r['request_json'])
+              sess = req.get('session')
+              transport = req.get('transport')
+              if transport == 'WSS' and sess:
+                  session_wss_frames[sess] = session_wss_frames.get(sess, 0) + 1
+                  try:
+                      doc = json.loads(body_bytes.decode('utf-8'))
+                      if isinstance(doc, dict) and doc.get('event') == 'subscribe':
+                          arg = doc.get('arg', {})
+                          session_acks.setdefault(sess, set()).add(f"{arg.get('instId')}|{arg.get('channel')}")
+                  except Exception:
+                      pass
+              elif transport == 'LOCAL_HEALTH':
+                  st = json.loads(body_bytes.decode('utf-8'))
+                  h_sess = st.get('session')
+                  is_four_fresh = (
+                      st.get('state') == 'FRESH'
+                      and all(st.get('tracks', {}).get(k) == 'FRESH' for k in expected_streams)
+                  )
+                  health_timeline.append(dict(
+                      raw_id=r['id'],
+                      at=r['system_received_at'],
+                      session=h_sess,
+                      state=st.get('state'),
+                      is_four_fresh=is_four_fresh,
+                      tracks=st.get('tracks', {}),
+                  ))
+
+          # 2. Inspect market_snapshots per session (via JOIN on raw_payloads.id = market_snapshots.raw_id)
+          snap_rows = conn.execute(
+              """SELECT s.id, s.record_key, s.revision, s.raw_id, s.source_type, s.event_time,
+                        s.first_published_at, s.system_received_at, s.instrument, s.price_basis, s.price,
+                        json_extract(r.request_json, '$.session') AS session_id
+                 FROM market_snapshots s
+                 JOIN raw_payloads r ON s.raw_id = r.id
+                 ORDER BY s.id ASC"""
+          ).fetchall()
+
+          session_snap_streams = {}
+          session_snap_counts = {}
+          timestamp_violations = 0
+          duplicate_record_keys = 0
+          seen_record_keys = set()
+
+          for s in snap_rows:
+              assert s['source_type'] == c.REAL, f"UNEXPECTED_SNAP_SOURCE_TYPE: {s['source_type']}"
+              assert s['first_published_at'] is None, 'FIRST_PUBLISHED_AT_MUST_BE_NONE'
+              if s['record_key'] in seen_record_keys:
+                  duplicate_record_keys += 1
+              seen_record_keys.add(s['record_key'])
+              sess = s['session_id']
+              stream_k = f"{s['instrument']}|{s['price_basis']}"
+              session_snap_counts[sess] = session_snap_counts.get(sess, 0) + 1
+              session_snap_streams.setdefault(sess, set()).add(stream_k)
+              ev_dt = datetime.fromisoformat(s['event_time'])
+              rx_dt = datetime.fromisoformat(s['system_received_at'])
+              diff_sec = (rx_dt - ev_dt).total_seconds()
+              if not (0.0 <= diff_sec <= 120.0):
+                  timestamp_violations += 1
+
+          # 3. Verify the 5 mandatory S2 phase transitions in chronological order:
+          #    (1) Pre-fault session S1 reaches 4-stream FRESH (with 4 ACKs and 4 stream snapshots)
+          #    (2) During OS packet drop fault, health transitions to BLIND (after S1 FRESH)
+          #    (3) Post-fault new session S2 (S2 != S1) reaches 4-stream FRESH (after the BLIND checkpoint)
+          #    (4) S2 independently has all 4 subscribe ACKs and snapshots across all 4 streams
+          first_s1_fresh = None
+          mid_blind_after_s1 = None
+          post_s2_fresh = None
+
+          for h in health_timeline:
+              if first_s1_fresh is None:
+                  if h['is_four_fresh'] and h['session']:
+                      first_s1_fresh = h
+              elif mid_blind_after_s1 is None:
+                  if h['state'] == 'BLIND' and h['raw_id'] > first_s1_fresh['raw_id']:
+                      mid_blind_after_s1 = h
+              elif post_s2_fresh is None:
+                  if (
+                      h['is_four_fresh']
+                      and h['session']
+                      and h['session'] != first_s1_fresh['session']
+                      and h['raw_id'] > mid_blind_after_s1['raw_id']
+                  ):
+                      post_s2_fresh = h
+
+          s1_id = first_s1_fresh['session'] if first_s1_fresh else None
+          s2_id = post_s2_fresh['session'] if post_s2_fresh else None
+
+          s1_acks = sorted(session_acks.get(s1_id, set())) if s1_id else []
+          s2_acks = sorted(session_acks.get(s2_id, set())) if s2_id else []
+          s1_streams = sorted(session_snap_streams.get(s1_id, set())) if s1_id else []
+          s2_streams = sorted(session_snap_streams.get(s2_id, set())) if s2_id else []
+
+          # 4. Track heartbeats summary
+          hb_rows = conn.execute(
+              'SELECT track, health, COUNT(*) as cnt, MAX(revision) as max_rev, MAX(last_success_at) as last_ok FROM track_heartbeats GROUP BY track, health ORDER BY track, health'
+          ).fetchall()
+          hb_summary = [dict(track=r['track'], health=r['health'], count=r['cnt'], max_revision=r['max_rev'], last_success_at=r['last_ok']) for r in hb_rows]
+
+          audit_report = dict(
+              cli_exit_code=cli_exit,
+              orchestrator_exit_code=orchestrator_exit,
+              runner_summary=summary,
+              fault_injection_meta=meta,
+              sqlite_integrity=integrity,
+              foreign_key_violations=len(fk_violations),
+              raw_sha256_mismatches=sha256_mismatches,
+              duplicate_snapshot_record_keys=duplicate_record_keys,
+              timestamp_skew_violations=timestamp_violations,
+              phase1_pre_fault_fresh=dict(
+                  verified=(first_s1_fresh is not None),
+                  session_id=s1_id,
+                  first_fresh_raw_id=first_s1_fresh['raw_id'] if first_s1_fresh else None,
+                  first_fresh_at=first_s1_fresh['at'] if first_s1_fresh else None,
+                  acks=s1_acks,
+                  all_four_acks=(s1_acks == expected_streams),
+                  snapshot_streams=s1_streams,
+                  all_four_streams_populated=(s1_streams == expected_snap_streams),
+                  snapshot_count=session_snap_counts.get(s1_id, 0) if s1_id else 0,
+              ),
+              phase2_during_fault_blind=dict(
+                  verified=(mid_blind_after_s1 is not None),
+                  blind_raw_id=mid_blind_after_s1['raw_id'] if mid_blind_after_s1 else None,
+                  blind_at=mid_blind_after_s1['at'] if mid_blind_after_s1 else None,
+                  recorded_errors=summary.get('errors', []),
+              ),
+              phase3_and_4_post_fault_recovery_fresh=dict(
+                  verified=(post_s2_fresh is not None),
+                  session_id=s2_id,
+                  distinct_from_session1=(s1_id is not None and s2_id is not None and s1_id != s2_id),
+                  recovery_fresh_raw_id=post_s2_fresh['raw_id'] if post_s2_fresh else None,
+                  recovery_fresh_at=post_s2_fresh['at'] if post_s2_fresh else None,
+                  acks=s2_acks,
+                  all_four_new_acks=(s2_acks == expected_streams),
+                  snapshot_streams=s2_streams,
+                  all_four_streams_populated=(s2_streams == expected_snap_streams),
+                  snapshot_count=session_snap_counts.get(s2_id, 0) if s2_id else 0,
+              ),
+              track_heartbeats_summary=hb_summary,
+              safety_gates=dict(
+                  PIT_VALID=summary.get('PIT_VALID'),
+                  FORMAL_TRADE_PERMISSION=summary.get('FORMAL_TRADE_PERMISSION'),
+                  AUTO_TRADE=summary.get('AUTO_TRADE'),
+              ),
+          )
+          print(json.dumps(audit_report, indent=2))
+
+          assert cli_exit == 0, f'CLI_EXIT_NONZERO: {cli_exit}'
+          assert orchestrator_exit == 0, f'ORCHESTRATOR_NONZERO: {orchestrator_exit}'
+          counters = json.loads((ev_dir / 'fault-drop-counters.json').read_text())
+          assert meta.get('drop_packets_total', 0) > 0, 'NO_OBSERVED_KERNEL_DROPS'
+          assert sum(item['drop_packets'] for item in counters.values()) == meta['drop_packets_total'], 'DROP_COUNTER_EVIDENCE_MISMATCH'
+          assert meta.get('active_peer_ip') in (meta['resolved_ipv4'] + meta['resolved_ipv6']), 'UNVERIFIED_TCP_PEER'
+          assert injected_at < cleared_at, 'INVALID_FAULT_WINDOW'
+          assert summary.get('attempts', 0) >= 2, f"EXPECTED_AT_LEAST_2_ATTEMPTS: {summary.get('attempts')}"
+          assert sha256_mismatches == 0, f'RAW_SHA256_MISMATCHES: {sha256_mismatches}'
+          assert duplicate_record_keys == 0, f'DUPLICATE_RECORD_KEYS: {duplicate_record_keys}'
+          assert timestamp_violations == 0, f'TIMESTAMP_VIOLATIONS: {timestamp_violations}'
+          assert first_s1_fresh is not None, 'PHASE1_PRE_FAULT_FRESH_NOT_FOUND'
+          assert s1_acks == expected_streams, f'SESSION1_MISSING_ACKS: {s1_acks}'
+          assert s1_streams == expected_snap_streams, f'SESSION1_MISSING_STREAMS: {s1_streams}'
+          assert mid_blind_after_s1 is not None, 'PHASE2_DURING_FAULT_BLIND_NOT_FOUND'
+          assert len(summary.get('errors', [])) >= 1, 'PHASE2_NO_ERROR_RECORDED_ON_FAULT'
+          assert post_s2_fresh is not None, 'PHASE4_POST_FAULT_RECOVERY_FRESH_NOT_FOUND'
+          assert datetime.fromisoformat(first_s1_fresh['at']) < injected_at, 'SESSION1_FRESH_NOT_BEFORE_INJECTION'
+          assert injected_at <= datetime.fromisoformat(mid_blind_after_s1['at']) <= cleared_at, 'BLIND_NOT_WITHIN_INJECTION_WINDOW'
+          assert datetime.fromisoformat(post_s2_fresh['at']) >= cleared_at, 'RECOVERY_NOT_AFTER_FIREWALL_REMOVAL'
+          assert meta['session1_id'] == s1_id and meta['session2_id'] == s2_id, 'ORCHESTRATOR_SESSION_MISMATCH'
+          assert meta['blind_raw_id'] == mid_blind_after_s1['raw_id'], 'BLIND_CHECKPOINT_MISMATCH'
+          assert any(injected_at <= datetime.fromisoformat(e['at']) <= cleared_at
+                     for e in summary['errors']), 'NO_FAULT_WINDOW_NETWORK_ERROR'
+          # Prove that new-session FRESH persists beyond one transient checkpoint.
+          recovered = [datetime.fromisoformat(h['at']) for h in health_timeline
+                       if h['session'] == s2_id and h['is_four_fresh'] and
+                          datetime.fromisoformat(h['at']) >= cleared_at]
+          assert recovered and (max(recovered) - min(recovered)).total_seconds() >= 5.0, 'POST_RECOVERY_FRESH_NOT_SUSTAINED_5S'
+          assert s1_id != s2_id, f'SESSION_NOT_ROTATED: {s1_id} == {s2_id}'
+          assert s2_acks == expected_streams, f'SESSION2_MISSING_NEW_ACKS: {s2_acks}'
+          assert s2_streams == expected_snap_streams, f'SESSION2_MISSING_NEW_STREAMS: {s2_streams}'
+          assert summary.get('PIT_VALID') == 0 and summary.get('FORMAL_TRADE_PERMISSION') == 'DENY' and summary.get('AUTO_TRADE') == 'PROHIBITED'
+          PY
+          rc=$?
+          printf '%s\n' "$rc" > "$EVIDENCE/live-s2-audit-exit.txt"
+          cat "$EVIDENCE/live-s2-audit.json"
+          cat "$EVIDENCE/live-s2-audit.err"
+          test "$rc" = 0 || exit "$rc"
+
+      - name: Always-on Emergency OS Firewall Cleanup
+        if: always()
+        shell: bash
+        run: |
+          CHAIN_V4="MS_S2_DROP_V4"
+          CHAIN_V6="MS_S2_DROP_V6"
+          while sudo -n iptables -D INPUT -j "$CHAIN_V4" 2>/dev/null; do :; done
+          while sudo -n iptables -D OUTPUT -j "$CHAIN_V4" 2>/dev/null; do :; done
+          sudo -n iptables -F "$CHAIN_V4" 2>/dev/null || true
+          sudo -n iptables -X "$CHAIN_V4" 2>/dev/null || true
+          while sudo -n ip6tables -D INPUT -j "$CHAIN_V6" 2>/dev/null; do :; done
+          while sudo -n ip6tables -D OUTPUT -j "$CHAIN_V6" 2>/dev/null; do :; done
+          sudo -n ip6tables -F "$CHAIN_V6" 2>/dev/null || true
+          sudo -n ip6tables -X "$CHAIN_V6" 2>/dev/null || true
+          sudo -n iptables -S > "$EVIDENCE/post-cleanup-iptables-output.txt" 2>&1
+          if command -v ip6tables >/dev/null 2>&1; then
+            sudo -n ip6tables -S > "$EVIDENCE/post-cleanup-ip6tables-output.txt" 2>&1
+          else
+            echo 'ip6tables command unavailable' > "$EVIDENCE/post-cleanup-ip6tables-output.txt"
+          fi
+          cat "$EVIDENCE/post-cleanup-iptables-output.txt"
+          cat "$EVIDENCE/post-cleanup-ip6tables-output.txt"
+          if grep -Eq 'MS_S2_DROP_V4|MS_S2_DROP_V6' "$EVIDENCE/post-cleanup-iptables-output.txt" "$EVIDENCE/post-cleanup-ip6tables-output.txt"; then
+            echo 'FIREWALL_CLEANUP_INCOMPLETE'
+            exit 1
+          fi
+
+      - name: Compute SHA256SUMS across all S2 evidence artifacts
+        if: always()
+        shell: bash
+        run: |
+          cd "$EVIDENCE"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload S2 evidence bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step10b-live-s2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
