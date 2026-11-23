@@ -1,0 +1,4 @@
+# Runtime: Python 3.12, SQLite >= 3.37 with STRICT/WAL support.
+# No pip dependencies are required for this offline assembled entry point.
+# websockets is NOT imported: the live connector remains disabled.
+# Browser screenshots were captured with development-only Playwright/Chromium.
