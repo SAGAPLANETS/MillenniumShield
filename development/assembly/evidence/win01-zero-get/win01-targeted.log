@@ -1,0 +1,13 @@
+test_bad_zip_hash_and_arbitrary_tracks_refused (development.assembly.test_win01_recovery.Win01Tests.test_bad_zip_hash_and_arbitrary_tracks_refused) ... ok
+test_directed_existing_engine_requests_only_two_missing_tracks (development.assembly.test_win01_recovery.Win01Tests.test_directed_existing_engine_requests_only_two_missing_tracks) ... ok
+test_exhausted_approval_cannot_construct_any_transport (development.assembly.test_win01_recovery.Win01Tests.test_exhausted_approval_cannot_construct_any_transport) ... ok
+test_original_four_tracks_and_six_receipts_preserved (development.assembly.test_win01_recovery.Win01Tests.test_original_four_tracks_and_six_receipts_preserved) ... ok
+test_real_evidence_clone_preserves_original_fields_and_times (development.assembly.test_win01_recovery.Win01Tests.test_real_evidence_clone_preserves_original_fields_and_times) ... ok
+test_twenty_second_timeout_without_real_network (development.assembly.test_win01_recovery.Win01Tests.test_twenty_second_timeout_without_real_network) ... ok
+test_untracked_evidence_is_not_source_clean_bypass (development.assembly.test_win01_recovery.Win01Tests.test_untracked_evidence_is_not_source_clean_bypass) ... ok
+test_zero_get_trace_does_not_invent_original_windows_stack (development.assembly.test_win01_recovery.Win01Tests.test_zero_get_trace_does_not_invent_original_windows_stack) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.078s
+
+OK

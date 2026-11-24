@@ -227,6 +227,7 @@ def authenticate_real_bars_receipt(raw_row, inst, period):
 
 
 PLAN_B_STREAM_CHUNK_BYTES = 16 * 1024  # 16 KiB streaming chunks
+PLAN_B_HTTP_TIMEOUT_SECONDS = 20
 
 
 def diagnose_plan_b_network_environment(host=regime.crypto.HOST, port=443, *, probe_dns=False):
@@ -355,7 +356,7 @@ class PlanBStreamingBudgetTransport(regime.warmup.Transport):
     def get(self, kind, inst, bar, cursor):
         import http.client
         path = regime.warmup.target(kind, inst, bar, cursor)
-        conn = http.client.HTTPSConnection(regime.crypto.HOST, 443, timeout=5)
+        conn = http.client.HTTPSConnection(regime.crypto.HOST, 443, timeout=PLAN_B_HTTP_TIMEOUT_SECONDS)
         try:
             conn.request('GET', path, headers={'Accept': 'application/json', 'Accept-Encoding': 'identity'})
             res = conn.getresponse()
@@ -426,6 +427,7 @@ def collect_plan_b_six_tracks_and_evaluate(
     clock=regime.crypto.utcnow,
     sleep=time.sleep,
     evaluation_now=None,
+    requested_tracks=None,
 ):
     """Execute Plan B latest 6-track K-line collection, receipt authentication, and frozen Step04 calculation.
 
@@ -446,6 +448,10 @@ def collect_plan_b_six_tracks_and_evaluate(
     """
     if not authorized or not approval_record:
         raise PermissionError('PLAN_B_NOT_AUTHORIZED_BY_TEACHER_YET')
+    selected = PLAN_B_TRACKS if requested_tracks is None else tuple(tuple(t) for t in requested_tracks)
+    if not selected or len(set(selected))!=len(selected) or any(t not in PLAN_B_TRACKS for t in selected):
+        raise ValueError('INVALID_PLAN_B_REQUESTED_TRACK_SUBSET')
+    request_limit = len(selected)
     db_path = Path(db_path)
     if db_path.exists() or any(Path(str(db_path) + s).exists() for s in ('-wal', '-shm', '-journal')):
         raise ValueError('PLAN_B_DB_ALREADY_EXISTS_USE_NEW_ISOLATED_DB')
@@ -470,7 +476,7 @@ def collect_plan_b_six_tracks_and_evaluate(
         transport,
         clock=clock,
         sleep=sleep,
-        limit=PLAN_B_MAX_GET_REQUESTS,
+        limit=request_limit,
     )
 
     cumulative_bytes = 0
@@ -484,11 +490,11 @@ def collect_plan_b_six_tracks_and_evaluate(
     skipped_tracks = []
     pins = {}
 
-    for idx, (inst, period) in enumerate(PLAN_B_TRACKS):
+    for idx, (inst, period) in enumerate(selected):
         track_key = f'{inst}|{period}'
-        if requests_sent >= PLAN_B_MAX_GET_REQUESTS:
+        if requests_sent >= request_limit:
             track_errors.append(dict(track=track_key, error='PLAN_B_MAX_6_GET_BUDGET_EXHAUSTED'))
-            skipped_tracks.extend(f'{i}|{p}' for i, p in PLAN_B_TRACKS[idx:])
+            skipped_tracks.extend(f'{i}|{p}' for i, p in selected[idx:])
             break
         # Exactly 1 request for this track via frozen Backfill.page('BARS', inst, period, None)
         rid, received_dt, obs, older_cursor, page_error = backfill.page('BARS', inst, period, None)
@@ -524,7 +530,7 @@ def collect_plan_b_six_tracks_and_evaluate(
                 http_response_error_receipts.append(err_entry)
             aborted_early = True
             abort_reason = 'ABORTED_STREAM_4MIB_BUDGET_EXCEEDED'
-            skipped_tracks = [f'{i}|{p}' for i, p in PLAN_B_TRACKS[idx + 1:]]
+            skipped_tracks = [f'{i}|{p}' for i, p in selected[idx + 1:]]
             break
 
         if page_error is not None:
@@ -554,7 +560,7 @@ def collect_plan_b_six_tracks_and_evaluate(
             if page_error == 'gaierror':
                 aborted_early = True
                 abort_reason = 'ABORTED_SAME_HOST_DNS_UNRESOLVABLE_GAIERROR'
-                skipped_tracks = [f'{i}|{p}' for i, p in PLAN_B_TRACKS[idx + 1:]]
+                skipped_tracks = [f'{i}|{p}' for i, p in selected[idx + 1:]]
                 break
             continue
 
@@ -648,7 +654,8 @@ def collect_plan_b_six_tracks_and_evaluate(
         sidecar_sha256=_sha256_file(sidecar_path) if sidecar_path.exists() else None,
         sidecar_state_id=regime_at_reception.get('state_id'),
         requests_sent=requests_sent,
-        max_requests_budget=PLAN_B_MAX_GET_REQUESTS,
+        max_requests_budget=request_limit,
+        requested_tracks=[list(t) for t in selected],
         cumulative_response_bytes=cumulative_bytes,
         max_bytes_budget=PLAN_B_MAX_CUMULATIVE_BYTES,
         aborted_early=aborted_early,

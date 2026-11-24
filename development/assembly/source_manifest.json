@@ -110,11 +110,11 @@
       "source_commit": "GEMINI_R2_MERGED_PRESERVING_PR24_SAFETY"
     },
     "development/assembly/historical_regime.py": {
-      "sha256": "e2be5f48473c37b3f4fc4ef59fdbd154a4580079de787a1a8a81f94aff616297",
+      "sha256": "546c35f400cb8474bd3e0ae9a9fdac02ac43b19899658dbb07199971089169b2",
       "size": 67678,
-      "size_bytes": 68975,
-      "git_blob_sha1": "0b3da0cecafc80f3614411d9ff8cc5bc38e087d5",
-      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+      "size_bytes": 69376,
+      "git_blob_sha1": "95a5ed6a3627a9f31eb3946b6df74530133257f2",
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
     },
     "development/assembly/inputs/examples.json": {
       "git_blob_sha1": "f942a34cbc7a300b448dc26632dd9a4b139ec6fd",
@@ -480,10 +480,10 @@
       "source_commit": "NEW_ASSEMBLY_ADAPTER_OR_PINNED_INPUT"
     },
     "development/assembly/real_data_ignition.py": {
-      "sha256": "315add3398df3ef4abf21ea4d8dcee5920c2194c6289155ae43ece4c2633cb57",
-      "size_bytes": 44903,
-      "git_blob_sha1": "e61b78157e7e6bcb4c42e10195f498eb36cfa398",
-      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+      "sha256": "be272e3c80aa13e163e9c85c712317a4ab2526c3513b13a4c135f461a2b969f8",
+      "size_bytes": 46867,
+      "git_blob_sha1": "02809cf3178137e989a0f8c4f644305b9bd9cd91",
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
     },
     "development/assembly/test_real_data_ignition.py": {
       "sha256": "bc38eebad7d80d88501d91b22d625fc945a38d5a91a6d2dd6c004caa3ea2a552",
@@ -492,10 +492,10 @@
       "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
     },
     "windows_ignition_scripts/RUN_WINDOWS_PLAN_B_REAL_STEP04.ps1": {
-      "sha256": "a48bd7dca3c7307614f7f8e2621d4489099ea9eab3483758dac1a52c16356971",
-      "size_bytes": 6302,
-      "git_blob_sha1": "aa0a360a3a02a2f0df708bef2630ca8bb12a2a43",
-      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+      "sha256": "90fba9bdb9c5bcccc3cea987ff48bf325327d146e25962e75e324b2046be6748",
+      "size_bytes": 6622,
+      "git_blob_sha1": "d4cbf0e8f17c4aafe73b6dbf8d33cd3e7bf6be5f",
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
     },
     "development/assembly/test_http_content_length.py": {
       "sha256": "fc762813cf57c34c66296fe884a77a5edaef00efd7cc1528bb0dee53b8fbb2f9",
@@ -508,6 +508,30 @@
       "git_blob_sha1": "67c25e57a03c58173d1c0992e8568951eadcb7e6",
       "size_bytes": 822,
       "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+    },
+    "development/assembly/win01_recovery.py": {
+      "sha256": "2315da75e4fb7990be304dc0cb556d92097f51df4c191cea1d29ca1d8a7de88d",
+      "git_blob_sha1": "6656b4203787ac45cc16ad4135ecac94541d767c",
+      "size_bytes": 16424,
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+    },
+    "development/assembly/test_win01_recovery.py": {
+      "sha256": "a34ed5cbe34e7256d8ad399657ae4b10c5fdac3551092fd3a046a2878acda46b",
+      "git_blob_sha1": "42113198deb017513e8f0a1d4e4d5e11c79c04aa",
+      "size_bytes": 7003,
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+    },
+    "development/assembly/inputs/MS_WIN01_EVIDENCE.zip": {
+      "sha256": "1c81f15d88ab200872acc88a9586d7a7cb326068e295d71dc349191aa84bfc64",
+      "git_blob_sha1": "61901365090117b42d462662be369249b8e5bd9c",
+      "size_bytes": 138572,
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+    },
+    "RUN_WIN01_ZERO_GET.cmd": {
+      "sha256": "7c5b89ac5055869cceb2467628609b4f0170a7fe76e4a70b57e5f8a5cb3d7b54",
+      "git_blob_sha1": "e48fe24794c39c3e720fc9dbbbcf3d9eaccaa401",
+      "size_bytes": 413,
+      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
     }
   },
   "step06_candidate": "3a06947a83fc9ef3c3c822408a42c23c69c903ba",

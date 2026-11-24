@@ -1,0 +1,29 @@
+test_bad_zip_hash_and_arbitrary_tracks_refused (development.assembly.test_win01_recovery.Win01Tests.test_bad_zip_hash_and_arbitrary_tracks_refused) ... ok
+test_directed_existing_engine_requests_only_two_missing_tracks (development.assembly.test_win01_recovery.Win01Tests.test_directed_existing_engine_requests_only_two_missing_tracks) ... ok
+test_exhausted_approval_cannot_construct_any_transport (development.assembly.test_win01_recovery.Win01Tests.test_exhausted_approval_cannot_construct_any_transport) ... ok
+test_original_four_tracks_and_six_receipts_preserved (development.assembly.test_win01_recovery.Win01Tests.test_original_four_tracks_and_six_receipts_preserved) ... ok
+test_real_evidence_clone_preserves_original_fields_and_times (development.assembly.test_win01_recovery.Win01Tests.test_real_evidence_clone_preserves_original_fields_and_times) ... ok
+test_twenty_second_timeout_without_real_network (development.assembly.test_win01_recovery.Win01Tests.test_twenty_second_timeout_without_real_network) ... ERROR
+test_untracked_evidence_is_not_source_clean_bypass (development.assembly.test_win01_recovery.Win01Tests.test_untracked_evidence_is_not_source_clean_bypass) ... ok
+test_zero_get_trace_does_not_invent_original_windows_stack (development.assembly.test_win01_recovery.Win01Tests.test_zero_get_trace_does_not_invent_original_windows_stack) ... ok
+
+======================================================================
+ERROR: test_twenty_second_timeout_without_real_network (development.assembly.test_win01_recovery.Win01Tests.test_twenty_second_timeout_without_real_network)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/win01-rescue/work/development/assembly/test_win01_recovery.py", line 48, in test_twenty_second_timeout_without_real_network
+    hist.PlanBStreamingBudgetTransport('SYNTHETIC_TRANSPORT_CONTRACT_ONLY').get('BARS','ETH-USDT-SWAP','1H',None)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/win01-rescue/work/development/assembly/historical_regime.py", line 335, in __init__
+    super().__init__(approval_record)
+  File "/workspace/scratch/21dfd7f5fdd0/win01-rescue/work/development/collectors/crypto_collector.py", line 67, in __init__
+    need(not any(k in os.environ for k in ('CODEX_PRIMARY_RUNTIME_ROOT','CODEX_NETWORK_PROXY_ACTIVE',
+  File "/workspace/scratch/21dfd7f5fdd0/win01-rescue/work/development/collectors/crypto_collector.py", line 34, in need
+    if not b:raise ValueError(code)
+             ^^^^^^^^^^^^^^^^^^^^^^
+ValueError: BLOCKED_REAL_SOURCE_MANAGED_OR_PROXY
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.391s
+
+FAILED (errors=1)

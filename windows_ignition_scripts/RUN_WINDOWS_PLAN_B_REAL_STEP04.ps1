@@ -65,8 +65,9 @@ if ($LASTEXITCODE -ne 0) {
     exit 2
 }
 if (-not [string]::IsNullOrWhiteSpace(($DirtyStatus -join ""))) {
-    Write-Error "GIT_WORKING_TREE_NOT_CLEAN: Refuse to run on dirty working tree."
-    exit 2
+    Invoke-CheckedNativeCommand -StepLabel "CLASSIFY_UNTRACKED_EVIDENCE_KEEP_SOURCE_INTEGRITY" -CommandBlock {
+        python -c "from development.assembly.real_data_ignition import verify_git_baseline_lineage as v; r=v(require_git_repo=True); assert r.get('source_working_tree_clean', r['working_tree_clean']); print('SOURCE_INTEGRITY_VERIFIED_EVIDENCE_CLASSIFIED')"
+    }
 }
 
 Invoke-CheckedNativeCommand -StepLabel "VERIFY_SOURCE_MANIFEST_AND_79_FROZEN_FILES" -CommandBlock {
@@ -104,7 +105,7 @@ if (-not $Authorize6Gets) {
     exit 2
 }
 $TrimmedApproval = $ApprovalRecord.Trim()
-$ForbiddenApprovals = @("", "NONE", "NULL", "DEFAULT", "TEACHER_APPROVED_PLAN_B_20261124", "TEACHER_APPROVED_PLAN_B_WIN_20261124")
+$ForbiddenApprovals = @("", "NONE", "NULL", "DEFAULT", "TEACHER_APPROVED_PLAN_B_20261124", "TEACHER_APPROVED_PLAN_B_WIN_20261124", "TEACHER_APPROVED_6GET_20261124_WIN01")
 if ($ForbiddenApprovals -contains $TrimmedApproval -or $ForbiddenApprovals -contains $TrimmedApproval.ToUpperInvariant()) {
     Write-Error "EMPTY_DEFAULT_OR_CONSUMED_APPROVAL_RECORD_REJECTED: '$TrimmedApproval'. Provide a fresh explicit teacher approval token."
     exit 2

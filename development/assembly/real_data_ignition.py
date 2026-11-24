@@ -61,6 +61,7 @@ CONSUMED_OR_FORBIDDEN_APPROVAL_RECORDS = frozenset({
     'DEFAULT',
     'TEACHER_APPROVED_PLAN_B_20261124',
     'TEACHER_APPROVED_PLAN_B_WIN_20261124',
+    'TEACHER_APPROVED_6GET_20261124_WIN01',
 })
 
 FAILURE_CATEGORIES = (
@@ -149,6 +150,7 @@ def verify_git_baseline_lineage(
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,
+                encoding='utf-8',
                 check=False,
             )
         except FileNotFoundError:
@@ -217,7 +219,16 @@ def verify_git_baseline_lineage(
             f'GIT_STATUS_CHECK_FAILED:{err_status}',
         )
     is_clean = (status_out == '')
-    if not is_clean and not allow_dirty_working_tree:
+    evidence_files = []
+    source_clean = is_clean
+    if not is_clean and all(line.startswith('?? ') for line in status_out.splitlines()):
+        # Expand collapsed untracked directories using NUL-delimited Git output.
+        # Never ignore tracked changes, source extensions, aliases or other roots.
+        rc_all, all_out, _ = runner(['status','--porcelain','-z','--untracked-files=all'])
+        if rc_all == 0 and all_out:
+            evidence_files = inspect_untracked_evidence(repo_root, all_out)
+            source_clean = bool(evidence_files)
+    if not source_clean and not allow_dirty_working_tree:
         raise IgnitionFailure(
             'PRECHECK_BASELINE_OR_MANIFEST_FAILED',
             'GIT_WORKING_TREE_DIRTY',
@@ -231,6 +242,8 @@ def verify_git_baseline_lineage(
         parent_commit=parent_commit,
         lineage_relationship=lineage,
         working_tree_clean=is_clean,
+        source_working_tree_clean=source_clean,
+        untracked_non_source_evidence=evidence_files,
         manifest_verification=dict(
             manifest_sha256=manifest_report['manifest_sha256'],
             total_manifest_files=manifest_report['total_manifest_files'],
@@ -238,6 +251,29 @@ def verify_git_baseline_lineage(
             frozen_core_files_all_match=manifest_report['frozen_core_files_all_match'],
         ),
     )
+
+
+def inspect_untracked_evidence(repo_root, porcelain_z):
+    """Classify only regular untracked artifacts under root Evidence/.
+
+    No .gitignore change, no tracked-file exemption, no source approval.
+    """
+    root=Path(repo_root).absolute()
+    allowed={'.json','.sqlite','.sqlite-wal','.sqlite-shm','.zip','.log','.txt',
+             '.html','.png','.csv','.exit','.stdout','.stderr','.sha256'}
+    result=[];total=0
+    for record in porcelain_z.split('\0'):
+        if not record:continue
+        if not record.startswith('?? '):return []
+        name=record[3:];relative=Path(name)
+        if relative.is_absolute() or '..' in relative.parts or not relative.parts or relative.parts[0].casefold()!='evidence':return []
+        path=root/relative
+        if any(p.is_symlink() for p in (path,*path.parents)) or not path.is_file() or path.suffix.lower() not in allowed:return []
+        size=path.stat().st_size;total+=size
+        if size>64*1024*1024 or total>256*1024*1024:return []
+        result.append(dict(path=name,bytes=size,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                           role='UNTRACKED_USER_EVIDENCE_NOT_SOURCE_APPROVAL'))
+    return result
 
 
 def diagnose_multidimensional_connectivity(
@@ -268,7 +304,7 @@ def diagnose_multidimensional_connectivity(
     if probe_dns and base_diag['dns_status'] == 'RESOLVED':
         try:
             tcp_tls['tcp_status']='ATTEMPTED'
-            with socket.create_connection((host,port),timeout=5) as raw:
+            with socket.create_connection((host,port),timeout=hist.PLAN_B_HTTP_TIMEOUT_SECONDS) as raw:
                 tcp_tls.update(tcp_status='CONNECTED',peer=raw.getpeername())
                 tcp_tls['tls_status']='ATTEMPTED'
                 with ssl.create_default_context().wrap_socket(raw,server_hostname=host) as secured:
