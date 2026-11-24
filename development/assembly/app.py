@@ -145,9 +145,11 @@ def render_step02_to_step04(market):
                 for r in ext['raw_receipts']
             ])
         if ext.get('regime_feature_summary'):
-            html+=w6.table(('轨道','窗口根数','末根收盘 UTC','VWMA24','Kalman 均价','Kalman Z','CUSUM 告警','OU 状态 / 半衰期(h)','OU t_df','VR(q=4) / z_robust','下跌量占比 / 半方差占比','1H 候选状态 (R1-R4)'),[
+            html+=w6.table(('轨道','窗口根数','末根收盘 UTC','VWMA24','Kalman 均价','Kalman Z','Drift-to-Noise','CUSUM 告警','OU 状态 / 半衰期(h)','OU t_df','VR(q=4) / z_robust','下跌量占比 / 半方差占比','1H 候选状态 (R1-R4)'),[
                 [r['track'],r['window_bars'],r['last_close_at'],r['vwma24_price'],r['kalman_price'],
-                 r['kalman_innovation_z'],r['cusum_alarm'] or 'NONE',
+                 r['kalman_innovation_z'],
+                 f"{r.get('drift_to_noise_ratio') if r.get('drift_to_noise_ratio') is not None else '—'} ({r.get('drift_to_noise_status') or r.get('drift_to_noise_reason') or '—'})",
+                 r['cusum_alarm'] or 'NONE',
                  f"{r['ou_status']} / {r['ou_half_life_hours'] if r['ou_half_life_hours'] is not None else '—'}",
                  r['ou_t_df'],f"{r['vr_q4']} / {r['vr_z_robust']}",
                  f"{r['down_volume_share']} / {r['down_semivariance_share']}",

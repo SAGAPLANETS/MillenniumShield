@@ -1,0 +1,284 @@
+--- a/development/assembly/app.py
++++ b/development/assembly/app.py
+@@ -145,9 +145,11 @@
+                 for r in ext['raw_receipts']
+             ])
+         if ext.get('regime_feature_summary'):
+-            html+=w6.table(('轨道','窗口根数','末根收盘 UTC','VWMA24','Kalman 均价','Kalman Z','CUSUM 告警','OU 状态 / 半衰期(h)','OU t_df','VR(q=4) / z_robust','下跌量占比 / 半方差占比','1H 候选状态 (R1-R4)'),[
++            html+=w6.table(('轨道','窗口根数','末根收盘 UTC','VWMA24','Kalman 均价','Kalman Z','Drift-to-Noise','CUSUM 告警','OU 状态 / 半衰期(h)','OU t_df','VR(q=4) / z_robust','下跌量占比 / 半方差占比','1H 候选状态 (R1-R4)'),[
+                 [r['track'],r['window_bars'],r['last_close_at'],r['vwma24_price'],r['kalman_price'],
+-                 r['kalman_innovation_z'],r['cusum_alarm'] or 'NONE',
++                 r['kalman_innovation_z'],
++                 f"{r.get('drift_to_noise_ratio') if r.get('drift_to_noise_ratio') is not None else '—'} ({r.get('drift_to_noise_status') or r.get('drift_to_noise_reason') or '—'})",
++                 r['cusum_alarm'] or 'NONE',
+                  f"{r['ou_status']} / {r['ou_half_life_hours'] if r['ou_half_life_hours'] is not None else '—'}",
+                  r['ou_t_df'],f"{r['vr_q4']} / {r['vr_z_robust']}",
+                  f"{r['down_volume_share']} / {r['down_semivariance_share']}",
+--- a/development/assembly/historical_regime.py
++++ b/development/assembly/historical_regime.py
+@@ -319,7 +319,9 @@
+             return bytes(buf), 'PLAN_B_4MIB_STREAM_BUDGET_EXCEEDED', cumulative_bytes_read, stream_budget_exceeded
+         buf.extend(chunk)
+         cumulative_bytes_read += len(chunk)
+-    if content_length not in (None, 0):
++    # HTTPResponse.length is captured BEFORE reads. Non-zero means a declared
++    # body size, not an incomplete response; compare the bytes actually read.
++    if content_length is not None and len(buf) != content_length:
+         return bytes(buf), 'INCOMPLETE_HTTP_BODY', cumulative_bytes_read, False
+     return bytes(buf), None, cumulative_bytes_read, False
+ 
+@@ -1075,7 +1077,7 @@
+ 
+ 
+ def _summarize_step04_features(step04_result):
+-    """Extract a clean, human- and API-auditable summary of Step 04 6-track regime features when gate_status != BLOCKED."""
++    """Extract a clean, human- and API-auditable summary of all 8 Step 04 6-track mathematical feature families when gate_status != BLOCKED."""
+     features = step04_result.get('features')
+     if not features:
+         return None
+@@ -1088,6 +1090,7 @@
+         inner = tf['features']
+         vwma_info = inner.get('vwma', {})
+         kalman_info = inner.get('kalman', {})
++        drift_info = inner.get('drift_noise', {})
+         cusum_info = inner.get('cusum', {})
+         ou_info = inner.get('ou', {})
+         vr_info = inner.get('vr', {})
+@@ -1102,13 +1105,24 @@
+             window_bars=tf['window_bars'],
+             last_close_at=tf['last_close_at'],
+             cadence_hours=tf['cadence_hours'],
++            vwma_status=vwma_info.get('status'),
+             vwma24_price=round(vwma_info['price'], 6) if vwma_info.get('price') is not None else None,
++            kalman_status=kalman_info.get('status'),
+             kalman_price=round(kalman_info['price'], 6) if kalman_info.get('price') is not None else None,
+             kalman_innovation_z=round(kalman_info['innovation_z'], 4) if kalman_info.get('innovation_z') is not None else None,
++            drift_to_noise_status=drift_info.get('status'),
++            drift_to_noise_ratio=round(drift_info['ratio'], 6) if drift_info.get('ratio') is not None else None,
++            drift_signed_log_change=round(drift_info['signed_log_change'], 6) if drift_info.get('signed_log_change') is not None else None,
++            drift_to_noise_reason=drift_info.get('reason'),
++            cusum_upper=round(cusum_info['upper'], 4) if cusum_info.get('upper') is not None else None,
++            cusum_lower=round(cusum_info['lower'], 4) if cusum_info.get('lower') is not None else None,
+             cusum_alarm=cusum_info.get('alarm'),
+             ou_status=ou_info.get('status'),
++            ou_reason=ou_info.get('reason'),
+             ou_half_life_hours=round(ou_info['half_life_hours'], 4) if ou_info.get('half_life_hours') is not None else None,
++            ou_kappa_per_hour=round(ou_info['kappa_per_hour'], 6) if ou_info.get('kappa_per_hour') is not None else None,
+             ou_t_df=round(ou_diag['ou_t_df'], 4) if ou_diag.get('ou_t_df') is not None else None,
++            vr_status=vr_info.get('status'),
+             vr_q4=round(vr_info['vr'], 4) if vr_info.get('vr') is not None else None,
+             vr_z_robust=round(vr_diag['vr_z_robust'], 4) if vr_diag.get('vr_z_robust') is not None else None,
+             down_volume_share=round(down_info.get('volume', {}).get('value'), 4) if down_info.get('volume', {}).get('value') is not None else None,
+@@ -1117,6 +1131,8 @@
+             candidate_regime_label=cls_info.get('label'),
+             candidate_regime_status=cls_info.get('status'),
+             candidate_regime_reason=cls_info.get('reason'),
++            full_system_regime=cls_info.get('full_system_regime'),
++            missing_full_system_inputs=cls_info.get('missing_full_system_inputs'),
+         ))
+     return summary_rows
+ 
+--- a/development/assembly/source_manifest.json
++++ b/development/assembly/source_manifest.json
+@@ -103,12 +103,18 @@
+       "source_commit": "LOCAL_STEP02_04_INTEGRATION_NOT_GIT_COMMIT"
+     },
+     "development/assembly/app.py": {
+-      "sha256": "5767829d289a3e40309b23dd3b4d9c455fa957ac07300ae81413e3eac5b01172",
+-      "size": 26327
++      "sha256": "4e4814f8e2cdeefb4d90aa2b1f1a3878872d36c7eb81afa3a2ab99bb39adbe81",
++      "size": 26327,
++      "size_bytes": 26549,
++      "git_blob_sha1": "881c0c567910200178f3e7e60f14d02f9a1b4997",
++      "source_commit": "GEMINI_R2_MERGED_PRESERVING_PR24_SAFETY"
+     },
+     "development/assembly/historical_regime.py": {
+-      "sha256": "8789e03d386e6c93b13738a513d3c809759f18480e936952df6929b9c28183c6",
+-      "size": 67678
++      "sha256": "e2be5f48473c37b3f4fc4ef59fdbd154a4580079de787a1a8a81f94aff616297",
++      "size": 67678,
++      "size_bytes": 68975,
++      "git_blob_sha1": "0b3da0cecafc80f3614411d9ff8cc5bc38e087d5",
++      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+     },
+     "development/assembly/inputs/examples.json": {
+       "git_blob_sha1": "f942a34cbc7a300b448dc26632dd9a4b139ec6fd",
+@@ -217,9 +223,11 @@
+       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
+     },
+     "development/forecast/external_event_quantifier.py": {
+-      "sha256": "1650adb63d64b62119cfced98b73ba423e3db90b2d2b4c7136a417efeadf7afe",
++      "sha256": "9f7081855836620646934bc13c99b7a4e0e1e51820aea6875d225265c3bd1c96",
+       "size": 31767,
+-      "source_commit": "GITHUB_PR22_SAFE_RESEARCH_STAGING_FE7226E"
++      "source_commit": "GEMINI_R2_MERGED_PRESERVING_PR24_SAFETY",
++      "size_bytes": 39056,
++      "git_blob_sha1": "45f37984451c6781c6c1b70464768c88d0d5091f"
+     },
+     "development/forecast/model_spec_manifest.json": {
+       "git_blob_sha1": "cbbf536613a2b07c375a08baf81cdeb5ed8d3bce",
+@@ -470,6 +478,36 @@
+       "git_blob_sha1": "8d6bab095072ed08d6638fdb567bc85f9c5297e9",
+       "sha256": "0c55d71534c0037914bdc04d5e158db623253f6a897f97078b5f144fe3e2cc6c",
+       "source_commit": "NEW_ASSEMBLY_ADAPTER_OR_PINNED_INPUT"
++    },
++    "development/assembly/real_data_ignition.py": {
++      "sha256": "315add3398df3ef4abf21ea4d8dcee5920c2194c6289155ae43ece4c2633cb57",
++      "size_bytes": 44903,
++      "git_blob_sha1": "e61b78157e7e6bcb4c42e10195f498eb36cfa398",
++      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++    },
++    "development/assembly/test_real_data_ignition.py": {
++      "sha256": "bc38eebad7d80d88501d91b22d625fc945a38d5a91a6d2dd6c004caa3ea2a552",
++      "size_bytes": 17513,
++      "git_blob_sha1": "f2f9d76695f0694093b02bad4a0232718d19d224",
++      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++    },
++    "windows_ignition_scripts/RUN_WINDOWS_PLAN_B_REAL_STEP04.ps1": {
++      "sha256": "a48bd7dca3c7307614f7f8e2621d4489099ea9eab3483758dac1a52c16356971",
++      "size_bytes": 6302,
++      "git_blob_sha1": "aa0a360a3a02a2f0df708bef2630ca8bb12a2a43",
++      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++    },
++    "development/assembly/test_http_content_length.py": {
++      "sha256": "fc762813cf57c34c66296fe884a77a5edaef00efd7cc1528bb0dee53b8fbb2f9",
++      "git_blob_sha1": "b537cb7eb09411c2a5481c89348cb193e6562d19",
++      "size_bytes": 3812,
++      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++    },
++    "RUN_OKX_ONCE.cmd": {
++      "sha256": "6777b3f0c37723a52a48d88e80718bd9fa0f92c928dfca9b2560dcb6ed6b49f4",
++      "git_blob_sha1": "67c25e57a03c58173d1c0992e8568951eadcb7e6",
++      "size_bytes": 822,
++      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+     }
+   },
+   "step06_candidate": "3a06947a83fc9ef3c3c822408a42c23c69c903ba",
+--- a/development/forecast/external_event_quantifier.py
++++ b/development/forecast/external_event_quantifier.py
+@@ -32,7 +32,47 @@
+ SYNTHESIS_SCHEMA_VERSION = 'STEP06_INTERNAL_EXTERNAL_JOINT_SYNTHESIS_V1'
+ COMPONENT_MATURITY = 'RESEARCH_INTERFACE_AND_OFFLINE_CONTRACT_ONLY_PENDING_REAL_DATA_VALIDATION'
+ 
++CANONICAL_FIVE_EXTERNAL_FACTOR_CATEGORIES = (
++    dict(
++        category_id='GLOBAL_MARKET_LINKAGE',
++        chinese_name='全球市场联动',
++        scope='美股指数(SPX/NDX)、半导体与科技龙头(NVDA/SOX)、亚盘/欧盘/美盘跨市场风险偏好与交易时段联动',
++        legacy_aliases=('US_EQUITIES_AND_SEMICONDUCTORS', 'EXTERNAL_LIQUIDITY_AND_SESSION'),
++    ),
++    dict(
++        category_id='MACRO_AND_POLICY',
++        chinese_name='宏观与政策',
++        scope='CPI/PCE/非农就业/GDP、美联储FOMC与央行货币政策决议、监管政策与主权加密法案',
++        legacy_aliases=('MACRO_FOMC_CPI_PCE_EMPLOYMENT',),
++    ),
++    dict(
++        category_id='RATES_AND_LIQUIDITY',
++        chinese_name='利率与流动性',
++        scope='美债收益率曲线(2Y/10Y/30Y)、实际利率(TIPS)、SOFR/TGA/RRP美元宏观流动性与ETF资金申赎流',
++        legacy_aliases=('UST_YIELDS_USD_LIQUIDITY',),
++    ),
++    dict(
++        category_id='USD_AND_COMMODITIES',
++        chinese_name='美元与大宗商品',
++        scope='美元指数(DXY)、离岸汇率、黄金(XAU)、原油(WTI/Brent)等跨资产通胀与避险锚定指标',
++        legacy_aliases=(),
++    ),
++    dict(
++        category_id='MAJOR_EVENTS_AND_RISKS',
++        chinese_name='重大事件与风险',
++        scope='地缘政治冲突、交易所/稳定币/托管机构异常、大型机构持仓异动、链上大额异常划转与突发黑天鹅风险',
++        legacy_aliases=('CORPORATE_AND_BREAKING_EVENTS',),
++    ),
++)
++
+ VALID_EVENT_CATEGORIES = (
++    # Canonical 5 external factor categories defined in the 12-Step Master Architecture:
++    'GLOBAL_MARKET_LINKAGE',
++    'MACRO_AND_POLICY',
++    'RATES_AND_LIQUIDITY',
++    'USD_AND_COMMODITIES',
++    'MAJOR_EVENTS_AND_RISKS',
++    # Backward-compatible sub-category identifiers:
+     'US_EQUITIES_AND_SEMICONDUCTORS',
+     'UST_YIELDS_USD_LIQUIDITY',
+     'MACRO_FOMC_CPI_PCE_EMPLOYMENT',
+@@ -616,3 +656,77 @@
+         ],
+         **SAFETY_GATES,
+     )
++
++
++def get_five_external_factor_categories_contract():
++    """Return the complete 5-category external factor contract required by the 12-Step Master Architecture.
++
++    External factor analysis MUST NEVER be reduced to only CPI/PCE/FOMC. All 5 categories remain
++    mandatory architectural inputs to the External Factor Analysis Layer (`外部因素分析层`).
++    """
++    return dict(
++        schema='MILLENNIUM_SHIELD_FIVE_EXTERNAL_FACTOR_CATEGORIES_CONTRACT_V1',
++        macro_only_reduction_forbidden=True,
++        categories=list(CANONICAL_FIVE_EXTERNAL_FACTOR_CATEGORIES),
++        valid_category_codes=list(VALID_EVENT_CATEGORIES),
++    )
++
++
++def get_20261123_liquidation_incident_risk_defense_acceptance_matrix():
++    """Return the supplementary engineering acceptance criteria derived from the 2026-11-23 user forced-liquidation incident.
++
++    Maps every root-cause lesson from the 2026-11-23 incident onto the 4 Acts / 12 Steps + External Factor Layer.
++    """
++    return dict(
++        schema='MS_20261123_FORCED_LIQUIDATION_INCIDENT_RISK_DEFENSE_ACCEPTANCE_V1',
++        incident_date='2026-11-23',
++        architecture_backbone=(
++            '01 系统底座（Step01–03） -> 02 市场理解（Step04–05） -> 03 策略与生存（Step06–09） '
++            '+ 外部因素分析层 -> 综合研判 -> 04 最终涨跌研判与多空决策（Step10–12）'
++        ),
++        mandatory_principles=[
++            dict(
++                rule_id='RULE_01_UNANNOUNCED_NOT_EQUAL_FALSIFIED',
++                principle='未官宣 ≠ 已证伪',
++                requirement='官方渠道尚未发布公告或登记文件时，严禁将高影响突发事件判定为“已证伪/子虚乌有/市场安全”，必须标记为 UNCONFIRMED_HIGH_IMPACT_PENDING_VERIFICATION。',
++                mapped_steps=['Step 03 (外部事件采集与真实性分级)', '外部因素分析层', '综合研判'],
++            ),
++            dict(
++                rule_id='RULE_02_SEPARATE_FACT_VERIFICATION_FROM_RISK_DEFENSE',
++                principle='事实核验与风险防御必须分离',
++                requirement='在预测修正上对未证实传闻保持 ABSTAIN（不盲目加减涨跌点位），但在风险防御层（Step 07 生存边界 / Step 09 五动作 / Step 10 哨兵预警）必须立即触发高波动风险收缩或减仓防御提醒，禁止因事实待核实而放弃防御。',
++                mapped_steps=['Step 05 (预测修正门禁)', 'Step 07 (生存边界)', 'Step 09 (五动作沙盘)', 'Step 10 (实时哨兵)'],
++            ),
++            dict(
++                rule_id='RULE_03_UNCONFIRMED_HIGH_IMPACT_EVENT_CANNOT_BE_IGNORED',
++                principle='高影响未证实事件不得直接按无事发生忽略',
++                requirement='当高影响突发事件（如大型机构异常清算、主权/监管突发动作、核心流动性抽离）伴随盘面价格/成交量/OI 异动时，即使一级官方信源尚未确认，也必须进入风险警戒状态。',
++                mapped_steps=['Step 02/04 (功能A 内部大资金异动)', 'Step 03/05 (功能B 外部事件)', '综合研判'],
++            ),
++            dict(
++                rule_id='RULE_04_SAME_SOURCE_MULTI_AI_NOT_INDEPENDENT_EVIDENCE',
++                principle='两个AI引用同一来源 ≠ 独立证据',
++                requirement='多模型或多Agent交叉核验必须溯源至底层独立一级原始收据（Primary Receipt SHA256 / 独立官方域），同源转述或相互引用计为单一证据源（independent_source_count=1）。',
++                mapped_steps=['Step 01 (因果收据审计)', 'Step 03 (外部信源溯源)', 'Step 12 (审计复盘)'],
++            ),
++            dict(
++                rule_id='RULE_05_DIRECTION_ABSTAIN_NOT_EQUAL_RISK_SAFE',
++                principle='方向预测 ABSTAIN ≠ 风险安全',
++                requirement='Step 05 方向预测输出 ABSTAIN 或 Step 06 输出 WAIT 仅代表“无统计显著开仓优势”，绝不代表当前持仓无强平风险；禁止把 ABSTAIN/WAIT 渲染或解读为“可以安心扛单/无需防守”。',
++                mapped_steps=['Step 05 (概率预测)', 'Step 06 (方向路由)', 'Step 07–09 (存量仓位风控)', 'V1 统一工作台'],
++            ),
++            dict(
++                rule_id='RULE_06_LOST_DATA_SOURCE_MUST_BE_BLIND_NEVER_SAFE',
++                principle='失去数据源必须显示 BLIND，不得静默当作安全',
++                requirement='当行情连接中断、超过 TTL、DNS 阻断或未获授权时，系统健康态必须硬切换并醒目显示为 BLIND / BLOCKED，严禁静默维持旧的 FRESH 或输出安全提示。',
++                mapped_steps=['Step 02 (历史K线管道)', 'Step 10-B (WSS实时观测网关)', 'V1 统一工作台'],
++            ),
++            dict(
++                rule_id='RULE_07_NO_EXACT_LIQUIDATION_SAFETY_WITHOUT_POSITION_AND_LIQ_PRICE',
++                principle='未拿到用户真实仓位与强平价前，不得给出精确爆仓风险结论',
++                requirement='在未接入经验证的真实账户持仓、保证金率、维持保证金与交易所实际强平价（ACTUAL_LIQUIDATION_PRICE=UNAVAILABLE）前，严禁向用户宣称“距离强平安全/不会爆仓”。',
++                mapped_steps=['Step 08 (净权益与成本账本)', 'Step 09 (五动作沙盘)', 'Step 11 (执行网关)', 'V1 统一工作台'],
++            ),
++        ],
++        **SAFETY_GATES,
++    )

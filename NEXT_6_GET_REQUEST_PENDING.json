@@ -1,0 +1,42 @@
+{
+  "status": "NOT_GRANTED_READINESS_REQUIRED",
+  "executor": "USER_CONTROLLED_WINDOWS_NOT_NATIVE_VERIFIED",
+  "max_gets": 6,
+  "max_gets_per_track": 1,
+  "concurrency": 1,
+  "retries": 0,
+  "redirects": false,
+  "proxies": false,
+  "response_body_budget_bytes": 4194304,
+  "per_response_body_cap_bytes": 262144,
+  "not_a_wire_traffic_upper_bound": true,
+  "credential_requests": false,
+  "reuse_previous_approval": false,
+  "source_role": "POSTERIOR_HISTORICAL_INPUT_NOT_HISTORICAL_PIT",
+  "targets": [
+    {
+      "method": "GET",
+      "url": "https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&limit=300&bar=1H"
+    },
+    {
+      "method": "GET",
+      "url": "https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&limit=300&bar=4H"
+    },
+    {
+      "method": "GET",
+      "url": "https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&limit=300&bar=1D"
+    },
+    {
+      "method": "GET",
+      "url": "https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP&limit=300&bar=1H"
+    },
+    {
+      "method": "GET",
+      "url": "https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP&limit=300&bar=4H"
+    },
+    {
+      "method": "GET",
+      "url": "https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP&limit=300&bar=1D"
+    }
+  ]
+}

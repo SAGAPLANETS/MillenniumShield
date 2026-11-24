@@ -32,7 +32,47 @@ SCHEMA_VERSION = 'STEP05_EXTERNAL_EVENT_INCREMENTAL_QUANTIFIER_V1'
 SYNTHESIS_SCHEMA_VERSION = 'STEP06_INTERNAL_EXTERNAL_JOINT_SYNTHESIS_V1'
 COMPONENT_MATURITY = 'RESEARCH_INTERFACE_AND_OFFLINE_CONTRACT_ONLY_PENDING_REAL_DATA_VALIDATION'
 
+CANONICAL_FIVE_EXTERNAL_FACTOR_CATEGORIES = (
+    dict(
+        category_id='GLOBAL_MARKET_LINKAGE',
+        chinese_name='全球市场联动',
+        scope='美股指数(SPX/NDX)、半导体与科技龙头(NVDA/SOX)、亚盘/欧盘/美盘跨市场风险偏好与交易时段联动',
+        legacy_aliases=('US_EQUITIES_AND_SEMICONDUCTORS', 'EXTERNAL_LIQUIDITY_AND_SESSION'),
+    ),
+    dict(
+        category_id='MACRO_AND_POLICY',
+        chinese_name='宏观与政策',
+        scope='CPI/PCE/非农就业/GDP、美联储FOMC与央行货币政策决议、监管政策与主权加密法案',
+        legacy_aliases=('MACRO_FOMC_CPI_PCE_EMPLOYMENT',),
+    ),
+    dict(
+        category_id='RATES_AND_LIQUIDITY',
+        chinese_name='利率与流动性',
+        scope='美债收益率曲线(2Y/10Y/30Y)、实际利率(TIPS)、SOFR/TGA/RRP美元宏观流动性与ETF资金申赎流',
+        legacy_aliases=('UST_YIELDS_USD_LIQUIDITY',),
+    ),
+    dict(
+        category_id='USD_AND_COMMODITIES',
+        chinese_name='美元与大宗商品',
+        scope='美元指数(DXY)、离岸汇率、黄金(XAU)、原油(WTI/Brent)等跨资产通胀与避险锚定指标',
+        legacy_aliases=(),
+    ),
+    dict(
+        category_id='MAJOR_EVENTS_AND_RISKS',
+        chinese_name='重大事件与风险',
+        scope='地缘政治冲突、交易所/稳定币/托管机构异常、大型机构持仓异动、链上大额异常划转与突发黑天鹅风险',
+        legacy_aliases=('CORPORATE_AND_BREAKING_EVENTS',),
+    ),
+)
+
 VALID_EVENT_CATEGORIES = (
+    # Canonical 5 external factor categories defined in the 12-Step Master Architecture:
+    'GLOBAL_MARKET_LINKAGE',
+    'MACRO_AND_POLICY',
+    'RATES_AND_LIQUIDITY',
+    'USD_AND_COMMODITIES',
+    'MAJOR_EVENTS_AND_RISKS',
+    # Backward-compatible sub-category identifiers:
     'US_EQUITIES_AND_SEMICONDUCTORS',
     'UST_YIELDS_USD_LIQUIDITY',
     'MACRO_FOMC_CPI_PCE_EMPLOYMENT',
@@ -612,6 +652,80 @@ def get_twelve_step_ownership_and_maturity_matrix():
                     '需在 Step 03 建立具备严格 first_published_at_utc 因果收据的事件库（>= 30 个同类别历史样本）并在 Step 05 '
                     '完成样本外 Brier / CRPS 增量显著性检验；在此之前系统保持 INSUFFICIENT_EVIDENCE 与 0 幅度修正。'
                 ),
+            ),
+        ],
+        **SAFETY_GATES,
+    )
+
+
+def get_five_external_factor_categories_contract():
+    """Return the complete 5-category external factor contract required by the 12-Step Master Architecture.
+
+    External factor analysis MUST NEVER be reduced to only CPI/PCE/FOMC. All 5 categories remain
+    mandatory architectural inputs to the External Factor Analysis Layer (`外部因素分析层`).
+    """
+    return dict(
+        schema='MILLENNIUM_SHIELD_FIVE_EXTERNAL_FACTOR_CATEGORIES_CONTRACT_V1',
+        macro_only_reduction_forbidden=True,
+        categories=list(CANONICAL_FIVE_EXTERNAL_FACTOR_CATEGORIES),
+        valid_category_codes=list(VALID_EVENT_CATEGORIES),
+    )
+
+
+def get_20261123_liquidation_incident_risk_defense_acceptance_matrix():
+    """Return the supplementary engineering acceptance criteria derived from the 2026-11-23 user forced-liquidation incident.
+
+    Maps every root-cause lesson from the 2026-11-23 incident onto the 4 Acts / 12 Steps + External Factor Layer.
+    """
+    return dict(
+        schema='MS_20261123_FORCED_LIQUIDATION_INCIDENT_RISK_DEFENSE_ACCEPTANCE_V1',
+        incident_date='2026-11-23',
+        architecture_backbone=(
+            '01 系统底座（Step01–03） -> 02 市场理解（Step04–05） -> 03 策略与生存（Step06–09） '
+            '+ 外部因素分析层 -> 综合研判 -> 04 最终涨跌研判与多空决策（Step10–12）'
+        ),
+        mandatory_principles=[
+            dict(
+                rule_id='RULE_01_UNANNOUNCED_NOT_EQUAL_FALSIFIED',
+                principle='未官宣 ≠ 已证伪',
+                requirement='官方渠道尚未发布公告或登记文件时，严禁将高影响突发事件判定为“已证伪/子虚乌有/市场安全”，必须标记为 UNCONFIRMED_HIGH_IMPACT_PENDING_VERIFICATION。',
+                mapped_steps=['Step 03 (外部事件采集与真实性分级)', '外部因素分析层', '综合研判'],
+            ),
+            dict(
+                rule_id='RULE_02_SEPARATE_FACT_VERIFICATION_FROM_RISK_DEFENSE',
+                principle='事实核验与风险防御必须分离',
+                requirement='在预测修正上对未证实传闻保持 ABSTAIN（不盲目加减涨跌点位），但在风险防御层（Step 07 生存边界 / Step 09 五动作 / Step 10 哨兵预警）必须立即触发高波动风险收缩或减仓防御提醒，禁止因事实待核实而放弃防御。',
+                mapped_steps=['Step 05 (预测修正门禁)', 'Step 07 (生存边界)', 'Step 09 (五动作沙盘)', 'Step 10 (实时哨兵)'],
+            ),
+            dict(
+                rule_id='RULE_03_UNCONFIRMED_HIGH_IMPACT_EVENT_CANNOT_BE_IGNORED',
+                principle='高影响未证实事件不得直接按无事发生忽略',
+                requirement='当高影响突发事件（如大型机构异常清算、主权/监管突发动作、核心流动性抽离）伴随盘面价格/成交量/OI 异动时，即使一级官方信源尚未确认，也必须进入风险警戒状态。',
+                mapped_steps=['Step 02/04 (功能A 内部大资金异动)', 'Step 03/05 (功能B 外部事件)', '综合研判'],
+            ),
+            dict(
+                rule_id='RULE_04_SAME_SOURCE_MULTI_AI_NOT_INDEPENDENT_EVIDENCE',
+                principle='两个AI引用同一来源 ≠ 独立证据',
+                requirement='多模型或多Agent交叉核验必须溯源至底层独立一级原始收据（Primary Receipt SHA256 / 独立官方域），同源转述或相互引用计为单一证据源（independent_source_count=1）。',
+                mapped_steps=['Step 01 (因果收据审计)', 'Step 03 (外部信源溯源)', 'Step 12 (审计复盘)'],
+            ),
+            dict(
+                rule_id='RULE_05_DIRECTION_ABSTAIN_NOT_EQUAL_RISK_SAFE',
+                principle='方向预测 ABSTAIN ≠ 风险安全',
+                requirement='Step 05 方向预测输出 ABSTAIN 或 Step 06 输出 WAIT 仅代表“无统计显著开仓优势”，绝不代表当前持仓无强平风险；禁止把 ABSTAIN/WAIT 渲染或解读为“可以安心扛单/无需防守”。',
+                mapped_steps=['Step 05 (概率预测)', 'Step 06 (方向路由)', 'Step 07–09 (存量仓位风控)', 'V1 统一工作台'],
+            ),
+            dict(
+                rule_id='RULE_06_LOST_DATA_SOURCE_MUST_BE_BLIND_NEVER_SAFE',
+                principle='失去数据源必须显示 BLIND，不得静默当作安全',
+                requirement='当行情连接中断、超过 TTL、DNS 阻断或未获授权时，系统健康态必须硬切换并醒目显示为 BLIND / BLOCKED，严禁静默维持旧的 FRESH 或输出安全提示。',
+                mapped_steps=['Step 02 (历史K线管道)', 'Step 10-B (WSS实时观测网关)', 'V1 统一工作台'],
+            ),
+            dict(
+                rule_id='RULE_07_NO_EXACT_LIQUIDATION_SAFETY_WITHOUT_POSITION_AND_LIQ_PRICE',
+                principle='未拿到用户真实仓位与强平价前，不得给出精确爆仓风险结论',
+                requirement='在未接入经验证的真实账户持仓、保证金率、维持保证金与交易所实际强平价（ACTUAL_LIQUIDATION_PRICE=UNAVAILABLE）前，严禁向用户宣称“距离强平安全/不会爆仓”。',
+                mapped_steps=['Step 08 (净权益与成本账本)', 'Step 09 (五动作沙盘)', 'Step 11 (执行网关)', 'V1 统一工作台'],
             ),
         ],
         **SAFETY_GATES,

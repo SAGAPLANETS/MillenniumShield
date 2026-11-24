@@ -319,7 +319,9 @@ def _read_bounded_stream_chunks(
             return bytes(buf), 'PLAN_B_4MIB_STREAM_BUDGET_EXCEEDED', cumulative_bytes_read, stream_budget_exceeded
         buf.extend(chunk)
         cumulative_bytes_read += len(chunk)
-    if content_length not in (None, 0):
+    # HTTPResponse.length is captured BEFORE reads. Non-zero means a declared
+    # body size, not an incomplete response; compare the bytes actually read.
+    if content_length is not None and len(buf) != content_length:
         return bytes(buf), 'INCOMPLETE_HTTP_BODY', cumulative_bytes_read, False
     return bytes(buf), None, cumulative_bytes_read, False
 
@@ -1075,7 +1077,7 @@ def _audit_single_track(rd, inst, period, archive_track_meta, asof_dt, *, allow_
 
 
 def _summarize_step04_features(step04_result):
-    """Extract a clean, human- and API-auditable summary of Step 04 6-track regime features when gate_status != BLOCKED."""
+    """Extract a clean, human- and API-auditable summary of all 8 Step 04 6-track mathematical feature families when gate_status != BLOCKED."""
     features = step04_result.get('features')
     if not features:
         return None
@@ -1088,6 +1090,7 @@ def _summarize_step04_features(step04_result):
         inner = tf['features']
         vwma_info = inner.get('vwma', {})
         kalman_info = inner.get('kalman', {})
+        drift_info = inner.get('drift_noise', {})
         cusum_info = inner.get('cusum', {})
         ou_info = inner.get('ou', {})
         vr_info = inner.get('vr', {})
@@ -1102,13 +1105,24 @@ def _summarize_step04_features(step04_result):
             window_bars=tf['window_bars'],
             last_close_at=tf['last_close_at'],
             cadence_hours=tf['cadence_hours'],
+            vwma_status=vwma_info.get('status'),
             vwma24_price=round(vwma_info['price'], 6) if vwma_info.get('price') is not None else None,
+            kalman_status=kalman_info.get('status'),
             kalman_price=round(kalman_info['price'], 6) if kalman_info.get('price') is not None else None,
             kalman_innovation_z=round(kalman_info['innovation_z'], 4) if kalman_info.get('innovation_z') is not None else None,
+            drift_to_noise_status=drift_info.get('status'),
+            drift_to_noise_ratio=round(drift_info['ratio'], 6) if drift_info.get('ratio') is not None else None,
+            drift_signed_log_change=round(drift_info['signed_log_change'], 6) if drift_info.get('signed_log_change') is not None else None,
+            drift_to_noise_reason=drift_info.get('reason'),
+            cusum_upper=round(cusum_info['upper'], 4) if cusum_info.get('upper') is not None else None,
+            cusum_lower=round(cusum_info['lower'], 4) if cusum_info.get('lower') is not None else None,
             cusum_alarm=cusum_info.get('alarm'),
             ou_status=ou_info.get('status'),
+            ou_reason=ou_info.get('reason'),
             ou_half_life_hours=round(ou_info['half_life_hours'], 4) if ou_info.get('half_life_hours') is not None else None,
+            ou_kappa_per_hour=round(ou_info['kappa_per_hour'], 6) if ou_info.get('kappa_per_hour') is not None else None,
             ou_t_df=round(ou_diag['ou_t_df'], 4) if ou_diag.get('ou_t_df') is not None else None,
+            vr_status=vr_info.get('status'),
             vr_q4=round(vr_info['vr'], 4) if vr_info.get('vr') is not None else None,
             vr_z_robust=round(vr_diag['vr_z_robust'], 4) if vr_diag.get('vr_z_robust') is not None else None,
             down_volume_share=round(down_info.get('volume', {}).get('value'), 4) if down_info.get('volume', {}).get('value') is not None else None,
@@ -1117,6 +1131,8 @@ def _summarize_step04_features(step04_result):
             candidate_regime_label=cls_info.get('label'),
             candidate_regime_status=cls_info.get('status'),
             candidate_regime_reason=cls_info.get('reason'),
+            full_system_regime=cls_info.get('full_system_regime'),
+            missing_full_system_inputs=cls_info.get('missing_full_system_inputs'),
         ))
     return summary_rows
 

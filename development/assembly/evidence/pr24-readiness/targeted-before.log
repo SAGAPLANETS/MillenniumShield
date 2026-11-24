@@ -1,0 +1,66 @@
+test_complete_multiple_chunks_and_existing_budget (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_complete_multiple_chunks_and_existing_budget) ... FAIL
+test_exact_response_limit_and_limit_plus_one (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_exact_response_limit_and_limit_plus_one) ... FAIL
+test_global_budget_still_stops (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_global_budget_still_stops) ... ok
+test_injected_success_cannot_emit_real_success_artifacts (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_injected_success_cannot_emit_real_success_artifacts) ... FAIL
+test_normal_content_length_real_http_response (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_normal_content_length_real_http_response) ... FAIL
+test_truncated_declared_length_keeps_partial (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_truncated_declared_length_keeps_partial) ... ok
+test_zero_and_unknown_and_chunked_lengths (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_zero_and_unknown_and_chunked_lengths) ... ok
+
+======================================================================
+FAIL: test_complete_multiple_chunks_and_existing_budget (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_complete_multiple_chunks_and_existing_budget)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/real-data-rescue/work/development/assembly/test_http_content_length.py", line 29, in test_complete_multiple_chunks_and_existing_budget
+    self.assertEqual(consume(body,b'Content-Length: 50001',total=89),(body,None,50090,False))
+AssertionError: Tuples differ: (b'aa[49976 chars]aaaaaaaaaaaaaaaaaaaaaaa', 'INCOMPLETE_HTTP_BODY', 50090, False) != (b'aa[49976 chars]aaaaaaaaaaaaaaaaaaaaaaa', None, 50090, False)
+
+First differing element 1:
+'INCOMPLETE_HTTP_BODY'
+None
+
+Diff is 54664 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_exact_response_limit_and_limit_plus_one (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_exact_response_limit_and_limit_plus_one)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/real-data-rescue/work/development/assembly/test_http_content_length.py", line 38, in test_exact_response_limit_and_limit_plus_one
+    self.assertEqual(consume(body,b'Content-Length: 262144'),(body,None,len(body),False))
+AssertionError: Tuples differ: (b'xx[262120 chars]xxxxxxxxxxxxxxxxxxxxxx', 'INCOMPLETE_HTTP_BODY', 262144, False) != (b'xx[262120 chars]xxxxxxxxxxxxxxxxxxxxxx', None, 262144, False)
+
+First differing element 1:
+'INCOMPLETE_HTTP_BODY'
+None
+
+Diff is 286352 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_injected_success_cannot_emit_real_success_artifacts (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_injected_success_cannot_emit_real_success_artifacts)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/real-data-rescue/work/development/assembly/test_http_content_length.py", line 54, in test_injected_success_cannot_emit_real_success_artifacts
+    self.assertEqual(result['status'],'SYNTHETIC_IGNITION_PIPELINE_TEST_ONLY')
+AssertionError: 'REAL_DATA_STEP02_TO_STEP04_AND_V1_HTTP_VERIFIED' != 'SYNTHETIC_IGNITION_PIPELINE_TEST_ONLY'
+- REAL_DATA_STEP02_TO_STEP04_AND_V1_HTTP_VERIFIED
++ SYNTHETIC_IGNITION_PIPELINE_TEST_ONLY
+
+
+======================================================================
+FAIL: test_normal_content_length_real_http_response (development.assembly.test_http_content_length.ContentLengthAndSourceTests.test_normal_content_length_real_http_response)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/real-data-rescue/work/development/assembly/test_http_content_length.py", line 26, in test_normal_content_length_real_http_response
+    self.assertEqual(consume(b'1234567',b'Content-Length: 7'),(b'1234567',None,7,False))
+AssertionError: Tuples differ: (b'1234567', 'INCOMPLETE_HTTP_BODY', 7, False) != (b'1234567', None, 7, False)
+
+First differing element 1:
+'INCOMPLETE_HTTP_BODY'
+None
+
+- (b'1234567', 'INCOMPLETE_HTTP_BODY', 7, False)
++ (b'1234567', None, 7, False)
+
+----------------------------------------------------------------------
+Ran 7 tests in 1.220s
+
+FAILED (failures=4)

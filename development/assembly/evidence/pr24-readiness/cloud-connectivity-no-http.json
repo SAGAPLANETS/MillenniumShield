@@ -1,0 +1,35 @@
+{
+  "host": "www.okx.com",
+  "port": 443,
+  "method": "DNS_THEN_TCP_THEN_TLS_NO_HTTP",
+  "started_at": "2026-11-24T11:23:43.307272+00:00",
+  "http_gets": 0,
+  "http_heads": 0,
+  "application_requests": 0,
+  "proxy_bypass": false,
+  "environment_keys_present": [
+    "CODEX_PRIMARY_RUNTIME_ROOT",
+    "CODEX_NETWORK_PROXY_ACTIVE",
+    "CODEX_SANDBOX_NETWORK_DISABLED",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY"
+  ],
+  "dns": {
+    "status": "FAILED",
+    "attempted": true
+  },
+  "tcp": {
+    "status": "NOT_RUN_DNS_REQUIRED"
+  },
+  "tls": {
+    "status": "NOT_RUN_TCP_REQUIRED"
+  },
+  "failure": {
+    "type": "gaierror",
+    "errno": -3,
+    "message": "[Errno -3] Temporary failure in name resolution"
+  },
+  "finished_at": "2026-11-24T11:23:43.309983+00:00",
+  "status": "BLOCKED_NETWORK"
+}
