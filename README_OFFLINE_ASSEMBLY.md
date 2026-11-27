@@ -2,6 +2,28 @@
 
 状态：WORK_SELF_TEST_ONLY / OFFLINE_ASSEMBLY_RUNNABLE_CANDIDATE。等待 Chat 独立验收。
 
+## Architecture V1 离线收据
+
+在仓库根目录运行以下命令。入口会创建独立运行目录，打印 `run-receipt.json` 的路径后退出。
+
+```sh
+python -B -m development.assembly.app --run-offline --state-root offline-runs
+```
+
+可用 `--as-of` 指定带时区的截止时间，默认 `2026-11-21T08:03:00Z`。可用 `--case`
+选择 SHORT、LONG 或 NEUTRAL，使用 `--target` 设置合成压力价格。运行需要 SQLite 的 STRICT/WAL
+支持和 IANA `America/New_York` 时区数据。若 Python 无法加载该时区，设置
+`PYTHONTZPATH` 指向本机已有的 IANA 时区数据库目录。完整性或运行错误写入收据，退出码为 2。
+业务状态 `BLOCKED`、`ABSTAIN` 和 `WAIT` 可以出现在正常完成的离线收据中。
+
+`development/assembly/architecture.py` 定义十二步顺序、依赖和状态契约。收据记录每步
+输入来源、上游输出摘要、实际状态、原因和输出摘要 SHA-256。行情归档、合成账户和
+合成哨兵使用各自的来源及时钟。工作台模式也使用该入口生成收据，可以通过
+`/api/receipt` 查看。W8 的五期限和 S1 的演练记录经已有 W6 读取器核验。
+
+集成回归使用 `python -B -m unittest -v development.assembly.test_pipeline`。
+独立审计前的未完成事项见 `development/assembly/ARCHITECTURE_V1_OPEN_ITEMS.md`。
+
 ## 启动
 
 Windows 10/11：解压整个包，在已获准安装 Python 3.12 的本机双击 `START_OFFLINE.cmd`。

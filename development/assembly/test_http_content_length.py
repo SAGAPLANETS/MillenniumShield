@@ -43,7 +43,7 @@ class ContentLengthAndSourceTests(unittest.TestCase):
         self.assertEqual((body,error,total,exceeded),(b'abc','PLAN_B_4MIB_STREAM_BUDGET_EXCEEDED',4194304,True))
     def test_injected_success_cannot_emit_real_success_artifacts(self):
         from datetime import datetime,timezone
-        from .test_real_data_ignition import _make_valid_okx_bars_transport
+        from .test_real_data_ignition import _clean_git_fixture, _make_valid_okx_bars_transport
         with patch.object(ign.subprocess,'run',side_effect=FileNotFoundError('no git')):
             identity=ign.verify_git_baseline_lineage(require_git_repo=False)
             self.assertFalse(identity['git_metadata_present'])
@@ -56,6 +56,7 @@ class ContentLengthAndSourceTests(unittest.TestCase):
             result=ign.run_ignition_workflow(authorize_6_gets=True,
                 approval_record='SYNTHETIC_TEST_ONLY_NOT_A_GRANT',out_dir=out,
                 probe_dns=False,transport_factory=_make_valid_okx_bars_transport(at),
+                git_runner=_clean_git_fixture,
                 clock=lambda:at,sleep=lambda _:None)
             self.assertEqual(result['status'],'SYNTHETIC_IGNITION_PIPELINE_TEST_ONLY')
             self.assertFalse(result['real_market_success'])

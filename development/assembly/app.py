@@ -5,20 +5,22 @@ import signal
 import socket
 import sqlite3
 import sys
+import uuid
 from http.server import HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import adapter
+from . import adapter, pipeline
+from .architecture import RunConfig, scenario_mark
 from ..w6 import workbench as w6
 
 
 def offline_guard(event,args):
-    if event=='socket.connect':
-        address=args[1]
+    if event in ('socket.connect', 'socket.sendto', 'socket.getnameinfo'):
+        address=args[0] if event=='socket.getnameinfo' else args[1]
         if not isinstance(address,tuple) or address[0] not in ('127.0.0.1','::1'):
             raise PermissionError('OFFLINE_ASSEMBLY_EXTERNAL_NETWORK_DENIED')
-    if event=='socket.getaddrinfo' and args[0] not in ('127.0.0.1','::1','localhost',None):
+    if event in ('socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyaddr') and args[0] not in ('127.0.0.1','::1','localhost',None):
         raise PermissionError('OFFLINE_ASSEMBLY_EXTERNAL_DNS_DENIED')
 
 
@@ -207,7 +209,7 @@ def render_research_capabilities_a_and_b(mods):
 
 def render(data):
     # Existing W6 is actually rendered, not replaced by a second dashboard.
-    base=w6.e.snapshot(None)
+    base=data.get('workbench_evidence') or w6.e.snapshot(None)
     mods=data['modules']
     obs_mod=mods.get('market_observation',{})
     s1_proj=obs_mod.get('w6_s1_projection')
@@ -252,7 +254,8 @@ def render(data):
     return page
 
 
-def handler(state, *, external_step10b_db=None, external_step02_db=None, external_step02_asof=None, session_provider=None):
+def handler(state, *, external_step10b_db=None, external_step02_db=None, external_step02_asof=None,
+            session_provider=None, receipt=None):
     parent=w6.handler(None)
     class Handler(parent):
         def do_GET(self):
@@ -262,14 +265,16 @@ def handler(state, *, external_step10b_db=None, external_step02_db=None, externa
             parsed=urlsplit(self.path)
             if parsed.path=='/style.css':
                 return self.send(200,(w6.HERE/'style.css').read_bytes()+b'\nform{padding:1rem}input,select,button{padding:.6rem;margin:.3rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}figure{margin:1rem 0}svg{width:100%;max-height:220px}section{scroll-margin-top:1rem}','text/css; charset=utf-8')
+            if parsed.path=='/api/receipt' and not parsed.query and receipt is not None:
+                return self.send(200, json.dumps(receipt, ensure_ascii=False, allow_nan=False).encode(),
+                                 'application/json; charset=utf-8')
             if parsed.path not in ('/','/api/status'):return self.send(404,b'NOT_FOUND')
             try:
                 q=parse_qs(parsed.query,strict_parsing=True) if parsed.query else {}
                 if set(q)-{'case','target'} or any(len(v)!=1 for v in q.values()):raise ValueError('INVALID_QUERY')
                 case=q.get('case',['SHORT'])[0];target=q.get('target',['1880'])[0]
                 if case not in ('LONG','SHORT','NEUTRAL'):raise ValueError('UNKNOWN_CASE')
-                price=adapter.optimizer.dec(target,positive=True)
-                if price>100000:raise ValueError('TARGET_RANGE')
+                scenario_mark(target)
             except (ValueError,ArithmeticError):return self.send(400,b'INVALID_RESEARCH_INPUT')
             ctx=session_provider() if session_provider is not None else {}
             d=adapter.snapshot(
@@ -282,6 +287,9 @@ def handler(state, *, external_step10b_db=None, external_step02_db=None, externa
                 external_step02_db=ctx.get('external_step02_db',external_step02_db),
                 external_step02_asof=ctx.get('external_step02_asof',external_step02_asof),
             )
+            if receipt is not None and d['modules'].get('integrity', {}).get('status') != 'BLOCKED':
+                d['workbench_evidence'] = receipt['workbench']
+                d['run_receipt_sha256'] = receipt['receipt_body_sha256']
             if parsed.path=='/api/status':return self.send(200,json.dumps(d,ensure_ascii=False,allow_nan=False).encode(),'application/json; charset=utf-8')
             return self.send(200,render(d).encode(),'text/html; charset=utf-8')
         def send(self,status,body,kind='text/plain; charset=utf-8'):
@@ -291,22 +299,32 @@ def handler(state, *, external_step10b_db=None, external_step02_db=None, externa
     return Handler
 
 
-def main():
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port',type=int,default=8766)
     parser.add_argument('--state-root',type=Path,default=Path('offline-runs'))
     parser.add_argument('--step10b-db',type=Path,default=None,help='Optional existing Step 10-B SQLite database to inspect read-only')
     parser.add_argument('--step02-db',type=Path,default=None,help='Optional existing Step 02 / Step 04 Bus v4 SQLite database to inspect read-only')
     parser.add_argument('--step02-asof',type=str,default=None,help='Optional decision_asof UTC timestamp for --step02-db evaluation')
-    args=parser.parse_args()
+    parser.add_argument('--run-offline', action='store_true', help='Run once, write a receipt, and exit')
+    parser.add_argument('--as-of', default=RunConfig.as_of, help='Timezone-qualified replay cutoff')
+    parser.add_argument('--case', choices=('SHORT', 'LONG', 'NEUTRAL'), default=RunConfig.case)
+    parser.add_argument('--target', default=RunConfig.target, help='Synthetic stress mark')
+    args=parser.parse_args(argv)
     if not 0<=args.port<=65535:parser.error('port outside range')
+    if args.run_offline and any((args.step10b_db, args.step02_db, args.step02_asof)):
+        parser.error('offline receipts use the pinned bundled archives')
+    if not args.run_offline and (args.as_of, args.case, args.target) != (RunConfig.as_of, RunConfig.case, RunConfig.target):
+        parser.error('--as-of, --case and --target select a one-shot offline run')
     sys.addaudithook(offline_guard)
     try:
-        adapter.verify_sources()
-        # Every start creates an independent run, never overwrites old state.
-        args.state_root.mkdir(parents=True,exist_ok=True)
-        import uuid
-        state=adapter.prepare(args.state_root/uuid.uuid4().hex)
+        config = RunConfig(as_of=args.as_of, case=args.case, target=args.target)
+        state = args.state_root / uuid.uuid4().hex
+        receipt = pipeline.run(state, config)
+        if args.run_offline or receipt['status'] == 'ERROR':
+            print(json.dumps(dict(status=receipt['status'],
+                                  receipt=str((state / pipeline.RECEIPT_NAME).resolve()))), flush=True)
+            return 2 if receipt['status'] == 'ERROR' else 0
         ext_10b=args.step10b_db.resolve() if args.step10b_db else None
         ext_02=args.step02_db.resolve() if args.step02_db else None
         with HTTPServer(('127.0.0.1',args.port),handler(
@@ -314,6 +332,7 @@ def main():
             external_step10b_db=ext_10b,
             external_step02_db=ext_02,
             external_step02_asof=args.step02_asof,
+            receipt=receipt,
         )) as server:
             print(json.dumps(dict(status='STARTED_OFFLINE',url=f'http://127.0.0.1:{server.server_port}',state=str(state.resolve()),**adapter.SAFETY)),flush=True)
             server.serve_forever()

@@ -28,6 +28,18 @@ from . import real_data_ignition as ign
 from ..forecast import external_event_quantifier as eeq
 
 
+def _clean_git_fixture(args):
+    """Use a synthetic clean lineage for tests that exercise an injected transport."""
+    responses = {
+        ('rev-parse', '--git-dir'): (0, '.git', ''),
+        ('rev-parse', 'HEAD'): (0, 'abcdef0123456789abcdef0123456789abcdef01', ''),
+        ('rev-parse', 'HEAD~1'): (0, ign.EXPECTED_PARENT_COMMIT, ''),
+        ('merge-base', '--is-ancestor', ign.EXPECTED_PARENT_COMMIT, 'HEAD'): (0, '', ''),
+        ('status', '--porcelain'): (0, '', ''),
+    }
+    return responses[tuple(args)]
+
+
 def _make_valid_okx_bars_transport(at_dt, *, n_bars=160, bad_http_date=False):
     c = hist.regime.crypto
     http_date_str = (
@@ -127,20 +139,7 @@ class RealDataIgnitionFaultInjectionTests(unittest.TestCase):
         self.assertEqual(ctx_dirty.exception.reason, 'GIT_WORKING_TREE_DIRTY')
 
         # 3. Clean direct child of 7ae5b652e4d358e9a36e0b8f1130d88ef964ee51 -> passes and records lineage
-        def fake_git_clean_child(args):
-            if args == ['rev-parse', '--git-dir']:
-                return 0, '.git', ''
-            if args == ['rev-parse', 'HEAD']:
-                return 0, 'abcdef0123456789abcdef0123456789abcdef01', ''
-            if args == ['rev-parse', 'HEAD~1']:
-                return 0, ign.EXPECTED_PARENT_COMMIT, ''
-            if args[:2] == ['merge-base', '--is-ancestor']:
-                return 0, '', ''
-            if args == ['status', '--porcelain']:
-                return 0, '', ''
-            return 0, '', ''
-
-        lineage = ign.verify_git_baseline_lineage(git_runner=fake_git_clean_child, require_git_repo=True)
+        lineage = ign.verify_git_baseline_lineage(git_runner=_clean_git_fixture, require_git_repo=True)
         self.assertEqual(lineage['expected_parent_commit'], ign.EXPECTED_PARENT_COMMIT)
         self.assertEqual(lineage['parent_commit'], ign.EXPECTED_PARENT_COMMIT)
         self.assertEqual(lineage['lineage_relationship'], 'DIRECT_CHILD_OF_FIXED_BASELINE_COMMIT')
@@ -222,6 +221,7 @@ class RealDataIgnitionFaultInjectionTests(unittest.TestCase):
                 out_dir=run_dir,
                 probe_dns=False,
                 transport_factory=FakeDnsFailTransport,
+                git_runner=_clean_git_fixture,
                 clock=lambda: at,
                 sleep=lambda s: None,
             )
@@ -248,6 +248,7 @@ class RealDataIgnitionFaultInjectionTests(unittest.TestCase):
                 out_dir=run_bad_receipt,
                 probe_dns=False,
                 transport_factory=_make_valid_okx_bars_transport(at, n_bars=160, bad_http_date=True),
+                git_runner=_clean_git_fixture,
                 clock=lambda: at,
                 sleep=lambda s: None,
             )
@@ -263,6 +264,7 @@ class RealDataIgnitionFaultInjectionTests(unittest.TestCase):
                 out_dir=run_99_bars,
                 probe_dns=False,
                 transport_factory=_make_valid_okx_bars_transport(at, n_bars=99, bad_http_date=False),
+                git_runner=_clean_git_fixture,
                 clock=lambda: at,
                 sleep=lambda s: None,
             )
@@ -289,6 +291,7 @@ class RealDataIgnitionFaultInjectionTests(unittest.TestCase):
                     out_dir=run_step04_fail,
                     probe_dns=False,
                     transport_factory=_make_valid_okx_bars_transport(at, n_bars=160),
+                    git_runner=_clean_git_fixture,
                     clock=lambda: at,
                     sleep=lambda s: None,
                 )
@@ -305,6 +308,7 @@ class RealDataIgnitionFaultInjectionTests(unittest.TestCase):
             out_dir=run_ok,
             probe_dns=False,
             transport_factory=_make_valid_okx_bars_transport(at, n_bars=160),
+            git_runner=_clean_git_fixture,
             clock=lambda: at,
             sleep=lambda s: None,
         )

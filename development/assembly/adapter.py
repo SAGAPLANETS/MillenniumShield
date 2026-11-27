@@ -26,13 +26,12 @@ from ..step10.sentinel import OfflineSentinel, Observation
 from ..a6 import grid
 from . import historical_regime as hist
 from . import market_observation as obs
+from .architecture import SCENARIO_EXIT_COSTS, scenario_mark
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SAFETY = dict(PIT_VALID=0, REAL_ACCOUNT_VALIDATED='NO',
-              PREDICTIVE_EDGE='INSUFFICIENT_EVIDENCE',
-              FORMAL_TRADE_PERMISSION='DENY', AUTO_TRADE='PROHIBITED',
-              STEP05_REAL_FORECAST='ABSTAIN', ACTUAL_LIQUIDATION_PRICE='UNAVAILABLE')
+SAFETY = dict(forecast.SAFETY, STEP05_REAL_FORECAST='ABSTAIN',
+              ACTUAL_LIQUIDATION_PRICE='UNAVAILABLE')
 
 
 def sha(path):
@@ -55,7 +54,7 @@ def verify_sources():
 
 def _safe_new_root(path):
     path = Path(path).absolute()
-    if any(p.is_symlink() for p in (path, *path.parents)):
+    if any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)):
         raise ValueError('STATE_SYMLINK_FORBIDDEN')
     if path.exists():
         raise ValueError('STATE_ALREADY_EXISTS_USE_NEW_DIRECTORY')
@@ -67,13 +66,29 @@ def prepare(path):
     """One new local research instance. Never write the evidence archive."""
     verify_sources()
     state = _safe_new_root(path)
-    summary = bridge.materialize(HERE/'inputs/step02-original.zip', state/'research.sqlite')
-    (state/'materialization.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n')
-    obs.prepare_step10b_observations(state)
-    drill = obs.run_synthetic_step10b_drill(state)
-    (state/'synthetic_step10b_drill.json').write_text(
-        json.dumps(dict(transitions=drill['transitions']),ensure_ascii=False,indent=2)+'\n')
+    prepare_market(state)
+    prepare_observations(state)
     return state
+
+
+def prepare_market(state):
+    summary = bridge.materialize(HERE/'inputs/step02-original.zip', state/'research.sqlite')
+    with (state/'materialization.json').open('x', encoding='utf-8') as out:
+        json.dump(summary, out, ensure_ascii=False, indent=2)
+    return summary
+
+
+def prepare_observations(state):
+    summary = obs.prepare_step10b_observations(state)
+    prepare_observation_drill(state)
+    return summary
+
+
+def prepare_observation_drill(state):
+    drill = obs.run_synthetic_step10b_drill(state)
+    with (state/'synthetic_step10b_drill.json').open('x', encoding='utf-8') as out:
+        json.dump(dict(transitions=drill['transitions']), out, ensure_ascii=False, indent=2)
+    return drill
 
 
 def market(state, now, *, external_step02_db=None, external_asof=None):
@@ -112,45 +127,79 @@ def unavailable_forecasts(market_result, now):
                 upstream_step04_gate=raw_step04_gate,step05_mapped_upstream_gate=step05_upstream_gate,rows=result)
 
 
+class SyntheticScenario:
+    """Shared scenario inputs for the workbench and the step runner."""
+
+    def __init__(self, case, target):
+        self.mark = scenario_mark(target)
+        raw = (HERE/'inputs/examples.json').read_bytes()
+        examples = json.loads(raw)
+        if case not in examples['cases']:
+            raise ValueError('UNKNOWN_SYNTHETIC_CASE')
+        self.item = examples['cases'][case]
+        self.fixture_sha256 = grid.sha(raw)
+        self.decision_at = self.item['forecast_specs'][0]['issued_at']
+        self.ledger_raw = grid.encoded(self.item['ledger'])
+        self.ledger_sha256 = grid.sha(self.ledger_raw)
+        self.equity_args = dict(ledger_raw=self.ledger_raw, ledger_sha256=self.ledger_sha256,
+                                contract_spec=self.item['contract_spec'], **SCENARIO_EXIT_COSTS)
+
+    def issue(self, ledger, *, cutoff=None):
+        specs = self.item['forecast_specs']
+        if cutoff is not None and any(forecast.stamp(spec['issued_at']) > cutoff for spec in specs):
+            raise ValueError('SYNTHETIC_VINTAGES_AFTER_CUTOFF')
+        return [ledger.issue(spec) for spec in specs]
+
+    def route(self, ledger, ids):
+        return router.route(ledger, ids, self.decision_at, allow_synthetic=True)
+
+    def range(self, ledger, ids, *, cutoff=None):
+        events = self.item['events']
+        if cutoff is not None:
+            events = [e for e in events if forecast.stamp(e['received_at']) <= cutoff]
+        return survival.research(ledger, ids, self.decision_at, self.item['range_policy'],
+                                 events, allow_synthetic=True)
+
+    def equity(self, *, cutoff=None):
+        if cutoff is not None and forecast.stamp(self.item['ledger']['as_of']) > cutoff:
+            raise ValueError('SYNTHETIC_ACCOUNT_AFTER_CUTOFF')
+        return optimizer.evaluate_net_equity(**self.equity_args, stress_mark=self.mark)
+
+    def actions(self):
+        return sandbox.simulate_five_actions(**self.equity_args, target_mark=self.mark)
+
+
 def synthetic_chain(case, target):
-    examples = json.loads((HERE/'inputs/examples.json').read_text())
-    if case not in examples['cases']:
-        raise ValueError('UNKNOWN_SYNTHETIC_CASE')
-    mark = optimizer.dec(target,'target',positive=True)
-    if mark>100000:
-        raise ValueError('TARGET_OUTSIDE_DEMO_LIMIT')
-    item = examples['cases'][case]
+    scenario = SyntheticScenario(case, target)
     with tempfile.TemporaryDirectory(prefix='aegis-synthetic-') as tmp:
-        ledger = forecast.ForecastLedger(Path(tmp)/'demo.sqlite',create=True)
-        try:
-            ids = [ledger.issue(s) for s in item['forecast_specs']]
-            decision_at = item['forecast_specs'][0]['issued_at']
-            direction = router.route(ledger,ids,decision_at,allow_synthetic=True)
-            ranges = survival.research(ledger,ids,decision_at,item['range_policy'],item['events'],allow_synthetic=True)
+        with forecast.ForecastLedger(Path(tmp)/'demo.sqlite',create=True) as ledger:
+            ids = scenario.issue(ledger)
+            direction = scenario.route(ledger, ids)
+            ranges = scenario.range(ledger, ids)
             forecasts = [ledger.forecast(i) for i in ids]
-        finally:
-            ledger.close()
-    raw = grid.encoded(item['ledger'])
-    args = dict(ledger_raw=raw,ledger_sha256=grid.sha(raw),contract_spec=item['contract_spec'])
-    equity = optimizer.evaluate_net_equity(**args,stress_mark=str(mark),exit_fee_rate='0.0005',exit_slippage_rate='0.001')
-    actions = sandbox.simulate_five_actions(**args,target_mark=str(mark),exit_fee_rate='0.0005',exit_slippage_rate='0.001')
-    original = grid.calculate(raw,grid.sha(raw))
-    return serial(dict(status='SYNTHETIC_TEST_ONLY',case=case,target_mark=str(mark),
-        real_account='NONE',input_sha256=grid.sha(raw),vintage_ids=ids,forecasts=forecasts,
-        direction=direction,range=ranges,equity=equity,five_actions=actions,
+    original = grid.calculate(scenario.ledger_raw, scenario.ledger_sha256)
+    return serial(dict(status='SYNTHETIC_TEST_ONLY',case=case,target_mark=scenario.mark,
+        real_account='NONE',input_sha256=scenario.ledger_sha256,vintage_ids=ids,forecasts=forecasts,
+        direction=direction,range=ranges,equity=scenario.equity(),five_actions=scenario.actions(),
         a6_last_row=original['rows'][-1],execution_assumption='NO_INTRABAR_FILL_EVIDENCE',
         warning='SCENARIO_ONLY; NOT_A_TRADE_RECOMMENDATION; FUTURE_FUNDING_UNKNOWN'))
 
 
-def sentinel_demo():
-    engine = OfflineSentinel()
-    anchor = datetime(2026,11,21,tzinfo=timezone.utc)
+SENTINEL_DEMO_START = datetime(2026,11,21,tzinfo=timezone.utc)
+SENTINEL_DEMO_END = SENTINEL_DEMO_START + timedelta(minutes=16)
+
+
+def sentinel_demo(*, bounds=None, reference_prices=None):
+    engine = OfflineSentinel(bounds=bounds)
+    reference_prices = reference_prices or {}
     for i in range(17):
-        at = forecast.iso(anchor+timedelta(minutes=i))
+        at = forecast.iso(SENTINEL_DEMO_START+timedelta(minutes=i))
         for inst in regime.crypto.ASSETS:
             for channel in ('TRADE','MARK'):
-                price = '97' if i==16 else '100'
-                engine.ingest(Observation(inst,channel,price,at,at,f'demo:{i}:{inst}:{channel}'),decision_at=at)
+                price = Decimal(reference_prices.get(inst, '100'))
+                if i == 16:
+                    price *= Decimal('0.97')
+                engine.ingest(Observation(inst,channel,str(price),at,at,f'demo:{i}:{inst}:{channel}'),decision_at=at)
     checkpoint = engine.checkpoint()
     return dict(status='SYNTHETIC_REPLAY_NOT_LIVE',alerts=checkpoint['outbox'],
                 health=engine.health(now=at),delivery='NOT_SENT',remote_notification='DISABLED',
