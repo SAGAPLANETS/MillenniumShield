@@ -10,7 +10,7 @@ from http.server import HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import adapter, pipeline
+from . import adapter, model_research, pipeline
 from .architecture import RunConfig, scenario_mark
 from ..w6 import workbench as w6
 
@@ -248,6 +248,12 @@ def render(data):
     sentinel=mods.get('sentinel',{})
     html+='<h3>S1 / Step10预警状态</h3><p>真实采集 NOT_RUNNING · BLIND_NO_LIVE_INPUT · 通知未发送。冻结Step10-A仅接受SYNTHETIC_REPLAY。</p>'
     html+='<p>已执行本地合成哨兵接口；演练事件数 '+str(len(sentinel.get('alerts',[])))+'，不构成手机送达。</p>'
+    if data.get('core_models'):
+        rows = data['core_models']['scenarios']
+        columns = ('scenario', 'state', 'route', 'lower', 'upper', 'grid_count', 'spacing',
+                   'worst_net_equity', 'action', 'reason')
+        html+='<h3>核心模型 · SYNTHETIC</h3><p><a href="/api/models">九周期预测与运行收据</a></p>'
+        html+=w6.table(columns, [[row.get(key) for key in columns] for row in rows])
     html+='<h3>数据与系统健康</h3><pre>'+cell(json.dumps({k:v for k,v in data.items() if k!='modules'},ensure_ascii=False,indent=2))+'</pre>'
     html+='<p>只绑定127.0.0.1；只读GET；无交易按钮；SOURCE_SHA验证失败时阻断计算。历史发布时间未知保持NULL。</p></section>'
     page=page.replace('</header>','</header>'+html,1)
@@ -255,7 +261,7 @@ def render(data):
 
 
 def handler(state, *, external_step10b_db=None, external_step02_db=None, external_step02_asof=None,
-            session_provider=None, receipt=None):
+            session_provider=None, receipt=None, model_receipt=None):
     parent=w6.handler(None)
     class Handler(parent):
         def do_GET(self):
@@ -267,6 +273,9 @@ def handler(state, *, external_step10b_db=None, external_step02_db=None, externa
                 return self.send(200,(w6.HERE/'style.css').read_bytes()+b'\nform{padding:1rem}input,select,button{padding:.6rem;margin:.3rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}figure{margin:1rem 0}svg{width:100%;max-height:220px}section{scroll-margin-top:1rem}','text/css; charset=utf-8')
             if parsed.path=='/api/receipt' and not parsed.query and receipt is not None:
                 return self.send(200, json.dumps(receipt, ensure_ascii=False, allow_nan=False).encode(),
+                                 'application/json; charset=utf-8')
+            if parsed.path=='/api/models' and not parsed.query and model_receipt is not None:
+                return self.send(200, json.dumps(model_receipt, ensure_ascii=False, allow_nan=False).encode(),
                                  'application/json; charset=utf-8')
             if parsed.path not in ('/','/api/status'):return self.send(404,b'NOT_FOUND')
             try:
@@ -290,6 +299,8 @@ def handler(state, *, external_step10b_db=None, external_step02_db=None, externa
             if receipt is not None and d['modules'].get('integrity', {}).get('status') != 'BLOCKED':
                 d['workbench_evidence'] = receipt['workbench']
                 d['run_receipt_sha256'] = receipt['receipt_body_sha256']
+            if model_receipt is not None and d['modules'].get('integrity', {}).get('status') != 'BLOCKED':
+                d['core_models'] = model_research.workbench_summary(model_receipt)
             if parsed.path=='/api/status':return self.send(200,json.dumps(d,ensure_ascii=False,allow_nan=False).encode(),'application/json; charset=utf-8')
             return self.send(200,render(d).encode(),'text/html; charset=utf-8')
         def send(self,status,body,kind='text/plain; charset=utf-8'):
@@ -307,20 +318,41 @@ def main(argv=None):
     parser.add_argument('--step02-db',type=Path,default=None,help='Optional existing Step 02 / Step 04 Bus v4 SQLite database to inspect read-only')
     parser.add_argument('--step02-asof',type=str,default=None,help='Optional decision_asof UTC timestamp for --step02-db evaluation')
     parser.add_argument('--run-offline', action='store_true', help='Run once, write a receipt, and exit')
+    parser.add_argument('--run-models', action='store_true', help='Run the offline core-model scenarios and exit')
+    parser.add_argument('--model-receipt', type=Path, help='Serve a completed offline model receipt in W6')
     parser.add_argument('--as-of', default=RunConfig.as_of, help='Timezone-qualified replay cutoff')
     parser.add_argument('--case', choices=('SHORT', 'LONG', 'NEUTRAL'), default=RunConfig.case)
     parser.add_argument('--target', default=RunConfig.target, help='Synthetic stress mark')
     args=parser.parse_args(argv)
+    if sum(bool(x) for x in (args.run_offline, args.run_models, args.model_receipt))>1:
+        parser.error('select one offline mode')
     if not 0<=args.port<=65535:parser.error('port outside range')
     if args.run_offline and any((args.step10b_db, args.step02_db, args.step02_asof)):
         parser.error('offline receipts use the pinned bundled archives')
+    if (args.run_models or args.model_receipt) and any((args.step10b_db, args.step02_db, args.step02_asof)):
+        parser.error('model runs use exclusively the pinned bundled archives')
     if not args.run_offline and (args.as_of, args.case, args.target) != (RunConfig.as_of, RunConfig.case, RunConfig.target):
         parser.error('--as-of, --case and --target select a one-shot offline run')
     sys.addaudithook(offline_guard)
     try:
         config = RunConfig(as_of=args.as_of, case=args.case, target=args.target)
         state = args.state_root / uuid.uuid4().hex
-        receipt = pipeline.run(state, config)
+        if args.run_models:
+            model = model_research.run(state)
+            print(json.dumps(dict(status=model['status'],
+                                  receipt=str((state / model_research.RECEIPT_NAME).resolve()))), flush=True)
+            return 2 if model['status']=='ERROR' else 0
+        model = None
+        if args.model_receipt:
+            model = model_research.load(args.model_receipt)
+            state = args.model_receipt.resolve().parent / 'archive'
+            receipt = json.loads((state / pipeline.RECEIPT_NAME).read_bytes())
+            digest = receipt.pop('receipt_body_sha256')
+            if digest != model['archive_receipt_sha256'] or digest != adapter.forecast.digest(receipt):
+                raise ValueError('MODEL_ARCHIVE_RECEIPT_MISMATCH')
+            receipt['receipt_body_sha256'] = digest
+        else:
+            receipt = pipeline.run(state, config)
         if args.run_offline or receipt['status'] == 'ERROR':
             print(json.dumps(dict(status=receipt['status'],
                                   receipt=str((state / pipeline.RECEIPT_NAME).resolve()))), flush=True)
@@ -333,6 +365,7 @@ def main(argv=None):
             external_step02_db=ext_02,
             external_step02_asof=args.step02_asof,
             receipt=receipt,
+            model_receipt=model,
         )) as server:
             print(json.dumps(dict(status='STARTED_OFFLINE',url=f'http://127.0.0.1:{server.server_port}',state=str(state.resolve()),**adapter.SAFETY)),flush=True)
             server.serve_forever()

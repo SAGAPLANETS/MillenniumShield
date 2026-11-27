@@ -103,22 +103,64 @@
       "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED"
     },
     "development/assembly/app.py": {
-      "git_blob_sha1": "e0fe2b587377b7b83103e0f70fa3ec818d984e16",
-      "sha256": "7fc2de001c625aaabfc9ed959c257ed69f01dbd5e9b01def332b0b80e66501f7",
-      "size_bytes": 28241,
-      "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED"
+      "git_blob_sha1": "eb2c592eb06156aa740199032ef19dafb8165ef9",
+      "sha256": "0893b5e63a01d96679a51784d2a084963972b925c4c08c217d7ad7906fa8e3d6",
+      "size_bytes": 30604,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
     },
     "development/assembly/architecture.py": {
-      "git_blob_sha1": "1da18cff228c1947fff8891ff079608601c52319",
-      "sha256": "1b4ab4acd86ad7536d8d91c3fa550e3c285cac14907a86e04591c39fc2391abe",
-      "size_bytes": 3733,
-      "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED"
+      "git_blob_sha1": "ad8fbf3491f7538c188b538fe05c1c8bd96ba19b",
+      "sha256": "75f425467b6925e49ee323e2131b43d1041b66de42ae3de116208cd1c99999d0",
+      "size_bytes": 3914,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
     },
     "development/assembly/pipeline.py": {
       "git_blob_sha1": "be7473db8b4ae105a9e55b75b063dbf9ca301f4b",
       "sha256": "f8ee96504a2c24709d31284c8790188552e299ce46c22182c067c509a462076d",
       "size_bytes": 19681,
       "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED"
+    },
+    "development/assembly/model_research.py": {
+      "git_blob_sha1": "5885723df57701b40bffb216be70c145c4cc6363",
+      "sha256": "efc770b436d22c1c999792a5212d259c171a04cedd25a8a3d38d6a5522280632",
+      "size_bytes": 9496,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
+    },
+    "development/forecast/path_research.py": {
+      "git_blob_sha1": "af906abda0923cd27bd3d5d2289594aea6a9d7a2",
+      "sha256": "9517019f01bd8543be1d23578fb80e638795cf83473192601c49f56bb119daec",
+      "size_bytes": 13478,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
+    },
+    "development/regime/research_inputs.py": {
+      "git_blob_sha1": "4ae0f06f4ecae18a9db9939acf4021b2867f68a5",
+      "sha256": "cef8fbcd60f8171c719d173ed3895abb890da87e2c47c926c41e9b944fb66f0b",
+      "size_bytes": 3121,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
+    },
+    "development/step06/path_router.py": {
+      "git_blob_sha1": "3e199625d8a5e7e0fabba28a3c36162468deb8eb",
+      "sha256": "ab31624101ae00b6b59dea402cbe24cd02549e6086aa78492161ab68c912653b",
+      "size_bytes": 4045,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
+    },
+    "development/step07/path_grid.py": {
+      "git_blob_sha1": "a77687b9c262f466debeed1ae89e789990312577",
+      "sha256": "fbf7ca17c1cbfb572ca76892b6719d0433337583dba3ecb53352b288f5062e56",
+      "size_bytes": 2487,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
+    },
+    "development/step08/path_equity.py": {
+      "git_blob_sha1": "7d1ea4fd45538642d0a3834ffbde6eace2f5ab76",
+      "sha256": "6a23c6b68adbc36d5da3fb39f46df1d1eb290f02149620a5eb96ad69ef4c1380",
+      "size_bytes": 4659,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
+    },
+    "development/step09/path_actions.py": {
+      "git_blob_sha1": "e0c5357044b45405c53306e5a99e1fe7f6facb3b",
+      "sha256": "511a21a29139372722fa7b641198c371c6fcd9260085a34ecd6dc4643bd75f50",
+      "size_bytes": 3067,
+      "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
     },
     "development/assembly/historical_regime.py": {
       "sha256": "546c35f400cb8474bd3e0ae9a9fdac02ac43b19899658dbb07199971089169b2",
