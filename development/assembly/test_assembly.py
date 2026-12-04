@@ -6,8 +6,10 @@ import hashlib
 import http.client
 import json
 import math
+import os
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -108,7 +110,14 @@ class AssemblyTests(unittest.TestCase):
             self.assertEqual(d['modules']['scenario']['status'],'SYNTHETIC_TEST_ONLY')
     def test_15_no_overwrite_or_symlink(self):
         with self.assertRaisesRegex(ValueError,'STATE_ALREADY_EXISTS'):adapter.prepare(self.state)
-        link=Path(self.tmp.name)/'link';link.symlink_to(self.state,target_is_directory=True)
+        link=Path(self.tmp.name)/'link'
+        try:
+            link.symlink_to(self.state,target_is_directory=True)
+        except OSError as exc:
+            if os.name!='nt' or getattr(exc,'winerror',None)!=1314:
+                raise
+            # Non-admin Windows lacks SeCreateSymbolicLinkPrivilege; exercise NTFS directory junction rejection.
+            subprocess.run(['cmd','/c','mklink','/J',str(link),str(self.state)],check=True,capture_output=True)
         with self.assertRaisesRegex(ValueError,'SYMLINK'):adapter.prepare(link/'child')
     def test_16_network_guard(self):
         with self.assertRaises(PermissionError):app.offline_guard('socket.connect',(None,('www.okx.com',443)))

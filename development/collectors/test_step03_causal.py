@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal
 from email.utils import format_datetime
@@ -157,10 +158,10 @@ class Tests(unittest.TestCase):
                 self.assertEqual(typed.read_as_of(self.db,kind,macro.stamp(NOW),include_synthetic=True)[0].net_usd,Decimal('-10'))
                 new,=typed.read_as_of(self.db,kind,macro.stamp(later),include_synthetic=True)
                 self.assertEqual((new.revision,new.net_usd),(2,Decimal(12)))
-        with sqlite3.connect(self.db.path) as sql:
+        with closing(sqlite3.connect(self.db.path)) as sql:
             self.assertEqual(sql.execute('PRAGMA integrity_check').fetchone(),('ok',))
             self.assertEqual(sql.execute('PRAGMA foreign_key_check').fetchall(),[])
-            self.assertEqual(sql.execute('PRAGMA user_version').fetchone(),(4,))
+            self.assertEqual(sql.execute('PRAGMA user_version').fetchone(),(bus.VERSION,))
 
 
 if __name__=='__main__':

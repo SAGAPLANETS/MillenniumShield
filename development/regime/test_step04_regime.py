@@ -1,6 +1,7 @@
 """Offline candidate tests. Fixtures are synthetic, including receipt-shaped
 fixtures that exercise provenance checks; they are not market observations.
 """
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -76,7 +77,7 @@ class GateTests(unittest.TestCase):
             # The frozen writer rejects future-event corruption. Fault-inject
             # a structurally valid DB row without modifying its schema/triggers
             # or existing evidence, using a distinct bar revision.
-            with sqlite3.connect(self.db.path) as con:
+            with closing(sqlite3.connect(self.db.path)) as con, con:
                 con.execute("""INSERT INTO market_bars
                    (record_key,revision,raw_id,source_type,event_time,first_published_at,
                     system_received_at,exchange,instrument,interval,price_basis,open_at,
@@ -218,7 +219,7 @@ class GateTests(unittest.TestCase):
         if changed_source:
             # Fault injection into this disposable fixture only. Exercise the
             # reader's independent boundary for a persisted cross-grade row.
-            with sqlite3.connect(self.db.path) as con:
+            with closing(sqlite3.connect(self.db.path)) as con, con:
                 con.execute("""INSERT INTO track_heartbeats
                     (record_key,revision,raw_id,source_type,event_time,first_published_at,
                      system_received_at,track,market_state,health,last_success_at,ttl_seconds)
@@ -369,7 +370,7 @@ class GateTests(unittest.TestCase):
         self.at += timedelta(seconds=1)
         second = a.evaluate_and_store(self.db,p,c.iso(self.at),self.pins)
         self.assertNotEqual(first['state_id'],second['state_id'])
-        with sqlite3.connect(p) as con:
+        with closing(sqlite3.connect(p)) as con:
             self.assertEqual(con.execute('PRAGMA integrity_check').fetchone()[0],'ok')
             self.assertEqual(con.execute('SELECT count(*) FROM regime_states').fetchone()[0],2)
             payload = con.execute('SELECT payload_json FROM regime_states WHERE state_id=?',

@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from development.forecast.step05_offline import ForecastLedger, HORIZONS, issue_payload
@@ -233,7 +234,7 @@ class OfflineTest(unittest.TestCase):
 
     def test_existing_bus_id_refused_without_any_changes(self):
         p=Path(self.tmp.name)/'millennium_shield.sqlite'
-        with sqlite3.connect(p) as conn:
+        with closing(sqlite3.connect(p)) as conn, conn:
             conn.execute('PRAGMA application_id=1297302101')  # bus-looking existing DB
             conn.execute('CREATE TABLE sentinel (x TEXT)')
             conn.execute("INSERT INTO sentinel VALUES ('kept')")
@@ -244,13 +245,13 @@ class OfflineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'LEDGER_APPLICATION_ID_MISMATCH'):
             ForecastLedger(p,create=False)
         self.assertEqual(p.read_bytes(),original)
-        with sqlite3.connect(p) as conn:
+        with closing(sqlite3.connect(p)) as conn:
             self.assertEqual(conn.execute("SELECT x FROM sentinel").fetchone()[0],'kept')
             self.assertIsNone(conn.execute("SELECT name FROM sqlite_master WHERE name='forecasts'").fetchone())
 
     def test_existing_unknown_empty_db_refused_and_reopen_valid(self):
         p=Path(self.tmp.name)/'untouched.sqlite'
-        with sqlite3.connect(p): pass
+        with closing(sqlite3.connect(p)): pass
         with self.assertRaisesRegex(ValueError,'LEDGER_ALREADY_EXISTS'):
             ForecastLedger(p,create=True)
         with self.assertRaisesRegex(ValueError,'LEDGER_APPLICATION_ID_MISMATCH'):
@@ -263,7 +264,7 @@ class OfflineTest(unittest.TestCase):
 
     def test_schema_drift_and_trigger_deletion_rejected(self):
         self.ledger.close()
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute('DROP TRIGGER forecasts_no_update')
         with self.assertRaisesRegex(ValueError,'LEDGER_SCHEMA_DRIFT'):
             ForecastLedger(self.path,create=False)

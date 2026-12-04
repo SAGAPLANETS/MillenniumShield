@@ -49,7 +49,7 @@ STEP02_ZIP_PATH = HERE / 'inputs/step02-original.zip'
 STEP02_ZIP_SHA256 = archive.ZIP_SHA
 STEP02_LIVE_DB_SHA256 = archive.DB_SHA
 STEP04_ADAPTER_PATH = ROOT / 'development/regime/step04_adapter.py'
-STEP04_ADAPTER_SHA256 = 'e1fafe47ea7b5a01d2c6544aa57b8d3e02d002c3c51d98ca83fe78712752a992'
+STEP04_ADAPTER_SHA256 = json.loads((HERE / 'source_manifest.json').read_text(encoding='utf-8'))['files']['development/regime/step04_adapter.py']['sha256']
 W3_REGIME_PATH = ROOT / 'development/regime/aegis_w3_regime.py'
 W3_REGIME_SHA256 = regime.W3_SHA
 

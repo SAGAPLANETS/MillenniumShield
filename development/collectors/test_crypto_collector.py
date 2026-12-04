@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -51,7 +52,7 @@ class Tests(unittest.TestCase):
         self.mock.queue.extend(self.quotes(self.t));self.runr.fast()
         self.assertEqual(c.status(self.db,self.t)[ETH+'|MARK']['state'],'FRESH')
         self.assertEqual(len(self.query('SELECT * FROM market_snapshots')),8)
-        with sqlite3.connect(self.db.path) as r:
+        with closing(sqlite3.connect(self.db.path)) as r:
             self.assertEqual(r.execute('PRAGMA integrity_check').fetchone()[0],'ok')
             self.assertEqual(r.execute('PRAGMA foreign_key_check').fetchall(),[])
             self.assertEqual(r.execute('PRAGMA journal_mode').fetchone()[0],'wal')
@@ -158,7 +159,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(self.mock.calls),1)
     def test_v1_to_v2_transaction_rollback(self):
         p=self.db.path.parent/'original.sqlite'
-        with sqlite3.connect(p) as db:
+        with closing(sqlite3.connect(p)) as db, db:
             db.execute('PRAGMA journal_mode=WAL')
             for sql in b.MIGRATIONS[1]:db.execute(sql)
             db.execute('INSERT INTO schema_migrations VALUES (?,?)',(1,b.migration_hash(1)))
@@ -166,10 +167,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(b.migration_hash(1),'2265359b9aec344ee6e08b9e89ba7f7f885e362a617248028d02b76e92e67a7d')
         with patch.dict(b.MIGRATIONS,{2:(*b.MIGRATIONS[2],'INVALID SQL')}):
             with self.assertRaises(sqlite3.OperationalError):b.Bus(p).initialize()
-        with sqlite3.connect(p) as db:
+        with closing(sqlite3.connect(p)) as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone(),(1,))
             self.assertFalse(db.execute("SELECT 1 FROM sqlite_schema WHERE name='market_snapshots'").fetchone())
         upgraded=b.Bus(p);upgraded.initialize();upgraded.initialize()
-        with upgraded.read() as r:self.assertEqual(r.execute('PRAGMA user_version')[0][0],2)
+        with upgraded.read() as r:self.assertEqual(r.execute('PRAGMA user_version')[0][0],b.VERSION)
 
 if __name__=='__main__':unittest.main(verbosity=2)

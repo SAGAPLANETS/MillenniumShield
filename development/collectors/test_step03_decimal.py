@@ -1,4 +1,5 @@
 """Offline decimal compatibility, including original bytes and receipt-visible revisions."""
+from contextlib import closing
 from datetime import timedelta
 from decimal import Decimal, localcontext
 import hashlib
@@ -81,16 +82,16 @@ class Tests(unittest.TestCase):
         with self.db.read() as r:
             for cutoff,expected in ((m.stamp(NOW),[]),(at,['159000']),(revised_at,['159001'])):
                 self.assertEqual([x['value'] for x in b.as_of(r,'macro_events',cutoff) if x['kind']=='ACTUAL'],expected)
-        with sqlite3.connect(self.db.path) as sql:
+        with closing(sqlite3.connect(self.db.path)) as sql:
             self.assertEqual(sql.execute('PRAGMA integrity_check').fetchone(),('ok',))
             self.assertEqual(sql.execute('PRAGMA foreign_key_check').fetchall(),[])
-            self.assertEqual(sql.execute('PRAGMA user_version').fetchone(),(4,))
+            self.assertEqual(sql.execute('PRAGMA user_version').fetchone(),(causal_receipts.bus.VERSION,))
             ev=os.environ.get('STEP03_DECIMAL_EVIDENCE')
             if ev:
-                with sqlite3.connect(Path(ev)/'decimal_mock.sqlite') as dest:
+                with closing(sqlite3.connect(Path(ev)/'decimal_mock.sqlite')) as dest, dest:
                     sql.backup(dest)
-                summary=dict(source='SYNTHETIC_REPLAY',real_gets=0,schema_sha256=b.schema_hash(sql),
-                    migrations={i:b.migration_hash(i) for i in b.MIGRATIONS},integrity='ok',foreign_key_errors=[],
+                summary=dict(source='SYNTHETIC_REPLAY',real_gets=0,schema_sha256=causal_receipts.bus.schema_hash(sql),
+                    migrations={i:causal_receipts.bus.migration_hash(i) for i in causal_receipts.bus.MIGRATIONS},integrity='ok',foreign_key_errors=[],
                     inputs=[r['sha256'] for r in receipts],values=[list(r) for r in revisions],pit_valid=0)
                 (Path(ev)/'decimal_summary.json').write_text(json.dumps(summary,indent=2)+'\n')
 

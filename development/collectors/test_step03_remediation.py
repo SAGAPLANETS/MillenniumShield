@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,7 @@ class Tests(unittest.TestCase):
         if ev:
             ev=Path(ev)
             self.db.checkpoint()
-            with sqlite3.connect(self.db.path) as src, sqlite3.connect(ev/'warmup_mock.sqlite') as dst:
+            with closing(sqlite3.connect(self.db.path)) as src, closing(sqlite3.connect(ev/'warmup_mock.sqlite')) as dst, dst:
                 src.backup(dst)
                 self.assertEqual(src.execute('PRAGMA integrity_check').fetchone(),('ok',))
                 self.assertEqual(src.execute('PRAGMA foreign_key_check').fetchall(),[])
@@ -194,7 +195,7 @@ class Tests(unittest.TestCase):
 
     def test_v3_v4_upgrade_failed_transaction_and_reopen(self):
         q=self.db.path.parent/'v3.sqlite'
-        with sqlite3.connect(q) as conn:
+        with closing(sqlite3.connect(q)) as conn, conn:
             conn.execute('PRAGMA journal_mode=WAL')
             for n in (1,2,3):
                 for ddl in b.MIGRATIONS[n]:conn.execute(ddl)
@@ -209,13 +210,13 @@ class Tests(unittest.TestCase):
             'e9b75d0ff6a23931c7ba7bd77071780096b69bf497d76c92dbcf8779c377f841'])
         with patch.dict(b.MIGRATIONS,{4:(*b.MIGRATIONS[4],'BAD SQL')}):
             with self.assertRaises(sqlite3.OperationalError):b.Bus(q).initialize()
-        with sqlite3.connect(q) as conn:
+        with closing(sqlite3.connect(q)) as conn:
             self.assertEqual(conn.execute('PRAGMA user_version').fetchone(),(3,))
             self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_schema WHERE name='history_coverage'").fetchone())
         b.Bus(q).initialize()
         db=b.Bus(q); db.initialize()
         with db.read() as r:
-            self.assertEqual(r.execute('PRAGMA user_version')[0][0],4)
+            self.assertEqual(r.execute('PRAGMA user_version')[0][0],b.VERSION)
             self.assertEqual(r.execute('SELECT body FROM raw_payloads')[0][0],b'old')
 
 

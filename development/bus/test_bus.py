@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -62,7 +63,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(s.as_of(c,'market_bars',B)[0]['close'],'11')
             self.assertIsNone(s.as_of(c,'market_bars',B)[0]['first_published_at'])
             self.assertEqual(s.as_of(c,'market_bars',C)[0]['close'],'12')
-        with sqlite3.connect(self.p) as c,self.assertRaisesRegex(sqlite3.IntegrityError,'APPEND_ONLY'):
+        with closing(sqlite3.connect(self.p)) as c, c, self.assertRaisesRegex(sqlite3.IntegrityError,'APPEND_ONLY'):
             c.execute('UPDATE market_bars SET close=99')
 
     def test_unclosed_and_receipt_clock(self):
@@ -161,7 +162,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(c.execute('PRAGMA integrity_check')[0][0],'ok')
             self.assertEqual(c.execute('PRAGMA foreign_key_check'),[])
             print('schema_sha256='+s.schema_hash(c), 'migration_sha256='+s.migration_hash(1), 'integrity_check=ok', 'foreign_key_check=[]')
-        with sqlite3.connect(self.p) as c:c.execute('PRAGMA user_version=999')
+        with closing(sqlite3.connect(self.p)) as c, c:c.execute('PRAGMA user_version=999')
         with self.assertRaisesRegex(ValueError,'UNSUPPORTED_SCHEMA'):self.bus.initialize()
 
     def test_migration_failure_rolls_back_and_unknown_schema_denied(self):
@@ -169,11 +170,11 @@ class Tests(unittest.TestCase):
         other=s.Bus(self.p.parent/'rollback.sqlite')
         with patch.dict(s.MIGRATIONS,{1:s.MIGRATIONS[1]+('INVALID SQL',)}):
             with self.assertRaises(sqlite3.OperationalError):other.initialize()
-        with sqlite3.connect(other.path) as c:
+        with closing(sqlite3.connect(other.path)) as c:
             self.assertEqual(s.state(c),(0,0))
             self.assertFalse(c.execute('SELECT name FROM sqlite_schema').fetchall())
         other.initialize()
-        with sqlite3.connect(other.path) as c:
+        with closing(sqlite3.connect(other.path)) as c, c:
             c.execute('CREATE TABLE unexpected(id INTEGER)')
         with self.assertRaisesRegex(ValueError,'SCHEMA_DRIFT'):
             with other.read():self.fail('unknown schema admitted')

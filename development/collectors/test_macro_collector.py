@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
@@ -74,7 +75,7 @@ class Tests(unittest.TestCase):
         if ev:
             ev=Path(ev)
             self.db.checkpoint()
-            with sqlite3.connect(self.db.path) as src, sqlite3.connect(ev/'mock.sqlite') as dst:
+            with closing(sqlite3.connect(self.db.path)) as src, closing(sqlite3.connect(ev/'mock.sqlite')) as dst, dst:
                 src.backup(dst)
                 schema=b.schema_hash(src)
                 self.assertEqual(src.execute('PRAGMA integrity_check').fetchone(),('ok',))
@@ -203,7 +204,7 @@ class Tests(unittest.TestCase):
 
     def test_v2_v3_failed_migration_rolls_back(self):
         p=self.db.path.parent/'v2.sqlite'
-        with sqlite3.connect(p) as conn:
+        with closing(sqlite3.connect(p)) as conn, conn:
             conn.execute('PRAGMA journal_mode=WAL')
             for i in (1,2):
                 for ddl in b.MIGRATIONS[i]:
@@ -216,14 +217,14 @@ class Tests(unittest.TestCase):
         with patch.dict(b.MIGRATIONS,{3:(*b.MIGRATIONS[3],'INVALID SQL')}):
             with self.assertRaises(sqlite3.OperationalError):
                 b.Bus(p).initialize()
-        with sqlite3.connect(p) as conn:
+        with closing(sqlite3.connect(p)) as conn:
             self.assertEqual(conn.execute('PRAGMA user_version').fetchone(),(2,))
             self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_schema WHERE name='macro_events'").fetchone())
         db=b.Bus(p)
         db.initialize()
         db.initialize()
         with db.read() as r:
-            self.assertEqual(r.execute('PRAGMA user_version')[0][0],3)
+            self.assertEqual(r.execute('PRAGMA user_version')[0][0],b.VERSION)
 
 
 if __name__=='__main__':
