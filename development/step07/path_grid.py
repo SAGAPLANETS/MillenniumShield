@@ -7,8 +7,8 @@ def plan(route, vintages, fee_rate, slippage_rate):
         return dict(status='ABSTAIN', reason=route['reason'], candidates=[], executable=False)
     v2.require(route['scope'] == 'SYNTHETIC' and route['cohort_sha256'] ==
                v2.digest([record['vintage_sha256'] for record in vintages]), 'GRID_ROUTE_COHORT_MISMATCH')
-    forecast = next(record for record in vintages if record['horizon'] == '24H')
-    short = next(record for record in vintages if record['horizon'] == '3H')
+    by_horizon = {record['horizon']: record for record in vintages}
+    forecast = by_horizon['24H']
     d = forecast['distribution']
     reference = forecast['reference']['price']
     cost_floor = 2 * reference * (fee_rate + slippage_rate)
@@ -21,12 +21,16 @@ def plan(route, vintages, fee_rate, slippage_rate):
     lower = max(reference * 0.1, lower)
     candidates = [dict(grid_count=count, spacing=(upper-lower)/count) for count in (4, 8, 12, 16)
                   if (upper - lower) / count > cost_floor]
-    stress = {'DOWNSIDE': [reference, short['distribution']['price_quantiles']['0.1'],
-                           reference*(1-downside), d['price_quantiles']['0.1']],
-              'MEDIAN': [reference, short['distribution']['price_quantiles']['0.5'],
-                         (reference+d['price_quantiles']['0.5'])/2, d['price_quantiles']['0.5']],
-              'UPSIDE': [reference, short['distribution']['price_quantiles']['0.9'],
-                         reference*(1+upside), d['price_quantiles']['0.9']]}
+    stress = {}
+    for label, level in (('DOWNSIDE', '0.1'), ('MEDIAN', '0.5'), ('UPSIDE', '0.9')):
+        nodes = [dict(at=route['as_of'], price=reference, role='ISSUANCE_REFERENCE',
+                      evidence_sha256=forecast['reference']['receipt_sha256'])]
+        for horizon in ('3H', '12H', '24H'):
+            record = by_horizon[horizon]
+            nodes.append(dict(at=record['v2']['target_end'], role='SYNTHETIC_FORECAST',
+                              issued_at=record['v2']['issued_at'], evidence_sha256=record['vintage_sha256'],
+                              price=record['distribution']['price_quantiles'][level]))
+        stress[label] = nodes
     if route['decision'] == 'WAIT':
         return dict(status='ABSTAIN', reason=route['reason'], candidates=[], stress_paths=stress,
                     reference=reference, route_sha256=v2.digest(route), executable=False)

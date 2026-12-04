@@ -707,7 +707,7 @@ def get_20261123_liquidation_incident_risk_defense_acceptance_matrix():
                 rule_id='RULE_04_SAME_SOURCE_MULTI_AI_NOT_INDEPENDENT_EVIDENCE',
                 principle='两个AI引用同一来源 ≠ 独立证据',
                 requirement='多模型或多Agent交叉核验必须溯源至底层独立一级原始收据（Primary Receipt SHA256 / 独立官方域），同源转述或相互引用计为单一证据源（independent_source_count=1）。',
-                mapped_steps=['Step 01 (因果收据审计)', 'Step 03 (外部信源溯源)', 'Step 12 (审计复盘)'],
+                mapped_steps=['Step 01 (因果收据审计)', 'Step 03 (外部信源溯源)', 'Step 12 (指挥台审计与归因)'],
             ),
             dict(
                 rule_id='RULE_05_DIRECTION_ABSTAIN_NOT_EQUAL_RISK_SAFE',
@@ -725,7 +725,7 @@ def get_20261123_liquidation_incident_risk_defense_acceptance_matrix():
                 rule_id='RULE_07_NO_EXACT_LIQUIDATION_SAFETY_WITHOUT_POSITION_AND_LIQ_PRICE',
                 principle='未拿到用户真实仓位与强平价前，不得给出精确爆仓风险结论',
                 requirement='在未接入经验证的真实账户持仓、保证金率、维持保证金与交易所实际强平价（ACTUAL_LIQUIDATION_PRICE=UNAVAILABLE）前，严禁向用户宣称“距离强平安全/不会爆仓”。',
-                mapped_steps=['Step 08 (净权益与成本账本)', 'Step 09 (五动作沙盘)', 'Step 11 (执行网关)', 'V1 统一工作台'],
+                mapped_steps=['Step 08 (净权益与成本账本)', 'Step 09 (五动作沙盘)', 'V1 统一工作台'],
             ),
         ],
         **SAFETY_GATES,

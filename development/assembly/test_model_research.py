@@ -1,6 +1,7 @@
 """Phase02 integration, provenance, and causal negative controls."""
 from dataclasses import asdict
 from datetime import timedelta
+from decimal import Decimal
 from http.client import HTTPConnection
 from http.server import HTTPServer
 import json
@@ -14,7 +15,8 @@ from . import app, model_research as model
 from ..forecast import path_research as paths, step05_offline as v2
 from ..regime import research_inputs as inputs
 from ..step06 import path_router
-from ..step09 import sandbox
+from ..step08 import path_equity
+from ..step09 import path_actions, sandbox
 
 
 class Phase02(unittest.TestCase):
@@ -135,12 +137,87 @@ class Phase02(unittest.TestCase):
     def test_router_refuses_tampered_vintage(self):
         case = self.cases['UPTREND']
         root = self.root/'UPTREND'
-        rows = json.loads((root/'vintages.json').read_bytes())['B']
-        rows[0]['distribution']['direction']['UP'] = 0.123
+        branches = json.loads((root/'vintages.json').read_bytes())
+        vintage = branches['B'][0]
+        vintage['distribution']['direction']['UP'] = 0.123
         with v2.ForecastLedger(root/'v2-projections.sqlite') as ledger:
-            route = path_router.route(ledger, rows, case['step04'], self.cutoff)
+            route = path_router.route(ledger, branches, case['step04'], self.cutoff)
         self.assertEqual(route['decision'], 'WAIT')
         self.assertEqual(route['reason'], 'VINTAGE_HASH_MISMATCH')
+
+    def test_research_bus_and_source_gate_feed_step04(self):
+        case = self.cases['UPTREND']
+        self.assertEqual(case['step01']['status'], 'READY')
+        self.assertEqual(case['step02']['source_type'], 'SYNTHETIC_REPLAY')
+        self.assertEqual(case['step02']['count'], inputs.COUNT)
+        self.assertEqual(case['step03']['status'], 'DEGRADED')
+        self.assertEqual(case['step03']['source_gate_sha256'], case['step04']['math']['step03']['sha256'])
+        blocked, visible = inputs.synthetic_regime([], self.cutoff, source_gate={'status': 'BLOCKED'})
+        self.assertEqual((blocked['reason'], visible), ('STEP03_EVIDENCE_UNAVAILABLE', []))
+
+    def test_archive_backed_validation_rejects_missing_or_inconsistent_fields(self):
+        root = self.root/'UPTREND'
+        contents = (root/'vintages.json').read_bytes()
+        raw = (root/'synthetic-receipts.jsonl').read_bytes()
+        gate = json.loads((root/'source-gate.json').read_bytes())
+        case = self.cases['UPTREND']
+        source_sha = case['step02']['source_sha256']
+        with v2.ForecastLedger(root/'v2-projections.sqlite') as ledger:
+            def route(branches, *, source=raw, decision=self.cutoff):
+                return path_router.route(ledger, branches, case['step04'], decision, source_raw=source,
+                                         trusted_source_sha256=source_sha, source_gate=gate)
+
+            self.assertEqual(route(json.loads(contents), decision=self.cutoff+timedelta(seconds=5))['decision'],
+                             'LONG_GRID')
+            branches = json.loads(contents)
+            del branches['B'][0]['horizon']
+            self.assertEqual(route(branches)['reason'], 'MISSING_REQUIRED_FIELD')
+            self.assertEqual(route(json.loads(contents), source=raw+b'\n')['reason'], 'INPUT_HASH_MISMATCH')
+            branches = json.loads(contents)
+            vintage = branches['B'][0]
+            vintage['distribution']['price_distribution'] = []
+            vintage['vintage_sha256'] = v2.digest({k:v for k,v in vintage.items() if k != 'vintage_sha256'})
+            actual = route(branches)
+            self.assertEqual((actual['decision'], actual['reason']), ('WAIT', 'PATH_DISTRIBUTION_MISMATCH'))
+
+    def test_timed_funding_and_grid_fill_accounting(self):
+        decision = '2026-11-26T12:00:30Z'
+        evidence = 'a'*64
+        first = dict(at=decision, price=100, role='ISSUANCE_REFERENCE', evidence_sha256=evidence)
+        def forecast(at, price, fill_limit=None):
+            return dict(at=at, price=price, role='SYNTHETIC_FORECAST', issued_at=decision,
+                        evidence_sha256=evidence, **({'fill_limit_contracts': fill_limit} if fill_limit else {}))
+        marks = path_equity.timed_path(
+            [first, forecast('2026-11-26T14:00:00Z', 89, 1), forecast('2026-11-26T18:00:00Z', 101)], decision)
+        self.assertEqual([x['at'] for x in marks if x['funding_tick']], ['2026-11-26T16:00:00.000000Z'])
+        result = path_equity._grid_path([(1, 90, 100), (1, 95, 105)], marks, Decimal(2), Decimal(1), Decimal(1))
+        fills = [x for x in result['events'] if x['action'] in ('OPEN', 'CLOSE')]
+        self.assertEqual([(x['action'], x['level'], x['contracts']) for x in fills], [('OPEN', 1, '1')])
+        self.assertTrue(fills[0]['partial'])
+        self.assertEqual(result['points'][-1]['open_contracts'], '1')
+        self.assertTrue(any(e['action']=='CANCEL_OPEN' for e in result['events']))
+        self.assertGreater(result['points'][-1]['funding_reserve'], 0)
+        with self.assertRaisesRegex(ValueError, 'FUTURE_OBSERVATION'):
+            path_equity.timed_path([first, dict(marks[-1], role='OBSERVATION')], decision)
+        with self.assertRaisesRegex(ValueError, 'INVALID_TIMESTAMP'):
+            path_equity.timed_path([first, dict(marks[-1], issued_at=marks[-1]['at'])], decision)
+
+    def test_maintenance_breach_selects_exit_when_reduction_is_unsafe(self):
+        case = self.cases['HIGH_VOL']
+        inventory = model.adapter.SyntheticScenario('SHORT', '1880')
+        route = case['step06']
+        grid = dict(case['step07'], stress_paths={})
+        points = [
+            dict(at=v2.iso(self.cutoff), price=1880, role='ISSUANCE_REFERENCE',
+                 evidence_sha256=case['step05']['source_receipt_sha256']),
+            dict(at='2026-11-27T13:00:00Z', price=1000000, role='SYNTHETIC_FORECAST',
+                 issued_at=v2.iso(self.cutoff), evidence_sha256=case['step05']['source_receipt_sha256']),
+        ]
+        grid['stress_paths']['EXTREME'] = points
+        equity = path_equity.evaluate(inventory, grid, route)
+        actions = path_actions.compare(inventory, grid, equity, route)
+        self.assertEqual(actions['research_action'], 'EXIT_NOW')
+        self.assertEqual(actions['exit_rearm'], 'BLOCKED_UNVERIFIED_REARM')
 
     def test_w6_consumes_the_exact_completed_run(self):
         model_report = model.load(self.root/model.RECEIPT_NAME)
@@ -170,3 +247,62 @@ class Phase02(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'INVALID_OR_DUPLICATE_SCENARIOS'):
             model.run(invalid, ('UPTREND', '../not-a-scenario'))
         self.assertFalse(invalid.exists())
+
+
+class FeatureStudy(unittest.TestCase):
+    def test_feature_snapshot_ignores_future_bars_and_rejects_late_lookback(self):
+        bars = inputs.synthetic_history('RANGE', v2.stamp(inputs.SYNTHETIC_AS_OF))
+        at = v2.stamp(bars[-2].close_at)+timedelta(seconds=30)
+        historical = inputs.feature_snapshot(bars, len(bars)-2, at)
+        self.assertEqual(historical, inputs.feature_snapshot(bars[:-1], len(bars)-2, at))
+        self.assertEqual(set(historical['families']), set(inputs.FEATURE_FAMILIES))
+        self.assertLessEqual(v2.stamp(historical['latest_received_at']), at)
+        late = asdict(bars[-30])
+        for key in ('receipt_sha256', 'instrument', 'source_grade'):
+            late.pop(key)
+        late['received_at'] = v2.iso(at+timedelta(seconds=1))
+        bars[-30] = paths.Bar.seal(**late)
+        with self.assertRaisesRegex(ValueError, 'FEATURE_WINDOW_NOT_VISIBLE'):
+            inputs.feature_snapshot(bars, len(bars)-2, at)
+
+    def test_c_uses_same_samples_and_reaches_the_workbench(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)/'features'
+            denied = AssertionError('unexpected network use')
+            with (patch('socket.getaddrinfo', side_effect=denied),
+                  patch('socket.socket.connect', side_effect=denied),
+                  patch('socket.socket.sendto', side_effect=denied)):
+                report = model.run(root, ('RANGE', 'INVALID'), include_feature_candidate=True)
+            self.assertEqual(report['status'], 'COMPLETED_OFFLINE', report['scenarios'])
+            case = report['scenarios']['RANGE']
+            study = case['feature_study']
+            self.assertEqual(case['step05']['branches'], {'A':9,'B':9,'C':9})
+            self.assertEqual(case['step06']['decision'], 'NEUTRAL_GRID')
+            self.assertEqual(study['status'], 'READY', study)
+            archive = json.loads((root/'RANGE'/study['artifact']).read_bytes())
+            self.assertEqual(v2.digest(archive), study['body_sha256'])
+            horizon = archive['horizons']['20D']
+            self.assertEqual(set(horizon['ablation']), set(inputs.FEATURE_FAMILIES))
+            self.assertEqual([r['count'] for r in horizon['oos_scores'].values()], [6,6,6])
+            self.assertEqual(study['step07']['route_sha256'], v2.digest(study['step06']))
+            self.assertEqual(study['step10']['actions_sha256'], v2.digest(study['step09']))
+            self.assertEqual(report['scenarios']['INVALID']['feature_study']['step06']['decision'], 'WAIT')
+
+            with HTTPServer(('127.0.0.1', 0), app.handler(root/'archive', model_receipt=report)) as server:
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                client = HTTPConnection('127.0.0.1', server.server_port, timeout=20)
+                try:
+                    client.request('GET', '/api/status')
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    summary = json.loads(response.read())['core_models']
+                    self.assertEqual(summary, model.workbench_summary(report))
+                    client.request('GET', '/')
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn('多特征离线研究'.encode(), response.read())
+                finally:
+                    client.close()
+                    server.shutdown()
+                    thread.join()

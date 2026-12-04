@@ -254,6 +254,11 @@ def render(data):
                    'worst_net_equity', 'action', 'reason')
         html+='<h3>核心模型 · SYNTHETIC</h3><p><a href="/api/models">九周期预测与运行收据</a></p>'
         html+=w6.table(columns, [[row.get(key) for key in columns] for row in rows])
+        if studies := [(row['scenario'], row['feature_study']) for row in rows if 'feature_study' in row]:
+            study_keys = ('status', 'route', 'action', 'reason')
+            html+='<h3>多特征离线研究 · SYNTHETIC</h3>'
+            html+=w6.table(('scenario', *study_keys), [[scenario, *(study.get(k) for k in study_keys)]
+                                                       for scenario, study in studies])
     html+='<h3>数据与系统健康</h3><pre>'+cell(json.dumps({k:v for k,v in data.items() if k!='modules'},ensure_ascii=False,indent=2))+'</pre>'
     html+='<p>只绑定127.0.0.1；只读GET；无交易按钮；SOURCE_SHA验证失败时阻断计算。历史发布时间未知保持NULL。</p></section>'
     page=page.replace('</header>','</header>'+html,1)
@@ -261,7 +266,7 @@ def render(data):
 
 
 def handler(state, *, external_step10b_db=None, external_step02_db=None, external_step02_asof=None,
-            session_provider=None, receipt=None, model_receipt=None):
+            session_provider=None, receipt=None, model_receipt=None, guardian_state=None):
     parent=w6.handler(None)
     class Handler(parent):
         def do_GET(self):
@@ -276,6 +281,15 @@ def handler(state, *, external_step10b_db=None, external_step02_db=None, externa
                                  'application/json; charset=utf-8')
             if parsed.path=='/api/models' and not parsed.query and model_receipt is not None:
                 return self.send(200, json.dumps(model_receipt, ensure_ascii=False, allow_nan=False).encode(),
+                                 'application/json; charset=utf-8')
+            if parsed.path=='/api/step12' and not parsed.query and guardian_state is not None:
+                from ..step11.engine import dashboard
+                from ..step11.journal import Journal
+                try:
+                    payload = dashboard(Journal(guardian_state))
+                except (sqlite3.Error, OSError, ValueError):
+                    return self.send(503,b'GUARDIAN_JOURNAL_UNAVAILABLE')
+                return self.send(200,json.dumps(payload,ensure_ascii=False,allow_nan=False).encode(),
                                  'application/json; charset=utf-8')
             if parsed.path not in ('/','/api/status'):return self.send(404,b'NOT_FOUND')
             try:
@@ -319,13 +333,19 @@ def main(argv=None):
     parser.add_argument('--step02-asof',type=str,default=None,help='Optional decision_asof UTC timestamp for --step02-db evaluation')
     parser.add_argument('--run-offline', action='store_true', help='Run once, write a receipt, and exit')
     parser.add_argument('--run-models', action='store_true', help='Run the offline core-model scenarios and exit')
+    parser.add_argument('--feature-study', action='store_true', help='Include the synthetic multi-feature candidate')
     parser.add_argument('--model-receipt', type=Path, help='Serve a completed offline model receipt in W6')
+    parser.add_argument('--guardian-state', type=Path, help='Expose the Step11 journal read-only at /api/step12')
     parser.add_argument('--as-of', default=RunConfig.as_of, help='Timezone-qualified replay cutoff')
     parser.add_argument('--case', choices=('SHORT', 'LONG', 'NEUTRAL'), default=RunConfig.case)
     parser.add_argument('--target', default=RunConfig.target, help='Synthetic stress mark')
     args=parser.parse_args(argv)
     if sum(bool(x) for x in (args.run_offline, args.run_models, args.model_receipt))>1:
         parser.error('select one offline mode')
+    if args.feature_study and not args.run_models:
+        parser.error('--feature-study requires --run-models')
+    if args.guardian_state and (args.run_models or args.run_offline):
+        parser.error('--guardian-state requires the W6 server mode')
     if not 0<=args.port<=65535:parser.error('port outside range')
     if args.run_offline and any((args.step10b_db, args.step02_db, args.step02_asof)):
         parser.error('offline receipts use the pinned bundled archives')
@@ -338,7 +358,7 @@ def main(argv=None):
         config = RunConfig(as_of=args.as_of, case=args.case, target=args.target)
         state = args.state_root / uuid.uuid4().hex
         if args.run_models:
-            model = model_research.run(state)
+            model = model_research.run(state, include_feature_candidate=args.feature_study)
             print(json.dumps(dict(status=model['status'],
                                   receipt=str((state / model_research.RECEIPT_NAME).resolve()))), flush=True)
             return 2 if model['status']=='ERROR' else 0
@@ -366,6 +386,7 @@ def main(argv=None):
             external_step02_asof=args.step02_asof,
             receipt=receipt,
             model_receipt=model,
+            guardian_state=args.guardian_state,
         )) as server:
             print(json.dumps(dict(status='STARTED_OFFLINE',url=f'http://127.0.0.1:{server.server_port}',state=str(state.resolve()),**adapter.SAFETY)),flush=True)
             server.serve_forever()

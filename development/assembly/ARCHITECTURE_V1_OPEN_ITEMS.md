@@ -2,8 +2,8 @@
 
 | 项目 | 当前状态与缺口 |
 | --- | --- |
-| Step 11 执行网关 | `NOT_IMPLEMENTED`。依赖 Step 09 和 Step 10，当前只有依赖声明。 |
-| Step 12 审计复盘 | `NOT_IMPLEMENTED`。依赖 Step 01、10、11。当前的运行收据只记录本次离线执行。 |
+| Step 11 Windows 原生启动器与守护进程 | 已新增本地候选。由 Windows 子系统守护通过命名管道调度工作进程，专用 SQLite 记录每步证据。原机验收待完成。 |
+| Step 12 Windows 四合一指挥台 | `NOT_IMPLEMENTED`。待核对市场天气与日历、网格研究与五动作、风险与报警、系统状态与审计证据的原始合同，以及安装、升级、回滚、迁移和原机验收。 |
 | Step 03 外部来源 | 固定归档缺少可准入宏观收据，默认可选来源门禁返回 `DEGRADED`。 |
 | Step 04 市场状态 | 固定归档每轨 99 根，归档时点的结果为 `BLOCKED_BAR_GAP_DETECTED`，默认运行时点的结果为 `BLOCKED_BAR_TTL`。 |
 | Step 05 与 Step 06 | 尚无独立验证的 PIT、校准及 W8 真实发行证明。真实预测 `ABSTAIN`，真实方向 `WAIT`。 |

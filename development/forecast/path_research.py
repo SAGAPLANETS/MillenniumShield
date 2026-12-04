@@ -153,8 +153,9 @@ def _quantiles(samples, mass, key, transform=lambda value: value):
     return quantiles
 
 
-def distribution(samples, reference, blend, *, include_support=False):
-    mass = weights(samples, reference, blend)
+def distribution(samples, reference, blend, *, include_support=False, mass=None):
+    if mass is None:
+        mass = weights(samples, reference, blend)
     prob = lambda condition: min(1.0, sum(w for row, w in zip(samples, mass) if condition(row)))
     first = {label: prob(lambda row: row['first'] == label) for label in TOUCH}
     touches = {label: prob(lambda row: row[label]) for label in ('up', 'down', 'any', 'both')}
@@ -180,10 +181,12 @@ def distribution(samples, reference, blend, *, include_support=False):
     return result
 
 
-def _score(samples, held_out, blend):
+def _score(samples, held_out, blend, *, weight_at=None, include_rows=False):
     scores, reliability = [], [dict(count=0, predicted_up=0.0, observed_up=0) for _ in range(5)]
     for truth in held_out:
-        dist = distribution(samples, truth['reference'], blend)
+        reference = truth['reference']
+        mass = weight_at(reference) if weight_at is not None else None
+        dist = distribution(samples, reference, blend, mass=mass)
         p = dist['direction']['UP']
         actual_up = int(truth['direction'] == 'UP')
         bucket = reliability[min(4, int(p * 5))]
@@ -198,24 +201,49 @@ def _score(samples, held_out, blend):
             interval_coverage=float(dist['return_quantiles']['0.1'] <= truth['endpoint']
                                     <= dist['return_quantiles']['0.9']),
         ))
-    return dict(count=len(scores), **{key: fmean(v[key] for v in scores) for key in scores[0]},
-                reliability=[dict(count=r['count'], mean_predicted_up=r['predicted_up']/r['count'],
-                                  observed_up_rate=r['observed_up']/r['count'])
-                             for r in reliability if r['count']])
+    result = dict(count=len(scores), **{key: fmean(v[key] for v in scores) for key in scores[0]},
+                  reliability=[dict(count=r['count'], mean_predicted_up=r['predicted_up']/r['count'],
+                                    observed_up_rate=r['observed_up']/r['count'])
+                               for r in reliability if r['count']])
+    if include_rows:
+        result['rows'] = scores
+    return result
 
 
 def _loss(report):
     return report['direction_brier'] + report['first_touch_brier'] + report['any_touch_brier']
 
 
+def persist_vintage(ledger, issued, regime, reference, horizon, branch, dist, **evidence):
+    barrier = CONFIG['barrier']
+    start = v2.stamp(reference['closed_at']) + HOUR
+    spec = dict(instrument=ASSET, horizon=horizon, issued_at=v2.iso(issued), target_start=v2.iso(start),
+                target_end=v2.iso(start+v2.HORIZONS[horizon]), reference_price=reference['price'],
+                reference_price_basis='TRADE', model_version='SYNTHETIC_PATH_'+branch,
+                up_pct=barrier, down_pct=barrier, feature_asof=reference['closed_at'],
+                source_received_at=reference['received_at'], source_receipt_sha256=reference['receipt_sha256'],
+                model_sha256=evidence['model_sha256'], feature_sha256=regime['feature_sha256'],
+                config_sha256=evidence['config_sha256'], calibration_receipt_sha256=evidence['calibration_sha256'],
+                upstream_gate='READY', source_grade=GRADE, calibration_status=GRADE, mode=GRADE,
+                probabilities={'up_first':dist['first_touch']['UP']}, return_quantiles=dist['return_quantiles'],
+                mae_quantiles=dist['downside_quantiles'])
+    projection = v2.issue_payload(spec)
+    projection['vintage_id'] = 'S05_' + v2.digest(projection)
+    if ledger is not None:
+        v2.require(ledger.issue(spec) == projection['vintage_id'], 'PROJECTION_ID_MISMATCH')
+    payload = dict(scope='SYNTHETIC', branch=branch, horizon=horizon, v2=projection, distribution=dist,
+                   as_of=v2.iso(issued), input_sha256=regime['input_sha256'], regime_sha256=v2.digest(regime),
+                   reference=reference, **evidence)
+    return dict(payload, vintage_sha256=v2.digest(payload))
+
+
 def issue(ledger, bars, issued, regime, input_sha256):
-    """Return both full vintage cohorts; seal their V2 projections in the existing ledger."""
+    """Return both vintage cohorts, optionally persisting their frozen V2 projections."""
     v2.require(regime['scope'] == 'SYNTHETIC' and regime['status'] == 'READY'
                and regime['input_sha256'] == input_sha256 and regime['as_of'] == v2.iso(issued),
                'STEP04_INPUT_BINDING')
     reference = reference_snapshot(bars, len(bars)-1, issued)
     current = dict(reference, drift=regime['drift'], volatility=regime['volatility'])
-    start = v2.stamp(reference['closed_at']) + HOUR
     # Fix the label before all splits. A final observation cannot change the
     # barriers used to evaluate earlier held-out predictions.
     barrier = CONFIG['barrier']
@@ -232,20 +260,8 @@ def issue(ledger, bars, issued, regime, input_sha256):
         cal_hash = v2.digest(dict(calibration=cohort_sha['calibration'], scores=cal_scores))
         for branch, blend in (('A', 0.0), ('B', chosen)):
             dist = distribution(train, current, blend, include_support=True)
-            spec = dict(instrument=ASSET, horizon=name, issued_at=v2.iso(issued), target_start=v2.iso(start),
-                        target_end=v2.iso(start+duration), reference_price=reference['price'], reference_price_basis='TRADE',
-                        model_version='SYNTHETIC_PATH_'+branch, up_pct=barrier, down_pct=barrier,
-                        feature_asof=reference['closed_at'], source_received_at=reference['received_at'],
-                        source_receipt_sha256=reference['receipt_sha256'], model_sha256=model_hash,
-                        feature_sha256=regime['feature_sha256'], config_sha256=cfg_hash,
-                        calibration_receipt_sha256=cal_hash, upstream_gate='READY', source_grade=GRADE,
-                        calibration_status=GRADE, mode=GRADE, probabilities={'up_first':dist['first_touch']['UP']},
-                        return_quantiles=dist['return_quantiles'], mae_quantiles=dist['downside_quantiles'])
-            v2_id = ledger.issue(spec)
-            payload = dict(scope='SYNTHETIC', branch=branch, horizon=name, v2=ledger.forecast(v2_id),
-                           distribution=dist, blend=blend, config_sha256=cfg_hash, model_sha256=model_hash,
-                           as_of=v2.iso(issued), input_sha256=input_sha256, regime_sha256=v2.digest(regime),
-                           reference=reference, cohort_sha256=cohort_sha, calibration_sha256=cal_hash,
-                           calibration_scores=cal_scores, oos=_score(train, oos, blend))
-            by_branch[branch].append(dict(payload, vintage_sha256=v2.digest(payload)))
+            by_branch[branch].append(persist_vintage(
+                ledger, issued, regime, reference, name, branch, dist, blend=blend,
+                config_sha256=cfg_hash, model_sha256=model_hash, cohort_sha256=cohort_sha,
+                calibration_sha256=cal_hash, calibration_scores=cal_scores, oos=_score(train, oos, blend)))
     return by_branch, all_samples

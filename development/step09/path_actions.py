@@ -1,7 +1,7 @@
 """Compare five existing-grid scenarios on the Step08 price paths."""
 from . import sandbox
 from ..forecast import step05_offline as v2
-from ..step08.path_equity import POLICY, costs
+from ..step08.path_equity import POLICY, _risk
 
 
 def compare(scenario, grid, equity, route):
@@ -9,9 +9,11 @@ def compare(scenario, grid, equity, route):
                and grid['route_sha256'] == v2.digest(route)
                and equity['inventory_sha256'] == scenario.ledger_sha256, 'ACTION_CHAIN_MISMATCH')
     paths = {}
-    for label, marks in grid['stress_paths'].items():
+    for label, path in equity['existing_paths'].items():
         results = {action: [] for action in sandbox.ACTIONS}
-        for i, price in enumerate(marks):
+        funding = dict.fromkeys(sandbox.ACTIONS, 0.0)
+        for point in path['points']:
+            price = point['price']
             comparison = sandbox.simulate_five_actions(
                 ledger_raw=scenario.ledger_raw, ledger_sha256=scenario.ledger_sha256,
                 contract_spec=scenario.item['contract_spec'], target_mark=str(price),
@@ -21,12 +23,17 @@ def compare(scenario, grid, equity, route):
                 quantity = item.get('open_contracts')
                 notional = (float(quantity)*float(scenario.item['contract_spec']['ct_val'])*price
                             if quantity is not None else None)
-                net = None if amount is None else float(amount) - costs(notional, i)['funding_reserve']
+                if point['funding_tick'] and notional is not None:
+                    funding[action] += notional * POLICY['funding_per_8h']
+                net = None if amount is None else float(amount) - funding[action]
                 if action == 'CONTINUE':
-                    expected = equity['existing_paths'][label]['points'][i]['net_equity']
+                    expected = point['net_equity']
                     v2.require(abs(expected-net)<1e-7, 'ACTION_EQUITY_CONTINUITY')
-                results[action].append(dict(price=price, net_equity=net, status=item['status'],
-                                            executable=False))
+                risk = _risk(net, notional) if net is not None and notional is not None else {}
+                results[action].append(dict(at=point['at'], price=price, net_equity=net, status=item['status'],
+                                            open_contracts=str(quantity) if quantity is not None else None,
+                                            funding_reserve=funding[action], reason=item.get('reason'),
+                                            stop_adds=item.get('stop_adds', False), executable=False, **risk))
         paths[label] = results
     floors = {}
     for action in sandbox.ACTIONS:
@@ -36,7 +43,9 @@ def compare(scenario, grid, equity, route):
                 {('SHORT', 'LONG_GRID'), ('LONG', 'SHORT_GRID')})
     risk = any(row['maintenance_crossed'] for row in equity['existing_paths'].values())
     if risk:
-        action = max((a for a in ('REDUCE', 'EXIT_NOW') if floors[a] is not None), key=floors.get)
+        reduce_safe = floors['REDUCE'] is not None and all(
+            not point['maintenance_crossed'] for path in paths.values() for point in path['REDUCE'])
+        action = 'REDUCE' if reduce_safe and floors['REDUCE'] > floors['EXIT_NOW'] else 'EXIT_NOW'
         reason = 'STRESS_MAINTENANCE_BREACH'
     elif opposing:
         action = 'REDUCE' if floors['REDUCE'] is not None and floors['REDUCE'] > floors['CONTINUE'] else 'STOP_ADD'

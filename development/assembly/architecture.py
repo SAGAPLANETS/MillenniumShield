@@ -81,7 +81,8 @@ STEPS = (
          'assembly.historical_regime', 'assembly.win01_recovery'), 'regime',
          requires_historical_inputs=True),
     Step('05', 'forecast', ('04',),
-         ('forecast.step05_offline', 'forecast.path_research', 'w8.live.review_trust', 'w6.evidence_adapter'),
+         ('forecast.step05_offline', 'forecast.path_research', 'forecast.feature_study',
+          'w8.live.review_trust', 'w6.evidence_adapter'),
          'forecast_admission', 'scenario_forecast'),
     Step('06', 'direction', ('05',), ('step06.router', 'step06.path_router'), 'direction', 'scenario_direction', ('05',)),
     Step('07', 'survival', ('06',), ('step07.survival', 'step07.path_grid'),
@@ -94,6 +95,6 @@ STEPS = (
          ('step10.sentinel', 'step10.ws_connector', 'assembly.market_observation',
           's1.runtime', 'w6.evidence_adapter', 'w6.workbench'),
          'observations', 'scenario_sentinel', ('07', '09')),
-    Step('11', 'execution_gateway', ('09', '10'), ()),
-    Step('12', 'audit_and_review', ('01', '10', '11'), ()),
+    Step('11', 'windows_native_guardian', ('09', '10'), ('step11.worker', 'step11.engine', 'step11.journal')),
+    Step('12', 'windows_command_center', ('01', '10', '11'), ()),
 )
