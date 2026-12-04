@@ -14,12 +14,13 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 if __package__:
-    from . import release_binding, rest_backoff, rest_clock, rest_candidate_tracks as tracks, rest_time_engine
+    from . import release_binding, rest_backoff, rest_clock, rest_candidate_tracks as tracks, rest_http_client, rest_time_engine
 else:
     import release_binding
     import rest_backoff
     import rest_clock
     import rest_candidate_tracks as tracks
+    import rest_http_client
     import rest_time_engine
 
 
@@ -109,13 +110,12 @@ def dependencies():
         require(digest(REPO/pin['path'])==pin['sha256'], 'FROZEN_FILE_CHANGED:'+pin['path'])
     search_path = sys.path.copy()
     try:
-        sys.path[:0] = [str(REPO), str(CONTINUITY), str(P0)]
+        sys.path[:0] = [str(REPO), str(CONTINUITY)]
         # Legacy helpers set their own project path on import. Bind the frozen
         # adapter to this worktree first and restore the search path afterwards.
         from development.regime import step04_adapter
         require(Path(step04_adapter.__file__).resolve().is_relative_to(REPO), 'TRIAL_ADAPTER_OUTSIDE_WORKTREE')
         import step02_process as scope
-        from run_public_rest_once import read_http
     finally:
         sys.path[:] = search_path
     require(scope.crypto is step04_adapter.crypto, 'TRIAL_WRONG_CRYPTO_ADAPTER')
@@ -123,7 +123,7 @@ def dependencies():
             'FROZEN_SOURCE_SCOPE_CHANGED')
     # Retain the original managed-runtime, proxy and authorization-label checks.
     scope.crypto.PublicTransport(PROFILE.approval)
-    return scope, read_http
+    return scope, rest_http_client.read_http
 
 
 def request_path(scope, kind, instrument, bar, cursor, role, *, expanded=False, sustained=False):
@@ -171,8 +171,17 @@ def worker(sequence):
         clock = rest_clock.capture()
         save(directory/'sent.json', dict(request_id=request['request_id'], at=clock['utc'], clock=clock))
 
-    status, date, error = None, None, None
+    status, date, retry_after, error = None, None, None, None
     http_started = None
+    auth_token = rest_http_client.HttpAuthorizationToken(
+        grant_id=LIVE.id,
+        run_id=permit['run_id'],
+        sequence=sequence,
+        target=target,
+        host=HOST,
+        slot_claimed=True,
+        approval_record=request.get('approval_record'),
+    )
     with (directory/'response.bin').open('xb', buffering=0) as body:
         try:
             http_started = rest_clock.capture()
@@ -180,11 +189,13 @@ def worker(sequence):
             require(state['collector']==os.getppid() and state['closed_reason'] is None, 'LIVE_COLLECTOR_OWNER_MISMATCH')
             require(not (RUN/'stop.requested').is_file(), 'OPERATOR_STOP')
             require(LIVE.window(http_started,state['anchor'])>=REQUEST_WALL_SECONDS, 'DURATION_LIMIT_BEFORE_REQUEST')
-            status, date, error = read_http(target, body.write, mark_sent)
+            result = read_http(target, body.write, mark_sent, host=HOST, cap=scope.crypto.CAP, auth_token=auth_token)
+            status, date, retry_after, error = result.status, result.http_date, result.retry_after, result.error
         except (OSError, http.client.HTTPException) as exc:
             error = type(exc).__name__
         observed_clock = rest_clock.capture()
-    save(directory/'wire.json', dict(http_status=status, http_date=date, transport_error=error,
+    save(directory/'wire.json', dict(http_status=status, http_date=date, http_retry_after=retry_after,
+                                    transport_error=error,
                                     received_at=observed_clock['utc'], observed_clock=observed_clock,
                                     started_clock=started_clock, http_started_clock=http_started))
     return 0
