@@ -1,0 +1,253 @@
+"""Offline Step10 contract checks. All generated market inputs are test fixtures."""
+
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from . import rest_alert_monitor as alerts
+
+
+ASSET = 'BTC-USDT-SWAP'
+RUN_ID = 'a' * 32
+END = datetime(2026, 12, 2, 4, 35, tzinfo=timezone.utc)
+
+
+def evaluate(close='99', high='100', low='99', *, end=END, delay=10, gap=False,
+             bar_errors=(), ticker=True):
+    bars = [dict(event_time=alerts.crypto.iso(end - n * alerts.MINUTE), close=close if n == 0 else '100',
+                 high=high, low=low) for n in range(6) if not (gap and n == 2)]
+    ticker_rows = [dict(price=close)] if ticker else []
+    return alerts.observation(bars, list(bar_errors), ticker_rows, [],
+                              end + alerts.timedelta(seconds=delay))
+
+
+class RuleTests(unittest.TestCase):
+    def test_two_exact_thresholds(self):
+        result = evaluate('99', '102', '100')
+        self.assertEqual(result['signals'], dict(SHORT_DROP=True, HIGH_VOLATILITY=True))
+        self.assertEqual(result['change_percent'], '-1.00')
+        self.assertEqual(result['range_percent'], '2.00')
+
+    def test_intrawindow_volatility_with_flat_close(self):
+        result = evaluate('100', '102', '100')
+        self.assertEqual(result['signals'], dict(SHORT_DROP=False, HIGH_VOLATILITY=True))
+
+    def test_subthreshold(self):
+        self.assertEqual(evaluate('99.01', '100.97', '99.01')['signals'],
+                         dict(SHORT_DROP=False, HIGH_VOLATILITY=False))
+
+    def test_stale_gap_and_unqualified_revisions_never_issue(self):
+        for key, options in [('stale', dict(delay=121)), ('gap', dict(gap=True)),
+                             ('bad receipt', dict(bar_errors=('RESPONSE_HASH_MISMATCH',)))]:
+            with self.subTest(key):
+                result = evaluate(**options)
+                self.assertIsNone(result['signals'])
+                self.assertEqual(result['window'], 'UNAVAILABLE')
+        self.assertEqual(evaluate(delay=121)['candles'], 'BLIND')
+
+    def test_ticker_missing_does_not_block_qualified_candles(self):
+        result = evaluate(ticker=False)
+        self.assertEqual((result['ticker'], result['candles']), ('BLIND', 'FRESH'))
+        self.assertTrue(result['signals']['SHORT_DROP'])
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.received = END + alerts.timedelta(seconds=5)
+        self.started = alerts.crypto.iso(END + alerts.timedelta(seconds=1))
+        self.attempt = self.root / 'requests' / '001'
+        self.attempt.mkdir(parents=True)
+        self.approval = f'LIVE:{RUN_ID}:001'
+        self.target = alerts.tracks.minute_target(ASSET)
+        self.meta = dict(ingest_role='DIRECT', approval_record=self.approval, kind='BARS',
+                         path=self.target, host=alerts.live.HOST,
+                         method='GET', bounded_body_complete=True, error=None, http_date='test date',
+                         started_at=self.started)
+        self.capture = object.__new__(alerts.Capture)
+        self.capture.path = self.root
+        self.capture.run_id = RUN_ID
+        self.capture.start, self.capture.end = END - alerts.MINUTE, END + alerts.MINUTE
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            CREATE TABLE raw_payloads (id INTEGER, source, http_status, source_type, system_received_at,
+                                       request_json, sha256, body);
+            CREATE TABLE market_bars (id INTEGER, raw_id INTEGER, source_type, event_time, system_received_at,
+                first_published_at, exchange, instrument, interval, price_basis, open_at, close_at,
+                open, high, low, close, volume, closed, revision, record_key);
+        """)
+        self.body = alerts.encoded(dict(code='0', data=[
+            [str(alerts.crypto.millis(END - alerts.MINUTE)), '100', '101', '99', '99', '3', '4', '5', '1']
+        ])).encode()
+        self.digest = alerts.sha256(self.body).hexdigest()
+        self.proof = dict(run_id=RUN_ID, approval_record=self.approval, request_id=f'{RUN_ID}/001',
+                          sequence=1, target=self.target, host=alerts.live.HOST, method='GET', kind='BARS',
+                          instrument=ASSET, http_status=200, send_confirmed=True, okx_code='0',
+                          transport_error=None, wire_transport_error=None, ingest_role='DIRECT',
+                          http_date=self.meta['http_date'], started_at=self.started, received_at=self.received.isoformat(),
+                          request_clock=dict(utc=self.started), observed_clock=dict(utc=self.received.isoformat()),
+                          clock_evidence=dict(error=None, errors=[], utc_offset_correction_applied=False),
+                          bytes_received=len(self.body), raw_sha256=self.digest)
+        self.save_proof()
+        (self.attempt / 'response.bin').write_bytes(self.body)
+        self.db.execute('INSERT INTO raw_payloads VALUES(?,?,?,?,?,?,?,?)',
+                        (1, 'OKX', 200, alerts.crypto.REAL, alerts.crypto.iso(self.received),
+                         alerts.encoded(self.meta), self.digest, self.body))
+        _, event, fields = alerts.tracks.decode_minute(alerts.crypto, self.body, self.received, ASSET)[0]
+        row = dict(id=1, raw_id=1, source_type=alerts.crypto.REAL, event_time=event,
+                   system_received_at=alerts.crypto.iso(self.received), first_published_at=None,
+                   revision=1, record_key=f'OKX|{ASSET}|BARS|1m|{event}', **fields)
+        self.db.execute(f'INSERT INTO market_bars ({",".join(row)}) VALUES ({",".join("?" for _ in row)})',
+                        tuple(row.values()))
+
+    def save_proof(self):
+        (self.attempt / 'receipt.json').write_text(alerts.encoded(self.proof), encoding='utf-8')
+
+    def verify(self):
+        row = self.db.execute('SELECT * FROM market_bars').fetchone()
+        return self.capture.verify(self.db, 'market_bars', row, ASSET, 'BARS', self.received)
+
+    def test_verified_bytes_bind_normalized_fields(self):
+        self.assertEqual(self.verify()['raw_sha256'], self.digest)
+        self.db.execute("UPDATE market_bars SET close='98'")
+        with self.assertRaisesRegex(ValueError, 'NORMALIZED_FIELDS_MISMATCH'):
+            self.verify()
+
+    def test_tampered_raw_artifact_rejected(self):
+        (self.attempt / 'response.bin').write_bytes(self.body + b' ')
+        with self.assertRaisesRegex(ValueError, 'RESPONSE_HASH_MISMATCH'):
+            self.verify()
+
+    def test_clock_failure_or_future_observation_rejected(self):
+        self.proof['clock_evidence']['error'] = 'WALL_MONOTONIC_DIVERGENCE'
+        self.save_proof()
+        with self.assertRaisesRegex(ValueError, 'REQUEST_PROOF_UNQUALIFIED'):
+            self.verify()
+        self.db.execute('UPDATE market_bars SET event_time=?',
+                        (alerts.crypto.iso(self.received + alerts.MINUTE),))
+        with self.assertRaisesRegex(ValueError, 'EVENT_RECEIPT_TIME_UNQUALIFIED'):
+            self.verify()
+
+    def test_wrong_run_and_backfill_rejected(self):
+        self.proof['run_id'] = 'b' * 32
+        self.save_proof()
+        with self.assertRaisesRegex(ValueError, 'REQUEST_PROOF_UNQUALIFIED'):
+            self.verify()
+        self.meta['ingest_role'] = alerts.tracks.MINUTE_HISTORY_ROLE
+        self.db.execute('UPDATE raw_payloads SET request_json=?', (alerts.encoded(self.meta),))
+        with self.assertRaisesRegex(ValueError, 'NOT_DIRECT_MINUTE'):
+            self.verify()
+
+
+class JournalTests(unittest.TestCase):
+    def record(self, journal, offset=0, **options):
+        instant = END + offset * alerts.MINUTE
+        journal.record(RUN_ID, ASSET, evaluate(end=instant, **options), instant)
+
+    def events(self, journal):
+        return [json.loads(row['payload']) for row in journal.db.execute('SELECT payload FROM alerts ORDER BY rowid')]
+
+    def test_dedup_across_restart_and_rearm_on_qualified_new_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'alerts.sqlite'
+            journal = alerts.Journal(path)
+            with closing(journal.db):
+                self.record(journal)
+                self.record(journal)
+                self.assertEqual(len(self.events(journal)), 1)
+            journal = alerts.Journal(path)
+            with closing(journal.db):
+                self.record(journal, 1)
+                self.record(journal, 2, gap=True)
+                self.record(journal, 3)
+                self.assertEqual(len(self.events(journal)), 1)
+                self.record(journal, 4, close='100')
+                self.record(journal, 5)
+                self.assertEqual(len(self.events(journal)), 2)
+
+    def test_outage_and_restoration_separate_from_market_alert(self):
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db):
+            health = alerts.FeedHealth()
+            assets = alerts.live.ASSETS
+            fresh = {asset: evaluate() for asset in assets}
+            blind = {asset: evaluate(delay=121, ticker=False) for asset in assets}
+            self.assertEqual(health.poll(journal, RUN_ID, fresh, END), 'MONITORING')
+            self.assertEqual(health.poll(journal, RUN_ID, blind, END + alerts.MINUTE), 'DATA_OUTAGE')
+            self.assertEqual(health.poll(journal, RUN_ID, blind, END + 2 * alerts.MINUTE), 'DATA_OUTAGE')
+            self.assertIn('行情数据中断', alerts.message(self.events(journal)[0]))
+            self.assertEqual(len(self.events(journal)[0]['input']['unavailable']), 4)
+            self.record(journal, 2)
+            self.assertEqual(health.poll(journal, RUN_ID, fresh, END + 3 * alerts.MINUTE), 'MONITORING')
+            self.assertEqual([item['kind'] for item in self.events(journal)],
+                             ['DATA_BLIND', 'MARKET_ALERT', 'DATA_RECOVERED'])
+
+    def test_startup_without_capture_or_qualified_data_never_queues_an_alert(self):
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db):
+            health = alerts.FeedHealth()
+            blind = {asset: evaluate(delay=121, ticker=False) for asset in alerts.live.ASSETS}
+            self.assertEqual(health.poll(journal, None, blind, END), 'WAITING_FOR_CAPTURE')
+            self.assertEqual(health.poll(journal, None, blind, END + 3 * alerts.MINUTE), 'WAITING_FOR_CAPTURE')
+            self.assertEqual(health.poll(journal, RUN_ID, blind, END + 4 * alerts.MINUTE),
+                             'WAITING_FOR_QUALIFIED_DATA')
+            partial = {ASSET: evaluate(ticker=False), alerts.live.ASSETS[0]: blind[alerts.live.ASSETS[0]]}
+            self.assertEqual(health.poll(journal, RUN_ID, partial, END + 5 * alerts.MINUTE), 'MONITORING')
+            self.assertEqual(self.events(journal), [])
+
+    def test_expected_end_is_quiet_but_unexpected_loss_alerts_once(self):
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db):
+            fresh = {asset: evaluate() for asset in alerts.live.ASSETS}
+            blind = {asset: evaluate(delay=121, ticker=False) for asset in alerts.live.ASSETS}
+            health = alerts.FeedHealth()
+            health.poll(journal, RUN_ID, fresh, END)
+            with patch.object(alerts, 'expected_end', return_value=True):
+                self.assertEqual(health.poll(journal, None, blind, END + alerts.MINUTE), 'WAITING_FOR_CAPTURE')
+                self.assertEqual(self.events(journal), [])
+            health.poll(journal, RUN_ID, fresh, END + 2 * alerts.MINUTE)
+            with patch.object(alerts, 'expected_end', return_value=False):
+                health.poll(journal, None, blind, END + 3 * alerts.MINUTE)
+                health.poll(journal, None, blind, END + 4 * alerts.MINUTE)
+                self.assertEqual([item['kind'] for item in self.events(journal)], ['DATA_BLIND'])
+
+    def test_previous_pending_notifications_are_preserved_without_replay(self):
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db), patch.object(alerts.subprocess, 'Popen') as launch:
+            self.record(journal)
+            dispatcher = alerts.Notifications(journal)
+            dispatcher.poll()
+            self.assertEqual(journal.db.execute('SELECT delivery FROM alerts').fetchone()[0], 'SUPERSEDED')
+            launch.assert_not_called()
+
+    def test_dispatch_receipt_and_interrupted_attempt(self):
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db), patch.object(alerts, 'now', return_value=END), \
+                patch.object(alerts.subprocess, 'Popen') as launch:
+            launch.return_value.poll.return_value = 0
+            dispatcher = alerts.Notifications(journal)
+            self.record(journal)
+            dispatcher.poll()
+            self.assertEqual(journal.db.execute('SELECT delivery FROM alerts').fetchone()[0], 'ATTEMPT_STARTED')
+            dispatcher.poll()
+            self.assertEqual(journal.db.execute('SELECT delivery FROM alerts').fetchone()[0], 'ACKNOWLEDGED')
+            self.record(journal, 1, close='100')
+            self.record(journal, 2)
+            dispatcher.poll()
+            alerts.Notifications(journal)
+            self.assertEqual(journal.db.execute('SELECT delivery FROM alerts ORDER BY rowid DESC').fetchone()[0],
+                             'DELIVERY_UNKNOWN')
+            self.assertEqual(launch.call_count, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
