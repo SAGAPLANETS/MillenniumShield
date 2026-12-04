@@ -388,6 +388,24 @@ class TrialTransport:
             if clock_evidence['error'] is not None:
                 wire['transport_error'] = clock_evidence['error']
                 self.stop_reason = 'TIME_CHAIN_UNSAFE:'+clock_evidence['error']
+            elif sustained and self.epoch_monitor is not None:
+                from . import rest_live_permit as permits
+                epoch_res = self.epoch_monitor.step(
+                    boot_session_id=permits.boot_session_id(),
+                    utc_now=datetime.fromisoformat(collected['utc']),
+                    mono_ns=collected['monotonic_after_ns'],
+                    request_started_utc=datetime.fromisoformat(request_clock['utc']),
+                    request_started_mono_ns=request_clock['monotonic_before_ns'],
+                )
+                if not epoch_res.get('ok'):
+                    reason_code = epoch_res.get('reason') or 'CLOCK_EPOCH_UNSAFE'
+                    if hasattr(self.ledger, 'quarantine_clock_epoch'):
+                        try:
+                            self.ledger.quarantine_clock_epoch(reason_code)
+                        except (ValueError, OSError, sqlite3.Error):
+                            pass
+                    wire['transport_error'] = reason_code
+                    self.stop_reason = 'TIME_CHAIN_UNSAFE:' + reason_code
         raw_path = directory/'response.bin'
         if not raw_path.is_file():
             raw_path.touch(exist_ok=False)

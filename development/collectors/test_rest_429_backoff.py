@@ -2,8 +2,10 @@
 
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
@@ -123,6 +125,81 @@ class RateLimitBackoffTests(unittest.TestCase):
             self.assertGreaterEqual(len(heartbeats), 1)
             # Revocation caught in <= 2s, never slept full 30s
             self.assertLess(fake_clock[0], 5.0)
+
+    def test_trial_transport_mock_http_429_consumes_real_slots_and_shares_cooldown(self):
+        from types import SimpleNamespace
+        from development.collectors import crypto_collector as crypto
+
+        with ExitStack() as stack:
+            root = Path(stack.enter_context(TemporaryDirectory()))
+            stack.enter_context(patch.multiple(permits, ROOT=root, GRANTS=root / 'grants', RUNS=root / 'captures', FEEDS=root / 'feeds'))
+            stack.enter_context(patch.object(permits, 'ordinary_desktop'))
+            grant = permits.issue('TEST-429-TRANS', 1440, 20, probe_policy='per-track', run_scope='sustained')
+            ledger = permits.Ledger(grant['grant_id'], create=True)
+            ledger.register('supervisor', 100)
+            ledger.register('collector', 101, parent=100)
+
+            scope = SimpleNamespace(crypto=crypto)
+            (ledger.run / 'requests').mkdir(exist_ok=True)
+            profile = rest_trial.TrialProfile('LIVE-' + ledger.id, 86400, 20)
+            with patch.object(rest_trial, 'RUN', ledger.run), patch.object(rest_trial, 'PROFILE', profile):
+                transport = rest_trial.TrialTransport(scope, time.monotonic() + 3600, ledger.id, ledger=ledger)
+                transport.backoff = rest_backoff.RateLimitBackoffController(base_seconds=5.0, heartbeat_interval_seconds=1.0)
+                mono_now = [100.0]
+
+                def fake_mono():
+                    return mono_now[0]
+
+                def fake_sleep(dt):
+                    mono_now[0] += dt
+
+                # Simulate worker writing 429 wire receipt first, then 200 on second call
+                responses = [
+                    (429, {'code': '50011', 'msg': 'Too Many Requests'}, '6'),
+                    (200, {'code': '0', 'data': []}, None),
+                ]
+                call_idx = [0]
+
+                def fake_subproc(cmd, **kwargs):
+                    seq = int(cmd[-2])
+                    d = ledger.run / 'requests' / f'{seq:03d}'
+                    status_code, body_doc, retry_after = responses[call_idx[0]]
+                    call_idx[0] += 1
+                    worker_started = rest_trial.rest_clock.capture()
+                    http_started = rest_trial.rest_clock.capture()
+                    sent_clk = rest_trial.rest_clock.capture()
+                    observed = rest_trial.rest_clock.capture()
+                    req = rest_trial.load(d / 'request.json')
+                    rest_trial.save(d / 'sent.json', dict(request_id=req['request_id'], at=sent_clk['utc'], clock=sent_clk))
+                    rest_trial.save(d / 'wire.json', dict(
+                        http_status=status_code,
+                        http_date=None,
+                        http_retry_after=retry_after,
+                        transport_error=None,
+                        received_at=observed['utc'],
+                        observed_clock=observed,
+                        started_clock=worker_started,
+                        http_started_clock=http_started,
+                    ))
+                    (d / 'response.bin').write_bytes(json.dumps(body_doc).encode('utf-8'))
+                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
+                with patch.object(rest_trial.subprocess, 'run', side_effect=fake_subproc), \
+                        patch.object(rest_trial.os, 'getpid', return_value=101), \
+                        patch.object(rest_trial.time, 'monotonic', side_effect=fake_mono), \
+                        patch.object(rest_trial.time, 'sleep', side_effect=fake_sleep):
+                    st1, _, _, _ = transport.get('TRADE', permits.ASSETS[0], None, None)
+                    self.assertEqual(st1, 429)
+                    # Second request on a DIFFERENT track consumes a real budget slot (#2) and succeeds
+                    st2, _, _, _ = transport.get('MARK', permits.ASSETS[1], None, None)
+                    self.assertEqual(st2, 200)
+
+                self.assertEqual(ledger.status()['spent'], 2)
+                events = [json.loads(line)['event'] for line in (ledger.run / 'run.jsonl').read_text(encoding='utf-8').splitlines()]
+                self.assertIn('HTTP_429_BACKOFF_SCHEDULED', events)
+                self.assertIn('BACKOFF_HEARTBEAT', events)
+                # Ensure market step02.sqlite was NOT updated with fake heartbeats during backoff
+                self.assertFalse((ledger.run / 'step02.sqlite').exists())
 
 
 if __name__ == '__main__':

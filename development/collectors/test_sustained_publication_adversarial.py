@@ -279,6 +279,16 @@ class SustainedPublicationAdversarialTests(unittest.TestCase):
             self.assertEqual(view2['market']['reason'], 'CLOCK_PREFLIGHT_FILE_MISSING')
             self.assertEqual(view2['market']['fast_state'], 'BLIND')
 
+            # Corrupt step04-feed.sqlite while preflight is valid -> must return safe BLOCKED/BLIND without crashing
+            p_ok, sha_ok = _write_preflight(root, ledger.id)
+            ledger.record_clock_preflight(1001, path=p_ok, expected_sha=sha_ok, instance_id='inst-1')
+            feed_dir.mkdir(parents=True, exist_ok=True)
+            (feed_dir / 'step04-feed.sqlite').write_bytes(b'NOT_A_SQLITE_DATABASE_HEADER')
+            view3 = verified_rest_view.current_view(feed_dir, live_mode=True)
+            self.assertEqual(view3['market']['status'], 'BLOCKED')
+            self.assertIn('LIVE_FEED_UNREADABLE', view3['market']['reason'])
+            self.assertEqual(view3['market']['fast_state'], 'BLIND')
+
     def test_toctou_race_between_read_source_and_publish_commit_is_blocked(self):
         with ExitStack() as stack:
             root, ledger = self._setup_sustained(stack)
