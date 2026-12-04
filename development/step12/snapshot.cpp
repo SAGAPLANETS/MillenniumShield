@@ -270,6 +270,41 @@ ReadResult decode_sealed_rest(const JsonObject& root) {
     auto& r=out.panels[2];
     line(r,L"持仓权益",text(risk,L"equity_status"));
     line(r,L"Step10 告警",text(risk,L"alerts_status"));
+    if(risk.HasKey(L"per_asset_health")&&field(risk,L"per_asset_health").ValueType()==JsonValueType::Object) {
+        const auto pah=risk.GetNamedObject(L"per_asset_health");
+        for(auto entry:pah) {
+            const auto val=entry.Value().ValueType()==JsonValueType::String?std::wstring(entry.Value().GetString()):std::wstring(missing);
+            line(r,(L"单资产 "+std::wstring(entry.Key())).c_str(),val);
+        }
+    }
+    if(risk.HasKey(L"active_alerts")&&field(risk,L"active_alerts").ValueType()==JsonValueType::Array) {
+        const auto arr=risk.GetNamedArray(L"active_alerts");
+        if(arr.Size()==0) {
+            line(r,L"当前有效告警",L"无当前有效告警");
+        } else {
+            line(r,L"当前有效告警",std::to_wstring(arr.Size())+L" 条");
+            for(auto elem:arr) {
+                if(elem.ValueType()!=JsonValueType::Object) continue;
+                const auto aobj=elem.GetObject();
+                const auto summary=text(aobj,L"instrument")+L" · "+text(aobj,L"condition")+L" · "+
+                                   text(aobj,L"observed_at")+L" · "+text(aobj,L"source")+L" ["+text(aobj,L"validity")+L"]";
+                line(r,L"  [CURRENT]",summary);
+            }
+        }
+    }
+    if(risk.HasKey(L"historical_alerts")&&field(risk,L"historical_alerts").ValueType()==JsonValueType::Array) {
+        const auto harr=risk.GetNamedArray(L"historical_alerts");
+        if(harr.Size()>0) {
+            line(r,L"历史告警（非当前有效）",std::to_wstring(harr.Size())+L" 条");
+            for(auto elem:harr) {
+                if(elem.ValueType()!=JsonValueType::Object) continue;
+                const auto hobj=elem.GetObject();
+                const auto summary=text(hobj,L"instrument")+L" · "+text(hobj,L"condition")+L" · "+
+                                   text(hobj,L"observed_at")+L" · "+text(hobj,L"source")+L" ["+text(hobj,L"validity")+L"]";
+                line(r,L"  [HISTORICAL]",summary);
+            }
+        }
+    }
     line(r,L"交易许可",text(root,L"FORMAL_TRADE_PERMISSION"));
     auto& a=out.panels[3];
     line(a,L"数据来源",text(audit,L"source_label"));

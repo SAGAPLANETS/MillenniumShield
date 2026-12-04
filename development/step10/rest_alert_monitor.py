@@ -421,6 +421,127 @@ class Notifications:
             self.child = None
 
 
+def summarize_asset_health(fast_health, *, live_gate_ok=True):
+    """Collapse fast-track states into per-asset FRESH/DEGRADED/BLIND health."""
+    tracks = (fast_health or {}).get('tracks') or {}
+    out = {}
+    for asset in live.ASSETS:
+        if not live_gate_ok:
+            out[asset] = 'BLIND'
+            continue
+        states = [((tracks.get(f'{asset}|{kind}') or {}).get('state') or 'BLIND') for kind in ('TRADE', 'MARK', 'OI')]
+        if all(s == 'FRESH' for s in states):
+            out[asset] = 'FRESH'
+        elif any(s == 'FRESH' for s in states):
+            out[asset] = 'DEGRADED'
+        else:
+            out[asset] = 'BLIND'
+    return out
+
+
+def read_alert_summary(
+    run_id,
+    cutoff,
+    *,
+    journal_path=None,
+    live_gate_ok=True,
+    fast_health=None,
+    max_history=5,
+    alert_ttl_seconds=900,
+):
+    """Read Step10 journal read-only for Step12, strictly separating active vs historical alerts."""
+    jpath = Path(journal_path) if journal_path is not None else (OUT / 'live-alerts.sqlite')
+    asset_health = summarize_asset_health(fast_health, live_gate_ok=live_gate_ok)
+    checked_at = crypto.iso(cutoff)
+    base = dict(
+        alerts_status='BLOCKED_NO_CURRENT_ALERTS' if not live_gate_ok else 'NO_ALERT_JOURNAL',
+        active_alerts=[],
+        historical_alerts=[],
+        per_asset_health=asset_health,
+        alert_source='OKX_PUBLIC_REST',
+        checked_at=checked_at,
+    )
+    if not jpath.is_file() or jpath.is_symlink() or jpath.is_junction():
+        return base
+    try:
+        with closing(sqlite3.connect(jpath.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA query_only=ON')
+            ep_rows = db.execute('SELECT run_id, asset, condition, active FROM episodes').fetchall()
+            active_eps = {(r['run_id'], r['asset'], r['condition']): bool(r['active']) for r in ep_rows}
+            alert_rows = db.execute(
+                'SELECT id, created_at, payload, delivery FROM alerts ORDER BY created_at DESC LIMIT ?',
+                (max(20, max_history * 4),),
+            ).fetchall()
+    except (sqlite3.Error, OSError, ValueError):
+        return dict(base, alerts_status='JOURNAL_UNREADABLE')
+
+    active_alerts = []
+    historical_alerts = []
+    seen_active = set()
+    for row in alert_rows:
+        try:
+            payload = json.loads(row['payload'])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        p_run = payload.get('run_id')
+        inst = payload.get('instrument')
+        cond = payload.get('condition')
+        kind = payload.get('kind')
+        obs_str = payload.get('observed_at') or row['created_at']
+        try:
+            obs_dt = live.utc(obs_str)
+            age_s = (cutoff - obs_dt).total_seconds()
+        except ValueError:
+            continue
+        is_current = (
+            bool(live_gate_ok)
+            and p_run == run_id
+            and active_eps.get((p_run, inst, cond), False)
+            and bool(payload.get('active'))
+            and (p_run, inst, cond) not in seen_active
+            and 0 <= age_s <= alert_ttl_seconds
+        )
+        item = dict(
+            id=row['id'],
+            run_id=p_run,
+            kind=kind,
+            instrument=inst,
+            condition=cond,
+            observed_at=obs_str,
+            evaluated_close_at=payload.get('evaluated_close_at'),
+            source=payload.get('source', 'OKX_PUBLIC_REST'),
+            delivery=row['delivery'],
+            validity='CURRENT_VALID' if is_current else 'HISTORICAL_NOT_CURRENT',
+        )
+        if is_current:
+            seen_active.add((p_run, inst, cond))
+            active_alerts.append(item)
+        elif len(historical_alerts) < max_history:
+            historical_alerts.append(item)
+
+    if not live_gate_ok:
+        status = 'HISTORICAL_ONLY' if historical_alerts else 'BLOCKED_NO_CURRENT_ALERTS'
+    elif any(a.get('kind') == 'DATA_BLIND' or a.get('condition') == 'REST_FEED_OUTAGE' for a in active_alerts):
+        status = 'DATA_OUTAGE'
+    elif active_alerts:
+        status = 'ALERT_ACTIVE'
+    elif historical_alerts:
+        status = 'MONITORING'
+    else:
+        status = 'MONITORING'
+    return dict(
+        alerts_status=status,
+        active_alerts=active_alerts,
+        historical_alerts=historical_alerts,
+        per_asset_health=asset_health,
+        alert_source='OKX_PUBLIC_REST',
+        checked_at=checked_at,
+    )
+
+
 def forbid_network(event, _args):
     if event.startswith('socket.'):
         raise PermissionError('STEP10_READ_ONLY_NO_NETWORK')

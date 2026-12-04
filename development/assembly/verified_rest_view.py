@@ -10,6 +10,7 @@ import sys
 
 from . import rest_analysis_feed as feed
 from ..collectors import rest_live_permit as live
+from ..step10 import rest_alert_monitor as alert_monitor
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -37,10 +38,22 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
-def format_view(analysis, audit, tracks, *, live_health=None):
+def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None):
     last_close = min((row['last_close_at'] for name,row in (analysis['features'] or {}).items()
                      if name.endswith('|1H')), default=None)
     scope = 'LIVE_REST' if live_health is not None else 'SEALED_REST'
+    if alert_summary is not None:
+        risk = dict(
+            equity_status='BLOCKED',
+            alerts_status=alert_summary['alerts_status'],
+            active_alerts=list(alert_summary['active_alerts']),
+            historical_alerts=list(alert_summary['historical_alerts']),
+            per_asset_health=dict(alert_summary['per_asset_health']),
+            alert_source=alert_summary['alert_source'],
+            alert_checked_at=alert_summary['checked_at'],
+        )
+    else:
+        risk = dict(equity_status='BLOCKED', alerts_status='NOT_RUN')
     return dict(schema='MILLENNIUMSHIELD_STEP12_READ_ONLY_V1', scope=scope, **SAFETY,
                 market=dict(status=analysis['gate_status'], as_of=analysis['asof_time'], tracks=tracks,
                             macro_status=(analysis.get('macro') or {}).get('status'),
@@ -52,7 +65,7 @@ def format_view(analysis, audit, tracks, *, live_health=None):
                             blind_tracks=(live_health or {}).get('blind_tracks',[]),
                             fast_reason=(live_health or {}).get('reason')),
                 grid=dict(forecast=SAFETY['STEP05_REAL_FORECAST'], route=SAFETY['STEP06_REAL_ROUTE']),
-                risk=dict(equity_status='BLOCKED', alerts_status='NOT_RUN'), audit=audit)
+                risk=risk, audit=audit)
 
 
 def capture_view(run):
@@ -165,21 +178,29 @@ def _safe_historical_meta(directory):
                 historical_gate=analysis.get('gate_status'))
 
 
-def current_view(directory, *, live_mode=False):
+def current_view(directory, *, live_mode=False, alert_journal_path=None):
     if live_mode:
         require(directory.resolve().parent==live.FEEDS.resolve(), 'LIVE_VIEW_PATH_REQUIRED')
+        now_utc = datetime.now(timezone.utc)
         try:
             ledger = live.Ledger(directory.name)
             state = ledger.status()
-            gate = ledger.live_gate_status()
+            gate = ledger.live_gate_status(now=now_utc)
         except (ValueError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
+            err_health = dict(state='BLIND', tracks={}, fresh_tracks=[], blind_tracks=[], reason=str(exc))
+            err_alerts = alert_monitor.read_alert_summary(
+                directory.name, now_utc, journal_path=alert_journal_path, live_gate_ok=False, fast_health=err_health,
+            )
             return format_view(dict(gate_status='BLOCKED', features=None, asof_time=None,
                                     reason='LIVE_STATE_UNREADABLE:'+str(exc)),
                                dict(run_id=directory.name, evidence_hash='0'*64, closed_bars=0,
                                     source_label='OKX 实时门禁异常（安全阻断）', request_slots=0),
-                               {}, live_health=dict(state='BLIND', tracks={}, fresh_tracks=[], blind_tracks=[], reason=str(exc)))
+                               {}, live_health=err_health, alert_summary=err_alerts)
         candles_only = ledger.run_scope=='candles-only'
         health = fast_health(ledger, state, gate=gate)
+        alert_summary = alert_monitor.read_alert_summary(
+            directory.name, now_utc, journal_path=alert_journal_path, live_gate_ok=gate['ok'], fast_health=health,
+        )
         if not gate['ok']:
             hist = _safe_historical_meta(directory)
             audit = dict(run_id=ledger.id, evidence_hash=ledger.grant_sha, closed_bars=0,
@@ -190,15 +211,19 @@ def current_view(directory, *, live_mode=False):
             if hist:
                 audit.update(hist)
             return format_view(dict(gate_status='BLOCKED', features=None, asof_time=None, reason=gate['reason']),
-                               audit, {}, live_health=health)
+                               audit, {}, live_health=health, alert_summary=alert_summary)
         try:
             captured = feed.latest(directory)
         except (ValueError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
+            err_health = dict(state='BLIND', tracks={}, fresh_tracks=[], blind_tracks=[], reason=str(exc))
+            err_alerts = alert_monitor.read_alert_summary(
+                directory.name, now_utc, journal_path=alert_journal_path, live_gate_ok=False, fast_health=err_health,
+            )
             return format_view(dict(gate_status='BLOCKED', features=None, asof_time=None,
                                     reason='LIVE_FEED_UNREADABLE:'+str(exc)),
                                dict(run_id=ledger.id, evidence_hash=ledger.grant_sha, closed_bars=0,
                                     source_label='OKX 实时快照异常（安全阻断）', request_slots=state['spent']),
-                               {}, live_health=dict(state='BLIND', tracks={}, fresh_tracks=[], blind_tracks=[], reason=str(exc)))
+                               {}, live_health=err_health, alert_summary=err_alerts)
         if captured is None:
             reason = state['closed_reason'] or 'WAITING_STEP04'
             return format_view(dict(gate_status='BLOCKED', features=None, asof_time=None, reason=reason),
@@ -206,9 +231,10 @@ def current_view(directory, *, live_mode=False):
                                     source_label='OKX 只读 K 线 · 等待已验证分析' if candles_only else 'OKX 实采许可 · 等待已验证分析',
                                     request_slots=state['spent'], clock_epoch=gate.get('clock_epoch'),
                                     preflight_expires_at=gate.get('preflight_expires_at')),
-                               {}, live_health=health)
+                               {}, live_health=health, alert_summary=alert_summary)
     else:
         captured = None
+        alert_summary = None
     if directory.resolve().parent!=feed.FEED_ROOT.resolve():
         if not live_mode:
             return capture_view(directory)
@@ -230,7 +256,8 @@ def current_view(directory, *, live_mode=False):
         audit['clock_epoch'] = gate.get('clock_epoch')
         audit['preflight_expires_at'] = gate.get('preflight_expires_at')
         audit['source_label'] = 'OKX 只读 K 线实采' if candles_only else 'OKX 独立授权实采'
-    return format_view(analysis,audit,tracks,live_health=health if live_mode else None)
+    return format_view(analysis,audit,tracks,live_health=health if live_mode else None,
+                       alert_summary=alert_summary if live_mode else None)
 
 
 def forbid_network(event, _):
