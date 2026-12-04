@@ -183,16 +183,18 @@
     },
     "development/assembly/market_observation.py": {
       "git_blob_sha1": "a9ae5147acc837b1c987792253bb60a87d319e57",
-      "sha256": "631b506b2c0d388b4575f92ab6184b1e5384fbd2a27bb86426aeebd93dde17c5",
-      "source_commit": "LOCAL_STEP02_04_INTEGRATION_NOT_GIT_COMMIT"
+      "sha256": "b6e871780de5e4979634659286a3ee7eb8c219513f3e75bb4bc1b72f1a6a9722",
+      "source_commit": "LOCAL_STEP02_04_INTEGRATION_NOT_GIT_COMMIT",
+      "historical_sha256": "631b506b2c0d388b4575f92ab6184b1e5384fbd2a27bb86426aeebd93dde17c5",
+      "fcr_id": "STAGE4-SEC-NET-HARDENING"
     },
     "development/assembly/test_assembly.py": {
       "git_blob_sha1": "6a99a72f83d5a51c72d732e9c2528c73a2a4eddd",
-      "sha256": "70b7ca1507569452b9e1f1cae59f903d87762330f930868501756e86ef50dd13",
+      "sha256": "1169b8a0d0e601ee7675cc9c69a423ef72ed0dfc9dd569be7c47221a9655e61c",
       "size": 43800,
       "source_commit": "LOCAL_STEP02_04_INTEGRATION_NOT_GIT_COMMIT",
       "historical_sha256": "300767a5fe5ff96fe11df58855e016c8c89952226712a67b5d2e0a8da59d787f",
-      "fcr_id": "FCR-3"
+      "fcr_id": "FCR-3+STAGE4-SEC-NET-HARDENING"
     },
     "development/assembly/verify_runtime.py": {
       "git_blob_sha1": "a2fa43ad6c5e7c8eaebcbfe85736f7df6e2af0b6",
@@ -220,20 +222,24 @@
     },
     "development/collectors/crypto_collector.py": {
       "git_blob_sha1": "461546afe3426b9383f35f88989a76cc6ea2fefa",
-      "sha256": "96e9da2ad8e9fd69c1ba73ff7f021351731241796fbd2753e7a97811d3074c4d",
+      "sha256": "d8a903b21a3ca2f03895923a6866bc4351588ef9126d469aba37ae774e76f019",
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
       "historical_sha256": "268d41200849a3654fb1aead1e579fa99b3b0663ff4c2e853660ed85d0014a29",
-      "fcr_id": "FCR-2"
+      "fcr_id": "FCR-2+STAGE4-SEC-NET-HARDENING"
     },
     "development/collectors/crypto_warmup.py": {
       "git_blob_sha1": "3f1a24cd7acb4e1a4beb45bd89492ca2b1fbb560",
-      "sha256": "ba8ac4b3692b55a412da859b795db7c405462cfed85475ea3cd3a0afd2dd5c8a",
-      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
+      "sha256": "6ac6249af6139122ab89d450c39d12346f10858c7c59ec92cca2d705eb5495fe",
+      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
+      "historical_sha256": "ba8ac4b3692b55a412da859b795db7c405462cfed85475ea3cd3a0afd2dd5c8a",
+      "fcr_id": "STAGE4-SEC-NET-HARDENING"
     },
     "development/collectors/macro_collector.py": {
       "git_blob_sha1": "74155881969664f1f2f7e0011189ce4633af2360",
-      "sha256": "5907f9bcb72d6b692e3ea6e742ae1612771b7b79653ca5cf5f43caa1f67258d6",
-      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
+      "sha256": "086d2f080f9789886ab70c68db001f4c6ecc0df0305e7f535b4af412282eaa86",
+      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
+      "historical_sha256": "5907f9bcb72d6b692e3ea6e742ae1612771b7b79653ca5cf5f43caa1f67258d6",
+      "fcr_id": "STAGE4-SEC-NET-HARDENING"
     },
     "development/collectors/step03_consumer_gate.py": {
       "git_blob_sha1": "0ea3546299977e0eaa89d90acd6060e9b3594558",
@@ -500,13 +506,17 @@
     },
     "development/step10/ws_connector.py": {
       "git_blob_sha1": "672a76acb65b24fb5249cda9b5a1909a2e20be2e",
-      "sha256": "e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2",
-      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
+      "sha256": "a439dcf983bd7be056e5b99d30b7819ea59556052a339181fa04c93f523e7046",
+      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
+      "historical_sha256": "e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2",
+      "fcr_id": "STAGE4-SEC-NET-HARDENING"
     },
     "development/step10/ws_smoke.py": {
       "git_blob_sha1": "311a3cc6b76370da620f1a311c5a075cd814c41f",
-      "sha256": "c9270ab713d46c1fb7bf241341fbd49ab7865c97e8b22bfe2dcf81870103d3b1",
-      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
+      "sha256": "155a74973ba57810000ed79da9013c976a0247cb6fad089eef1de19233e9a2df",
+      "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
+      "historical_sha256": "c9270ab713d46c1fb7bf241341fbd49ab7865c97e8b22bfe2dcf81870103d3b1",
+      "fcr_id": "STAGE4-SEC-NET-HARDENING"
     },
     "development/step10/ws_smoke_samples.json": {
       "git_blob_sha1": "0858f67b267747a018df352e6392e87d34c6b51d",

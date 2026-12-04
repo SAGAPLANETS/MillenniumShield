@@ -194,6 +194,8 @@ def exit_code(summary):
 
 async def run(db, *, seconds=60, max_connections=3, max_frames=100000, max_bytes=67108864, mode=REAL):
     """Finite budgets shared by all reconnects. One socket owns subscribe and recv."""
+    if mode == REAL:
+        raise PermissionError('DIRECT_WSS_DISABLED_REQUIRES_LIVE_PERMIT')
     if not (0<seconds<=3600 and 1<=max_connections<=10 and max_frames>0 and max_bytes>0):
         raise ValueError('RUN_BUDGET')
     sink=Sink(db,mode=mode)
@@ -279,8 +281,4 @@ if __name__=='__main__':
     p.add_argument('--seconds',type=int,default=60)
     args=p.parse_args()
     if not args.run_public_wss: p.error('Explicit --run-public-wss required; obey execution-domain rules')
-    if args.db.exists(): p.error('Use a new isolated local database')
-    db=bus.Bus(args.db);db.initialize()
-    result=asyncio.run(run(db,seconds=args.seconds))
-    print(json.dumps(result,indent=2))
-    raise SystemExit(exit_code(result))
+    raise SystemExit('DIRECT_WSS_DISABLED_REQUIRES_LIVE_PERMIT')

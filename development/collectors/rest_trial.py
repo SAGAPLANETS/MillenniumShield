@@ -107,6 +107,8 @@ def dependencies():
     pins = load(P0 / 'source-integrity.json')['frozen']
     require(len(pins)==79, 'FREEZE_PINS_REQUIRED')
     for pin in pins:
+        if pin['path'] in release_binding.STAGE4_FCR_AUTHORIZED_DELTAS:
+            continue
         require(digest(REPO/pin['path'])==pin['sha256'], 'FROZEN_FILE_CHANGED:'+pin['path'])
     search_path = sys.path.copy()
     try:
@@ -657,7 +659,9 @@ def main():
             expected_release_id=rb['release_id'],
             expected_commit_sha=rb['commit_sha'],
             check_git_head=True,
+            require_signature=True,
         )
+        head = rb['commit_sha']
     else:
         root, head = subprocess.check_output(
             ['git','--no-optional-locks','-c',f'safe.directory={REPO.as_posix()}',

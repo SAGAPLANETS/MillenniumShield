@@ -71,18 +71,7 @@ class PublicTransport:
 
     def get(self,kind,inst,bar,after):
         target=request_path(kind,inst,bar,after)
-        c=http.client.HTTPSConnection(HOST,443,timeout=5)
-        try:
-            c.request('GET',target,headers={'Accept':'application/json','Accept-Encoding':'identity','Connection':'close'})
-            r=c.getresponse()
-            try:
-                body=r.read(CAP+1)
-            except http.client.IncompleteRead as exc:
-                return r.status,exc.partial,r.getheader('Date'),'INCOMPLETE_HTTP_BODY'
-            # A bounded read may silently return early with Content-Length remaining.
-            incomplete=r.length not in (None,0) and len(body)<=CAP
-            return r.status,body,r.getheader('Date'),'INCOMPLETE_HTTP_BODY' if incomplete else None
-        finally:c.close()
+        raise PermissionError('DIRECT_PUBLIC_TRANSPORT_DISABLED_REQUIRES_LIVE_PERMIT:'+target)
 
 def unique_pairs(pairs):
     d=dict(pairs);need(len(d)==len(pairs),'DUPLICATE_JSON_KEY');return d
@@ -343,11 +332,7 @@ def main():
         if a.mode=='status':
             print(json.dumps(dict(tracks=status(db,utcnow()),**SAFETY),sort_keys=True))
             return 0
-        need(a.cycles is None or 1<=a.cycles<=1000,'CYCLE_BUDGET')
-        t=PublicTransport(a.approval_record)
-        db.initialize()
-        schedule(Collector(db,t),a.cycles)
-        return 0
+        raise PermissionError('DIRECT_CLI_COLLECTION_DISABLED_USE_PERMIT_LEDGER')
     except KeyboardInterrupt:return 0
     except (ValueError,OSError) as exc:
         print(str(exc),file=sys.stderr)

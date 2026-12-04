@@ -137,7 +137,7 @@ class AssemblyTests(unittest.TestCase):
         d=self.data()
         mo=d['modules']['market_observation']
         self.assertEqual(mo['gateway_module'],'development/step10/ws_connector.py')
-        self.assertEqual(mo['gateway_sha256'],'e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2')
+        self.assertEqual(mo['gateway_sha256'],adapter.obs.WS_CONNECTOR_SHA256)
         self.assertEqual(mo['network_requests'],0)
         self.assertFalse(mo['step04_gate_bypassed'])
         self.assertFalse(mo['step05_gate_bypassed'])

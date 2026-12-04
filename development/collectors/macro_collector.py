@@ -356,34 +356,7 @@ class PublicTransport(crypto.PublicTransport):
     """Reuse the execution/proxy gate; macro has its own fixed public GET map."""
     def get(self, key, now, release=None):
         host, path = target(key,now,release)
-        conn = http.client.HTTPSConnection(host,443,timeout=6)
-        r = None
-        body = bytearray()
-        try:
-            conn.request('GET',path,headers={'Accept-Encoding':'identity','Connection':'close',
-                                             'User-Agent':'MillenniumShield-Step03/1'})
-            r = conn.getresponse()
-            encoding = r.getheader('Content-Encoding','identity')
-            if encoding.lower()!='identity':
-                return Response(r.status,date_header=r.getheader('Date'),error='ENCODING_NOT_IDENTITY')
-            deadline = time.monotonic()+12
-            while len(body)<=CAP:
-                if time.monotonic() > deadline:
-                    return Response(r.status,bytes(body),r.getheader('Date'),'BODY_DEADLINE')
-                chunk = r.read1(min(32768,CAP+1-len(body)))
-                if not chunk:
-                    break
-                body.extend(chunk)
-            err = ('BODY_LIMIT' if len(body)>CAP else
-                   'PARTIAL_BODY' if r.length not in (None,0) else None)
-            return Response(r.status,bytes(body),r.getheader('Date'),err)
-        except http.client.IncompleteRead as exc:
-            body.extend(exc.partial[:CAP+1-len(body)])
-            return Response(r.status if r else None,bytes(body),r.getheader('Date') if r else None,'PARTIAL_BODY')
-        except (OSError,http.client.HTTPException) as exc:
-            return Response(r.status if r else None,bytes(body),r.getheader('Date') if r else None,type(exc).__name__)
-        finally:
-            conn.close()
+        raise PermissionError(f'DIRECT_MACRO_TRANSPORT_DISABLED_REQUIRES_LIVE_PERMIT:{host}{path}')
 
 
 def schedule_at(db, asof, source_type):
@@ -605,23 +578,7 @@ def main():
         if a.action=='status':
             print(json.dumps(dict(sources=status(db,crypto.utcnow()),**crypto.SAFETY),sort_keys=True))
             return 0
-        need(a.feeds and len(a.feeds)==len(set(a.feeds)) and 1<=a.cycles<=100,'BOUNDED_RUN_SCOPE')
-        t=PublicTransport(a.approval_record)
-        db.initialize()
-        c=Collector(db,t)
-        selected=sorted(a.feeds,key=lambda k:k.endswith('_actual'))
-        failed=False
-        for n in range(a.cycles):
-            if n:
-                time.sleep(900)
-            for key in selected:
-                if not c.due(key,crypto.utcnow()):
-                    print(json.dumps(dict(feed=key,status="NOT_DUE")),flush=True)
-                    continue
-                result=c.once(key)
-                print(json.dumps(result),flush=True)
-                failed |= result['error'] is not None
-        return 1 if failed else 0
+        raise PermissionError('DIRECT_MACRO_CLI_DISABLED_USE_PERMIT_LEDGER')
     except KeyboardInterrupt:
         return 130
     except (ValueError,sqlite3.Error,OSError) as exc:

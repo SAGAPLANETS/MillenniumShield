@@ -38,18 +38,7 @@ def target(kind,inst,bar,cursor):
 class Transport(c.PublicTransport):
     def get(self,kind,inst,bar,cursor):
         path=target(kind,inst,bar,cursor)
-        conn=http.client.HTTPSConnection(c.HOST,443,timeout=5)
-        try:
-            conn.request('GET',path,headers={'Accept':'application/json','Accept-Encoding':'identity'})
-            res=conn.getresponse()
-            try:
-                data=res.read(c.CAP+1)
-            except http.client.IncompleteRead as e:
-                return res.status,e.partial,res.getheader('Date'),'INCOMPLETE_HTTP_BODY'
-            error=('INCOMPLETE_HTTP_BODY' if res.length not in (None,0) else None)
-            return res.status,data,res.getheader('Date'),error
-        finally:
-            conn.close()
+        raise PermissionError('DIRECT_WARMUP_TRANSPORT_DISABLED_REQUIRES_LIVE_PERMIT:'+path)
 
 
 def decode(raw,kind,inst,bar,received,cursor):
@@ -196,17 +185,7 @@ def main():
     p.add_argument('--max-requests',type=int,required=True)
     a=p.parse_args()
     try:
-        # Prior Step 02 approval never covers the extended scope by implication.
-        t=Transport(a.history_approval_record)
-        db=bus.Bus(a.db); db.initialize()
-        fill=Backfill(db,t,limit=a.max_requests)
-        results=[]
-        for inst in c.ASSETS:
-            for kind,bar in [*(('BARS',x) for x in c.WIDTH),('OI_1H',None),('SETTLED_FUNDING',None)]:
-                row=fill.series(kind,inst,bar)
-                print(json.dumps(dict(instrument=inst,kind=kind,bar=bar,**row)),flush=True)
-                results.append(row)
-        return int(any(r['state']=='GAPPED_OR_UNPROVEN' for r in results))
+        raise PermissionError('DIRECT_WARMUP_CLI_DISABLED_USE_PERMIT_LEDGER')
     except (ValueError,OSError,sqlite3.Error) as exc:
         print(str(exc),file=sys.stderr)
         return 2

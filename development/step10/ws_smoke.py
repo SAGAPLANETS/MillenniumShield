@@ -78,40 +78,7 @@ def process(raw, report):
 
 
 async def collect(report):
-    report["phase"] = "CONNECT"
-    # One connection, exact official endpoint, no proxy/fallback, CA+hostname validation.
-    async with connect(URL, ssl=ssl.create_default_context(), proxy=None,
-                       open_timeout=12, close_timeout=5, ping_interval=None,
-                       max_size=262144) as ws:
-        report["connected_at_utc"] = stamp()
-        report["phase"] = "SUBSCRIBE"
-        await ws.send(json.dumps({"id": "Shield10B20261121",
-                                  "op": "subscribe", "args": SUBS}))
-        report["sent"] = len(SUBS)
-        report["phase"] = "CAPTURE"
-        started = time.monotonic()
-        outstanding_ping = False
-        while time.monotonic() - started < 60:
-            remaining = 60 - (time.monotonic() - started)
-            try:
-                raw = await asyncio.wait_for(ws.recv(), timeout=min(20, remaining))
-            except asyncio.TimeoutError:
-                if time.monotonic() - started >= 60:
-                    break
-                if outstanding_ping:
-                    raise TimeoutError("OKX_APPLICATION_PONG_TIMEOUT")
-                await ws.send("ping")  # OKX text heartbeat, NOT WS protocol ping
-                report["pings"] += 1
-                outstanding_ping = True
-                continue
-            if not isinstance(raw, str):
-                report["bad_frames"] += 1
-                continue
-            report["frames"] += 1
-            process(raw, report)
-            if raw == "pong":
-                outstanding_ping = False
-        report["capture_seconds"] = round(time.monotonic() - started, 3)
+    raise PermissionError('DIRECT_WSS_SMOKE_DISABLED_REQUIRES_LIVE_PERMIT')
 
 
 def main():

@@ -70,7 +70,7 @@ ROOT = HERE.parents[1]
 SAMPLES_PATH = ROOT / 'development/step10/ws_smoke_samples.json'
 SAMPLES_SHA256 = '6a3203b079774b0dabf8fd0a2412d1c31d65a1d6506bcf9de21aef3f8430bdae'
 WS_CONNECTOR_PATH = ROOT / 'development/step10/ws_connector.py'
-WS_CONNECTOR_SHA256 = 'e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2'
+WS_CONNECTOR_SHA256 = json.loads((HERE / 'source_manifest.json').read_text(encoding='utf-8'))['files']['development/step10/ws_connector.py']['sha256']
 
 PROVENANCE_CATEGORIES = (
     'LIVE_OBSERVATION',
