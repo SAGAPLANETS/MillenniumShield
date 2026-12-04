@@ -240,13 +240,19 @@ def schema_hash(c):
                       WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name""")
     return digest(json_text([list(r) for r in rows]).encode())
 
-@lru_cache(maxsize=1)
-def expected_schema_hash():
-    with sqlite3.connect(':memory:') as c:
-        for version in range(1,VERSION+1):
-            for sql in MIGRATIONS[version]:
-                c.execute(sql)
-        return schema_hash(c)
+@lru_cache(maxsize=8)
+def expected_schema_hash(target_version=None):
+    ver = VERSION if target_version is None else target_version
+    check(type(ver) is int and 1 <= ver <= VERSION, 'UNSUPPORTED_SCHEMA')
+    c = sqlite3.connect(':memory:')
+    try:
+        with c:
+            for version in range(1, ver + 1):
+                for sql in MIGRATIONS[version]:
+                    c.execute(sql)
+            return schema_hash(c)
+    finally:
+        c.close()
 
 def verify(c):
     check(state(c)==(APP_ID,VERSION),'UNSUPPORTED_SCHEMA')

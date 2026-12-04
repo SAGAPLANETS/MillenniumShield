@@ -59,7 +59,7 @@ def audit_database(db_path):
     c.row_factory=sqlite3.Row
     try:
         if hist.bus.state(c)!=(hist.bus.APP_ID,4):raise ValueError('WIN01_SCHEMA_IDENTITY')
-        if hist.bus.schema_hash(c)!=hist.bus.expected_schema_hash():raise ValueError('WIN01_SCHEMA_DRIFT')
+        if hist.bus.schema_hash(c)!=hist.bus.expected_schema_hash(4):raise ValueError('WIN01_SCHEMA_DRIFT')
         if [tuple(r) for r in c.execute('SELECT * FROM schema_migrations ORDER BY version')]!=[(i,hist.bus.migration_hash(i)) for i in range(1,5)]:raise ValueError('WIN01_MIGRATION_HASH')
         raw=[dict(r) for r in c.execute('SELECT * FROM raw_payloads ORDER BY id')]
         if len(raw)!=6:raise ValueError('WIN01_RECEIPT_COUNT')
