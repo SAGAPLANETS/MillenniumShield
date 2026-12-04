@@ -327,6 +327,45 @@ class TrialTransport:
             return received
         return self.crypto.utcnow()
 
+    def causal_metadata(self, table, record_key, track, event_time, received, persisted_now):
+        from decimal import Decimal
+        from datetime import timedelta
+        from . import rest_live_permit as permits
+        clock_epoch = 1
+        unc_sec = Decimal('0.250000')
+        q_status = 'QUALIFIED'
+        q_reason = None
+        if self.ledger is not None:
+            gate = self.ledger.live_gate_status(now=persisted_now)
+            clock_epoch = int(gate.get('clock_epoch') or 1)
+            if gate.get('uncertainty_seconds') is not None:
+                unc_sec = Decimal(str(round(float(gate['uncertainty_seconds']), 6)))
+            if not gate['ok']:
+                r = str(gate.get('reason') or 'UNQUALIFIED')
+                if 'REBOOT' in r:
+                    q_status = 'QUARANTINED_REBOOT'
+                elif 'CANCEL' in r:
+                    q_status = 'QUARANTINED_REVOKED'
+                elif 'QUARANTINED' in r or 'CLOCK' in r:
+                    q_status = 'QUARANTINED_CLOCK_JUMP'
+                else:
+                    q_status = 'UNQUALIFIED'
+                q_reason = r
+        base_dt = max(received, persisted_now)
+        eff = base_dt + timedelta(microseconds=int((unc_sec * Decimal(1_000_000)).to_integral_value()))
+        return dict(
+            track=track,
+            exchange_event_at=event_time,
+            local_received_at=self.crypto.iso(received),
+            persisted_at=self.crypto.iso(persisted_now),
+            clock_epoch=clock_epoch,
+            uncertainty_seconds=f'{unc_sec:.6f}',
+            effective_available_at=self.crypto.iso(eff),
+            qualification_status=q_status,
+            quarantine_reason=q_reason,
+            boot_session_id=permits.boot_session_id(),
+        )
+
     def get(self, kind, instrument, bar, cursor):
         left = self.remaining()
         run_scope = self.ledger.run_scope if self.ledger else None

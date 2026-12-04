@@ -116,6 +116,19 @@ class Capture:
                 and row['system_received_at'] == raw['system_received_at'], 'BUS_SOURCE_MISMATCH')
         require(self.start <= received <= min(self.end, cutoff)
                 and timedelta(0) <= received - event <= TTL, 'EVENT_RECEIPT_TIME_UNQUALIFIED')
+        has_causal = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='causal_time_records'"
+        ).fetchone()
+        if has_causal:
+            ct = db.execute(
+                'SELECT qualification_status, effective_available_at FROM causal_time_records WHERE raw_id=? AND record_key=?',
+                (row['raw_id'], index['record_key']),
+            ).fetchone()
+            if ct is not None:
+                require(
+                    ct['qualification_status'] == 'QUALIFIED' and ct['effective_available_at'] <= crypto.iso(cutoff),
+                    'CAUSAL_TIME_QUARANTINED_OR_NOT_YET_AVAILABLE',
+                )
         meta = json.loads(raw['request_json'], object_pairs_hook=crypto.unique_pairs)
         target = tracks.minute_target(asset) if bar else f'{crypto.PATH["TRADE"]}?instId={asset}'
         if bar:

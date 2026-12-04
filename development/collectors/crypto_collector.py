@@ -190,6 +190,8 @@ class Collector:
                     request=meta,http_status=status,system_received_at=iso(received),sha256=bus.digest(data),body=data)
             if not error:
                 with self.db.submit() as w:
+                    persisted_now=max(received,self.clock())
+                    causal_fn=getattr(self.transport,'causal_metadata',None)
                     for table,event,fields in rows:
                         identity='|'.join(('OKX',inst,kind,bar or '',event))
                         # Compare-and-insert under the same writer lock, using the bus API.
@@ -197,6 +199,10 @@ class Collector:
                         if latest and all(latest[k]==v for k,v in fields.items()):continue
                         w.append(table,record_key=identity,revision=latest['revision']+1 if latest else 1,
                             raw_id=rid,event_time=event,first_published_at=None,system_received_at=iso(received),**fields)
+                        if callable(causal_fn):
+                            cm=causal_fn(table,identity,f'{inst}|{kind}' if not bar else f'{inst}|{kind}|{bar}',event,received,persisted_now)
+                            if cm is not None:
+                                w.causal_time(raw_id=rid,record_key=identity,**cm)
                 return rid,received,rows,cursor,None
             if attempt==0 and (status is None or status==429 or status>=500):
                 self.sleep(2)

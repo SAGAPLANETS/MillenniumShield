@@ -121,6 +121,18 @@ def _verify_row(row, pins, inst, period, cache):
          'BLOCKED_RAW_NORMALIZED_MISMATCH')
 
 
+def _check_causal_row(reader, raw_id, record_key, at):
+    rows = reader.execute(
+        'SELECT qualification_status, effective_available_at FROM causal_time_records WHERE raw_id=? AND record_key=?',
+        (raw_id, record_key),
+    )
+    if not rows:
+        return
+    rec = rows[0]
+    need(rec['qualification_status'] == 'QUALIFIED', 'BLOCKED_CAUSAL_QUARANTINED:' + rec['qualification_status'])
+    need(rec['effective_available_at'] <= at, 'BLOCKED_CAUSAL_EFFECTIVE_AVAILABLE_AFTER_CUTOFF')
+
+
 def _series(reader, inst, period, at, decision, pins):
     scope = inst + '|BARS|' + period
     # Select the latest visible heartbeat before authenticating it. Filtering
@@ -149,6 +161,7 @@ def _series(reader, inst, period, at, decision, pins):
                 ArithmeticError, RecursionError) as exc:
             raise Blocked('BLOCKED_BAR_HEARTBEAT_EVIDENCE') from exc
         need(bus.freshness(heartbeat, at) == 'FRESH', 'BLOCKED_BAR_TRACK_HEALTH')
+        _check_causal_row(reader, heartbeat['raw_id'], heartbeat['record_key'], at)
     # A backfill may have no collector heartbeat. Its observation freshness
     # still has to satisfy this explicit bar-clock contract.
     width = crypto.WIDTH[period]
@@ -191,6 +204,7 @@ def _series(reader, inst, period, at, decision, pins):
                  'BLOCKED_BAR_REVISION')
             need(row['closed'] == 1 and close == row['close_at'] and close <= row['event_time'] <= at
                  and row['event_time'] <= row['system_received_at'], 'BLOCKED_BAR_NOT_CLOSED_OR_FUTURE')
+            _check_causal_row(reader, row['raw_id'], row['record_key'], at)
             _verify_row(row, pins, inst, period, cache)
             if (heartbeat is not None and row['event_time'] == heartbeat['last_success_at']
                     and row['system_received_at'] <= heartbeat['receipt_time']):

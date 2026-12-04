@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from functools import lru_cache
 
-VERSION = 4
+VERSION = 5
 APP_ID = 0x4D534255
 SOURCES = ('REAL_OBSERVED_UNVERIFIED','RESEARCH_IMPORT_UNVERIFIED','SYNTHETIC_REPLAY')
 TIME = ('event_time','first_published_at','system_received_at')
@@ -140,6 +140,43 @@ SCOPE.update(supplemental_observations=('provider','kind','subject','window_star
              history_coverage=('exchange','instrument','series','window_start_at','window_end_at'))
 
 
+# Stage 4 FCR-2 (V5): additive causal-time & quarantine ledger; V1–V4 DDL remains byte-for-byte frozen.
+QUALIFICATION_STATUSES = (
+    'QUALIFIED',
+    'QUARANTINED_CLOCK_JUMP',
+    'QUARANTINED_IN_FLIGHT',
+    'QUARANTINED_FUTURE_EVENT',
+    'QUARANTINED_STALE_EVENT',
+    'QUARANTINED_REVOKED',
+    'QUARANTINED_REBOOT',
+    'UNQUALIFIED',
+)
+V5 = [
+    """CREATE TABLE causal_time_records(
+        id INTEGER PRIMARY KEY,
+        raw_id INTEGER NOT NULL REFERENCES raw_payloads(id),
+        record_key TEXT NOT NULL,
+        track TEXT NOT NULL,
+        exchange_event_at TEXT NOT NULL,
+        local_received_at TEXT NOT NULL,
+        persisted_at TEXT NOT NULL,
+        clock_epoch INTEGER NOT NULL CHECK(clock_epoch>=1),
+        uncertainty_seconds TEXT NOT NULL,
+        effective_available_at TEXT NOT NULL,
+        qualification_status TEXT NOT NULL,
+        quarantine_reason TEXT,
+        boot_session_id TEXT NOT NULL,
+        UNIQUE(raw_id, record_key)
+    ) STRICT""",
+    """CREATE TRIGGER causal_time_records_no_update BEFORE UPDATE ON causal_time_records
+       BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END""",
+    """CREATE TRIGGER causal_time_records_no_delete BEFORE DELETE ON causal_time_records
+       BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END""",
+    'CREATE INDEX causal_time_track_avail ON causal_time_records(track, effective_available_at, qualification_status)',
+]
+MIGRATIONS[5]=tuple(V5)
+
+
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -165,7 +202,7 @@ def number(v):
 def local_path(path):
     """Fail closed on unknown/network mounts; no caller option to bypass admission."""
     p=Path(path).absolute()
-    check(not any(x.is_symlink() for x in (p,*p.parents)), 'SYMLINK_PATH')
+    check(not any(x.is_symlink() or x.is_junction() for x in (p,*p.parents)), 'SYMLINK_PATH')
     p=p.resolve()
     check(p.parent.is_dir(),'LOCAL_PARENT_REQUIRED')
     if sys.platform.startswith('linux'):
@@ -185,7 +222,7 @@ def local_path(path):
               'LOCAL_FILESYSTEM_NOT_VERIFIED')
     else:
         raise ValueError('LOCAL_FILESYSTEM_NOT_VERIFIED')
-    check(all(not q.is_symlink() for q in (Path(str(p)+'-wal'),Path(str(p)+'-shm'))),'SYMLINK_PATH')
+    check(all(not (q.is_symlink() or q.is_junction()) for q in (Path(str(p)+'-wal'),Path(str(p)+'-shm'))),'SYMLINK_PATH')
     return p
 
 def configure(c, timeout):
@@ -465,6 +502,69 @@ class Writer:
                   ('NOT_SENT','DELIVERY_UNVERIFIED'),'DELIVERY_NOT_VERIFIED')
         return self._insert(table,row,('record_key','revision'))
 
+    def causal_time(
+        self,
+        *,
+        raw_id,
+        record_key,
+        track,
+        exchange_event_at,
+        local_received_at,
+        persisted_at,
+        clock_epoch,
+        uncertainty_seconds,
+        effective_available_at,
+        qualification_status,
+        quarantine_reason=None,
+        boot_session_id,
+    ):
+        """Record immutable four-clock / epoch / conservative availability / quarantine metadata (V5)."""
+        check(self.active, 'TRANSACTION_CLOSED')
+        check(isinstance(record_key, str) and bool(record_key.strip()), 'RECORD_KEY')
+        check(isinstance(track, str) and bool(track.strip()), 'CAUSAL_TRACK_REQUIRED')
+        check(isinstance(boot_session_id, str) and bool(boot_session_id.strip()), 'BOOT_SESSION_REQUIRED')
+        check(type(clock_epoch) is int and clock_epoch >= 1, 'CLOCK_EPOCH_REQUIRED')
+        check(qualification_status in QUALIFICATION_STATUSES, 'QUALIFICATION_STATUS_INVALID')
+        raw = self._c.execute('SELECT * FROM raw_payloads WHERE id=?', (raw_id,)).fetchone()
+        check(raw is not None, 'RAW_REFERENCE')
+
+        ex_ev = stamp(exchange_event_at)
+        loc_rx = stamp(local_received_at)
+        pers = stamp(persisted_at)
+        eff_avail = stamp(effective_available_at)
+        check(loc_rx == raw['system_received_at'], 'CAUSAL_LOCAL_RECEIVED_MUTATION_FORBIDDEN')
+        check(pers >= loc_rx, 'CAUSAL_PERSISTED_BEFORE_RECEIVED')
+
+        unc = number(uncertainty_seconds)
+        check(unc >= 0, 'CAUSAL_NEGATIVE_UNCERTAINTY')
+        unc_micros = int((unc * Decimal(1_000_000)).to_integral_value())
+        base_dt = max(datetime.fromisoformat(loc_rx), datetime.fromisoformat(pers))
+        min_eff_dt = base_dt + timedelta(microseconds=unc_micros)
+
+        if qualification_status == 'QUALIFIED':
+            check(quarantine_reason is None, 'QUALIFIED_ROW_CANNOT_HAVE_QUARANTINE_REASON')
+            check(ex_ev <= loc_rx, 'FUTURE_EVENT_CANNOT_BE_QUALIFIED')
+            check(datetime.fromisoformat(eff_avail) >= min_eff_dt, 'EFFECTIVE_AVAILABLE_BEFORE_CONSERVATIVE_FLOOR')
+        else:
+            check(isinstance(quarantine_reason, str) and bool(quarantine_reason.strip()), 'QUARANTINE_REASON_REQUIRED')
+
+        row = dict(
+            raw_id=raw_id,
+            record_key=record_key,
+            track=track,
+            exchange_event_at=ex_ev,
+            local_received_at=loc_rx,
+            persisted_at=pers,
+            clock_epoch=clock_epoch,
+            uncertainty_seconds=uncertainty_seconds,
+            effective_available_at=eff_avail,
+            qualification_status=qualification_status,
+            quarantine_reason=quarantine_reason,
+            boot_session_id=boot_session_id,
+        )
+        return self._insert('causal_time_records', row, ('raw_id', 'record_key'))
+
+
 def as_of(conn,table,cutoff,*,closed_only=False):
     """Receipt-based visibility, never a certified historical PIT statement."""
     check(table in TABLES and (not closed_only or table=='market_bars'),'QUERY_TABLE')
@@ -474,6 +574,61 @@ def as_of(conn,table,cutoff,*,closed_only=False):
                           WHERE record_key=a.record_key AND system_received_at<=?)"""
     if closed_only:sql+=' AND closed=1'
     return conn.execute(sql+' ORDER BY record_key',(at,at))
+
+
+def as_of_causal(conn, table, cutoff, *, decision_uncertainty_seconds=0.0, closed_only=False, require_causal=False):
+    """Conservative causal-time visibility enforcing effective_available_at and quarantine exclusion (V5)."""
+    check(table in TABLES and (not closed_only or table == 'market_bars'), 'QUERY_TABLE')
+    cutoff_dt = datetime.fromisoformat(stamp(cutoff))
+    check(isinstance(decision_uncertainty_seconds, (int, float))
+          and not isinstance(decision_uncertainty_seconds, bool)
+          and decision_uncertainty_seconds >= 0.0, 'DECISION_UNCERTAINTY_INVALID')
+    unc_delta = timedelta(microseconds=int(round(float(decision_uncertainty_seconds) * 1_000_000)))
+    at = stamp((cutoff_dt - unc_delta).isoformat())
+    req_flag = 1 if require_causal else 0
+    vis_expr = (
+        "(a.system_received_at <= ? AND ("
+        "(c.id IS NOT NULL AND c.qualification_status = 'QUALIFIED' AND c.effective_available_at <= ?) "
+        "OR (? = 0 AND c.id IS NULL)"
+        "))"
+    )
+    sql = f"""
+        SELECT a.*,
+               c.exchange_event_at AS causal_exchange_event_at,
+               c.local_received_at AS causal_local_received_at,
+               c.persisted_at AS causal_persisted_at,
+               c.clock_epoch AS causal_clock_epoch,
+               c.uncertainty_seconds AS causal_uncertainty_seconds,
+               c.effective_available_at AS causal_effective_available_at,
+               c.qualification_status AS causal_qualification_status,
+               c.quarantine_reason AS causal_quarantine_reason,
+               c.boot_session_id AS causal_boot_session_id
+        FROM {table} AS a
+        LEFT JOIN causal_time_records AS c ON c.raw_id = a.raw_id AND c.record_key = a.record_key
+        WHERE {vis_expr}
+          AND a.revision = (
+              SELECT MAX(a2.revision)
+              FROM {table} AS a2
+              LEFT JOIN causal_time_records AS c2 ON c2.raw_id = a2.raw_id AND c2.record_key = a2.record_key
+              WHERE a2.record_key = a.record_key
+                AND a2.system_received_at <= ?
+                AND ((c2.id IS NOT NULL AND c2.qualification_status = 'QUALIFIED' AND c2.effective_available_at <= ?)
+                     OR (? = 0 AND c2.id IS NULL))
+          )
+    """
+    if closed_only:
+        sql += ' AND a.closed = 1'
+    return conn.execute(sql + ' ORDER BY a.record_key', (at, at, req_flag, at, at, req_flag))
+
+
+def quarantined_rows(conn, *, track=None):
+    """Return quarantined causal_time_records rows for audit/health/blocking."""
+    if track is not None:
+        return conn.execute(
+            "SELECT * FROM causal_time_records WHERE qualification_status != 'QUALIFIED' AND track=? ORDER BY id",
+            (track,),
+        )
+    return conn.execute("SELECT * FROM causal_time_records WHERE qualification_status != 'QUALIFIED' ORDER BY id")
 
 def freshness(row,now):
     at=stamp(now)

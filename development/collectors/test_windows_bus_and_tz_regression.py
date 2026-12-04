@@ -42,9 +42,9 @@ class WindowsBusAndTimezoneRegressionTests(unittest.TestCase):
             upgraded.initialize()
             upgraded.initialize()
             with upgraded.read() as r:
-                # Current Bus schema VERSION is 4 (frozen test_crypto_collector.py still asserts legacy 2).
+                # Current Bus schema VERSION is 5 after Stage 4 FCR-2.
                 self.assertEqual(r.execute('PRAGMA user_version')[0][0], bus.VERSION)
-                self.assertEqual(bus.VERSION, 4)
+                self.assertEqual(bus.VERSION, 5)
 
     def test_fast_identity_and_duplicate_cleanup_with_closed_handles(self):
         with TemporaryDirectory() as directory:
