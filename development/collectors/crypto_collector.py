@@ -26,6 +26,7 @@ PATH={
 WIDTH={'15m':900,'1H':3600,'4H':14400,'1D':86400,'1Dutc':86400}
 PAGE=100
 CAP=262144
+MAX_FAST_SKEW_SECONDS=0.250
 MOCK='SYNTHETIC_REPLAY'
 REAL='REAL_OBSERVED_UNVERIFIED'
 SAFETY=dict(PIT_VALID=0,REAL_ACCOUNT_VALIDATED='NO',PREDICTIVE_EDGE='INSUFFICIENT_EVIDENCE',
@@ -75,7 +76,9 @@ class PublicTransport:
 
 def unique_pairs(pairs):
     d=dict(pairs);need(len(d)==len(pairs),'DUPLICATE_JSON_KEY');return d
-def decode(raw,kind,inst,bar,receipt,after=None):
+def decode(raw,kind,inst,bar,receipt,after=None,*,max_fast_skew_seconds=0.0):
+    need(isinstance(max_fast_skew_seconds,(int,float)) and not isinstance(max_fast_skew_seconds,bool)
+         and 0.0<=float(max_fast_skew_seconds)<=MAX_FAST_SKEW_SECONDS,'FAST_SKEW_RANGE')
     d=json.loads(raw,object_pairs_hook=unique_pairs,parse_constant=lambda _:need(False,'NONFINITE'))
     need(isinstance(d,dict) and d.get('code')=='0','OKX_API_ERROR')
     values=d.get('data')
@@ -116,7 +119,8 @@ def decode(raw,kind,inst,bar,receipt,after=None):
                 f=dict(exchange='OKX',instrument=inst,kind=kind,value=x[field],unit='CONTRACTS' if kind=='OI' else 'RATE_FRACTION',
                        settlement_at=iso(settlement) if settlement else None)
                 table='derivatives'
-        need(t<=receipt,'FUTURE_MARKET_EVENT')
+        skew_limit=float(max_fast_skew_seconds) if kind in ('TRADE','MARK','OI') else 0.0
+        need((t-receipt).total_seconds()<=skew_limit,'FUTURE_MARKET_EVENT')
         key=(table,iso(t))
         need(key not in results or results[key]==f,'CONFLICTING_RESPONSE_ROWS')
         results[key]=f
@@ -140,6 +144,17 @@ class Collector:
             rows=r.execute(f'SELECT * FROM {table} WHERE record_key=? ORDER BY revision DESC LIMIT 1',(key,))
         return rows[0] if rows else None
 
+    def _fast_skew_cap(self, now=None):
+        fn=getattr(self.transport,'fast_skew_cap_seconds',None)
+        if not callable(fn):
+            return 0.0
+        raw_val=fn() if now is None else fn(now=now)
+        if not isinstance(raw_val,(int,float)) or isinstance(raw_val,bool):
+            return 0.0
+        val=float(raw_val)
+        need(0.0<=val<=MAX_FAST_SKEW_SECONDS,'FAST_SKEW_RANGE')
+        return val
+
     def once(self,kind,inst,bar=None,after=None,*,bounds=None):
         target=request_path(kind,inst,bar,after)
         for attempt in range(2):
@@ -154,6 +169,7 @@ class Collector:
             except (OSError,http.client.HTTPException) as exc:
                 error=type(exc).__name__
             received=self.clock()
+            skew_cap=self._fast_skew_cap(received) if kind in ('TRADE','MARK','OI') else 0.0
             if error is None:
                 try:
                     need(status==200,'HTTP_STATUS')
@@ -162,7 +178,7 @@ class Collector:
                         remote=email.utils.parsedate_to_datetime(server_date)
                         need(remote.tzinfo is not None and abs((remote-received).total_seconds())<=15,'HTTP_DATE_CLOCK')
                     need(start<=received,'RECEIVE_CLOCK_BACKWARDS')
-                    rows,cursor=decode(data,kind,inst,bar,received,after)
+                    rows,cursor=decode(data,kind,inst,bar,received,after,max_fast_skew_seconds=skew_cap)
                     if bounds is not None:
                         rows=[r for r in rows if bounds[0]<=r[2]['open_at']<bounds[1]]
                 except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError) as exc:
@@ -173,6 +189,8 @@ class Collector:
                 timestamp_field={'TRADE':'ts','MARK':'ts','BARS':'data[][0] + interval','OI':'ts',
                                  'PREDICTED_FUNDING':'ts','SETTLED_FUNDING':'fundingTime'}[kind],
                 volume_field='data[][5] (SWAP contracts)' if kind=='BARS' else None)
+            if skew_cap>0.0:
+                meta['fast_skew_cap_seconds']=skew_cap
             with self.db.submit() as w:
                 need(all(mode==self.mode for mode in w.source_types('OKX')),'USE_SEPARATE_DATABASE_PER_SOURCE_MODE')
                 rid=w.raw(receipt_key=uuid.uuid4().hex,source_type=self.mode,source='OKX',
@@ -187,7 +205,8 @@ class Collector:
                         latest=w.latest(table,identity)
                         if latest and all(latest[k]==v for k,v in fields.items()):continue
                         w.append(table,record_key=identity,revision=latest['revision']+1 if latest else 1,
-                            raw_id=rid,event_time=event,first_published_at=None,system_received_at=iso(received),**fields)
+                            raw_id=rid,event_time=event,first_published_at=None,system_received_at=iso(received),
+                            allowed_fast_skew_seconds=skew_cap,**fields)
                         if callable(causal_fn):
                             cm=causal_fn(table,identity,f'{inst}|{kind}' if not bar else f'{inst}|{kind}|{bar}',event,received,persisted_now)
                             if cm is not None:
@@ -200,6 +219,7 @@ class Collector:
 
     def heartbeat(self,track,result,ttl,*,advanced=None):
         raw,t,rows,_,err=result
+        skew_cap=self._fast_skew_cap(t) if track.endswith(('|TRADE','|MARK','|OI')) else 0.0
         with self.db.submit() as w:
             old=w.latest('track_heartbeats',track)
             last=old['last_success_at'] if old else None
@@ -208,8 +228,8 @@ class Collector:
             last=max(filter(None,(last,advanced)),default=None)
             w.append('track_heartbeats',record_key=track,revision=old['revision']+1 if old else 1,
                 raw_id=raw,event_time=iso(t),first_published_at=None,system_received_at=iso(t),
-                track=track,market_state='OPEN',health='OK' if last is not None else 'UNAVAILABLE',
-                last_success_at=last,ttl_seconds=ttl)
+                allowed_fast_skew_seconds=skew_cap,track=track,market_state='OPEN',
+                health='OK' if last is not None else 'UNAVAILABLE',last_success_at=last,ttl_seconds=ttl)
 
     def fast(self):
         for i in ASSETS:

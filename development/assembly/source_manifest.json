@@ -202,8 +202,8 @@
       "source_commit": "LOCAL_STEP02_04_INTEGRATION_NOT_GIT_COMMIT"
     },
     "development/bus/schema.py": {
-      "git_blob_sha1": "2413aaf35d83f78541e1d693afb79e8188f54b95",
-      "sha256": "9299526cc8bdd213fa085511e5414ba8c8b1b72e93ac62cc5ec4275983508d1d",
+      "git_blob_sha1": "3dfda204bed9d57ed0b3dab48831712f7086fd17",
+      "sha256": "963226d02171ca528d675af39c25e407044e24d120cac6c8c4d8b2a5bc37b6b9",
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
       "historical_sha256": "0dcc18b032e69fe4aab975b7faf46cd3271187f2db64c923c45058575500e1a9",
       "fcr_id": "FCR-2+WIN01-V4-AUDIT"
@@ -221,8 +221,8 @@
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
     },
     "development/collectors/crypto_collector.py": {
-      "git_blob_sha1": "461546afe3426b9383f35f88989a76cc6ea2fefa",
-      "sha256": "d8a903b21a3ca2f03895923a6866bc4351588ef9126d469aba37ae774e76f019",
+      "git_blob_sha1": "2fb62a26d7c7a2dd9baa000f83d9adf8ab6d410d",
+      "sha256": "76a6dd9830c585b3dc28fd22b419c49f9ce080fa7d4ad1d513322ca1cef2436b",
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
       "historical_sha256": "268d41200849a3654fb1aead1e579fa99b3b0663ff4c2e853660ed85d0014a29",
       "fcr_id": "FCR-2+STAGE4-SEC-NET-HARDENING"
@@ -361,8 +361,8 @@
       "source_commit": "GITHUB_PR22_SAFE_RESEARCH_STAGING_FE7226E"
     },
     "development/regime/step04_adapter.py": {
-      "git_blob_sha1": "7a57321f3d64bd25e9e2ae0da8233ab9a9e58002",
-      "sha256": "c65d3c0670878fbdda55becf8beb3f4ca4df6313f6244508660569ba6735e6c8",
+      "git_blob_sha1": "d4cae38b6fadb91ee65e6f60d31b0e12efeddcc9",
+      "sha256": "7d8f66282d360da2ff9e10624726441c261ac337894db2d8cac473cea140fd84",
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
       "historical_sha256": "e1fafe47ea7b5a01d2c6544aa57b8d3e02d002c3c51d98ca83fe78712752a992",
       "fcr_id": "FCR-2"

@@ -62,13 +62,13 @@ def approved_bar_receipts(db, cutoff, receipts, request_root):
     return pins
 
 
-def evaluate_rest_bars(db, sidecar, asof, receipts, request_root):
+def evaluate_rest_bars(db, sidecar, asof, receipts, request_root, *, require_macro=True):
     """Bind captured bytes, evaluate the candle batch, and append an analysis state."""
     at = step04.bus.stamp(asof)
     try:
         ensure_market_timezone()
         pins = approved_bar_receipts(db, at, receipts, request_root)
-        result = step04.evaluate_and_store(db, sidecar, at, pins)
+        result = step04.evaluate_and_store(db, sidecar, at, pins, require_macro=require_macro)
     except (KeyError, ValueError, TypeError, OSError, sqlite3.Error) as exc:
         return dict(gate_status='BLOCKED', reason=str(exc), blocked_track=None,
                     features=None, asof_time=at, state_id=None, **step04.SAFETY)

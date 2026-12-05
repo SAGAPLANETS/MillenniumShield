@@ -199,6 +199,42 @@ def run_replay():
                       dashboard_exit=dashboard.returncode if dashboard else None)
 
 
+def maybe_refresh_sustained_preflight(
+    ledger,
+    *,
+    owner_pid,
+    instance_id,
+    clock_root,
+    measure_fn=rest_clock_preflight.measure,
+    now=None,
+    lead_seconds=300,
+):
+    """Proactively refresh a sustained clock preflight before its TTL expires."""
+    state = ledger.status()
+    if state.get('closed_reason') is not None or state.get('epoch_quarantined'):
+        return dict(action='SKIP', reason='NOT_ACTIVE')
+    now_dt = now if now is not None else datetime.now(timezone.utc)
+    cur_epoch = int(state.get('clock_epoch') or 1)
+    exp_text = state.get('preflight_expires_at')
+    if exp_text:
+        remaining = (datetime.fromisoformat(exp_text) - now_dt).total_seconds()
+        if remaining > lead_seconds:
+            return dict(action='FRESH', remaining_seconds=remaining, clock_epoch=cur_epoch)
+    status_c, path_c = measure_fn(clock_root, ledger.id, instance_id=instance_id, clock_epoch=cur_epoch)
+    if status_c != 'CLOCK_REFERENCE_QUORUM_OK':
+        return dict(action='FAILED', status=status_c, path=str(path_c), clock_epoch=cur_epoch)
+    sha = view.digest(Path(path_c))
+    ledger.record_clock_preflight(
+        owner_pid,
+        path=Path(path_c),
+        expected_sha=sha,
+        instance_id=instance_id,
+        clock_epoch=cur_epoch,
+        now=now_dt,
+    )
+    return dict(action='REFRESHED', path=str(path_c), sha256=sha, clock_epoch=cur_epoch)
+
+
 def run_live(*, background_grant=None):
     permit.ordinary_desktop()
     grant_id = background_grant or permit.select()
@@ -264,7 +300,24 @@ def run_live(*, background_grant=None):
                 progress_log = ledger.run/'run.jsonl'
                 previous_size = None
                 progress_at = time.monotonic()
+                last_preflight_check = time.monotonic()
+                clock_root_live = permit.safe_child(permit.ROOT, 'clock-preflights')
                 while dashboard is None or dashboard.poll() is None:
+                    if sustained and not stopped and worker.poll() is None and (time.monotonic() - last_preflight_check) >= 30:
+                        last_preflight_check = time.monotonic()
+                        try:
+                            refresh_res = maybe_refresh_sustained_preflight(
+                                ledger,
+                                owner_pid=os.getpid(),
+                                instance_id=instance_id,
+                                clock_root=clock_root_live,
+                            )
+                            if refresh_res['action'] == 'REFRESHED':
+                                event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESHED', **refresh_res)
+                            elif refresh_res['action'] == 'FAILED':
+                                event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESH_FAILED', **refresh_res)
+                        except (ValueError, OSError) as exc:
+                            event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESH_FAILED', reason=str(exc))
                     if not stopped:
                         size = progress_log.stat().st_size if progress_log.is_file() else 0
                         if size!=previous_size:

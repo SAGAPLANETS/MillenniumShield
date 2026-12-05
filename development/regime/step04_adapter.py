@@ -353,7 +353,7 @@ def _features(rows, period, at, cfg):
                 variance_ratio_diagnostic=vr_robust(logs[-cfg.analysis_window:],cfg.vr_q,cfg.variance_floor))
 
 
-def evaluate(db, decision_asof, approved_receipts, *, config=None, macro_modes=None):
+def evaluate(db, decision_asof, approved_receipts, *, config=None, macro_modes=None, require_macro=True):
     """Read only; return no numeric features if any required dependency fails."""
     cfg = w3.research_config() if config is None else config
     tracks = [inst+'|'+period for inst in crypto.ASSETS for period in PERIODS]
@@ -361,6 +361,8 @@ def evaluate(db, decision_asof, approved_receipts, *, config=None, macro_modes=N
                   policy=POLICY,asof_time=None,features=None,gate_status='BLOCKED',
                   blocked_track=None,reason=None,input_bars_sha256=None,feature_sha256=None,
                   model_sha256=None,adapter_sha256=None,config_sha256=None,source_sha256=None,**SAFETY)
+    if not require_macro:
+        result['macro_gate_mode'] = 'OPTIONAL_ADVISORY'
     try:
         at = bus.stamp(decision_asof)
         result['asof_time'] = at
@@ -378,13 +380,17 @@ def evaluate(db, decision_asof, approved_receipts, *, config=None, macro_modes=N
         model = sha256(Path(w3.__file__).read_bytes()).hexdigest()
         need(model==W3_SHA, 'BLOCKED_W3_SHA_MISMATCH')
         adapter_sha = sha256(Path(__file__).read_bytes()).hexdigest()
+        cfg_doc = dict(policy=POLICY,adapter=adapter_sha,model=asdict(cfg),
+                       window=WINDOW,extra_ttl_seconds=180,tracks=tracks,macro=modes)
+        if not require_macro:
+            cfg_doc['require_macro'] = False
         result.update(model_sha256=model,adapter_sha256=adapter_sha,
-                      config_sha256=_sha(dict(policy=POLICY,adapter=adapter_sha,model=asdict(cfg),
-                      window=WINDOW,extra_ttl_seconds=180,tracks=tracks,macro=modes)))
+                      config_sha256=_sha(cfg_doc))
         # Run the frozen macro gate using the same pinned SQLite read snapshot.
         with db.read() as reader:
             dependency = macro.evaluate(macro.Snapshot(reader),at,modes,pins)
-            need(dependency['status'] not in ('BLOCKED','BLIND'), 'BLOCKED_MACRO_DEPENDENCY')
+            if require_macro:
+                need(dependency['status'] not in ('BLOCKED','BLIND'), 'BLOCKED_MACRO_DEPENDENCY')
             rows = {}
             for inst in crypto.ASSETS:
                 for period in PERIODS:
@@ -396,8 +402,10 @@ def evaluate(db, decision_asof, approved_receipts, *, config=None, macro_modes=N
         feature_sha = _sha(features)
         source_sha = _sha(dict(bars=sorted({(r['receipt_key'],r['sha256'],r['source_type'])
                           for series in rows.values() for r in series}),macro=dependency))
-        result.update(features=features,gate_status='DEGRADED' if dependency['status']=='DEGRADED'
-                      else 'READY', blocked_track=None,macro=dependency,input_bars_sha256=input_sha,
+        gate_status = ('READY' if not require_macro else
+                       ('DEGRADED' if dependency['status']=='DEGRADED' else 'READY'))
+        result.update(features=features,gate_status=gate_status,
+                      blocked_track=None,macro=dependency,input_bars_sha256=input_sha,
                       feature_sha256=feature_sha,source_sha256=source_sha)
     except Blocked as exc:
         result['reason'] = str(exc)

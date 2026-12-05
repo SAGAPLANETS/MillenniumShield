@@ -12,6 +12,7 @@ from pathlib import Path
 from functools import lru_cache
 
 VERSION = 5
+MAX_FAST_SKEW_SECONDS = 0.250
 APP_ID = 0x4D534255
 SOURCES = ('REAL_OBSERVED_UNVERIFIED','RESEARCH_IMPORT_UNVERIFIED','SYNTHETIC_REPLAY')
 TIME = ('event_time','first_published_at','system_received_at')
@@ -392,14 +393,18 @@ class Writer:
             request_json=json_text(request),http_status=http_status,system_received_at=stamp(system_received_at),
             sha256=sha256,body=body),('receipt_key',))
 
-    def append(self,table,*,record_key,revision,raw_id,event_time,first_published_at,system_received_at,**fields):
+    def append(self,table,*,record_key,revision,raw_id,event_time,first_published_at,system_received_at,allowed_fast_skew_seconds=0.0,**fields):
         check(self.active,'TRANSACTION_CLOSED')
+        check(isinstance(allowed_fast_skew_seconds,(int,float)) and not isinstance(allowed_fast_skew_seconds,bool)
+              and 0.0<=float(allowed_fast_skew_seconds)<=MAX_FAST_SKEW_SECONDS,'FAST_SKEW_RANGE')
+        fast_skew=float(allowed_fast_skew_seconds)
         check(table in TABLES and set(fields)==set(TABLES[table]),'RECORD_FIELDS')
         check(type(revision) is int and revision>=1 and isinstance(record_key,str) and bool(record_key.strip()),'RECORD_KEY')
         raw=self._c.execute('SELECT * FROM raw_payloads WHERE id=?',(raw_id,)).fetchone()
         check(raw is not None,'RAW_REFERENCE')
         received=stamp(system_received_at)
         event=stamp(event_time)
+        event_skew=(datetime.fromisoformat(event)-datetime.fromisoformat(received)).total_seconds()
         published=None if first_published_at is None else stamp(first_published_at)
         check(received==raw['system_received_at'] and (published is None or published<=received),'SOURCE_CLOCK')
         for k,v in fields.items():
@@ -430,8 +435,9 @@ class Writer:
             o,h,l,p=map(number,(fields['open'],fields['high'],fields['low'],fields['close']))
             check(0<l<=min(o,p)<=max(o,p)<=h and (fields['volume'] is None or number(fields['volume'])>=0),'OHLCV')
         elif table=='derivatives':
+            skew_ok=(event_skew<=fast_skew) if fields['kind']=='OI' else (event<=received)
             check(fields['kind'] in ('OI','PREDICTED_FUNDING','SETTLED_FUNDING') and fields['value'] is not None
-                  and fields['unit'] is not None and event<=received,'DERIVATIVE_KIND')
+                  and fields['unit'] is not None and skew_ok,'DERIVATIVE_KIND')
             check(fields['kind']!='OI' or number(fields['value'])>=0,'OI_NEGATIVE')
             number(fields['value'])
             s=fields['settlement_at']
@@ -476,7 +482,8 @@ class Writer:
         elif table=='track_heartbeats':
             check(fields['market_state'] in ('OPEN','CLOSED','UNKNOWN') and fields['health'] in ('OK','ERROR','UNAVAILABLE')
                   and 1<=fields['ttl_seconds']<=604800 and event<=received
-                  and (fields['last_success_at'] is None or fields['last_success_at']<=event),'HEARTBEAT_CONTRACT')
+                  and (fields['last_success_at'] is None or
+                       (datetime.fromisoformat(fields['last_success_at'])-datetime.fromisoformat(event)).total_seconds()<=fast_skew),'HEARTBEAT_CONTRACT')
             check(not last or event>=last['event_time'] and (last['last_success_at'] is None or
                   fields['last_success_at'] is not None and fields['last_success_at']>=last['last_success_at']),'HEARTBEAT_REGRESSION')
         elif table=='vintages':
@@ -496,7 +503,7 @@ class Writer:
                   and event<=received,'IMMUTABLE_GRID_RUN')
         elif table=='market_snapshots':
             check(fields['price_basis'] in ('TRADE','MARK') and number(fields['price'])>0
-                  and event<=received,'SNAPSHOT_CONTRACT')
+                  and event_skew<=fast_skew,'SNAPSHOT_CONTRACT')
         elif table=='collection_scans':
             check(fields['range_start_at']<=fields['range_end_at']<=event<=received
                   and fields['missing_bars']>=0,'SCAN_CONTRACT')
@@ -523,9 +530,13 @@ class Writer:
         qualification_status,
         quarantine_reason=None,
         boot_session_id,
+        allowed_skew_seconds=0.0,
     ):
         """Record immutable four-clock / epoch / conservative availability / quarantine metadata (V5)."""
         check(self.active, 'TRANSACTION_CLOSED')
+        check(isinstance(allowed_skew_seconds, (int, float)) and not isinstance(allowed_skew_seconds, bool)
+              and 0.0 <= float(allowed_skew_seconds) <= MAX_FAST_SKEW_SECONDS, 'CAUSAL_SKEW_RANGE')
+        skew_cap = float(allowed_skew_seconds)
         check(isinstance(record_key, str) and bool(record_key.strip()), 'RECORD_KEY')
         check(isinstance(track, str) and bool(track.strip()), 'CAUSAL_TRACK_REQUIRED')
         check(isinstance(boot_session_id, str) and bool(boot_session_id.strip()), 'BOOT_SESSION_REQUIRED')
@@ -544,12 +555,16 @@ class Writer:
         unc = number(uncertainty_seconds)
         check(unc >= 0, 'CAUSAL_NEGATIVE_UNCERTAINTY')
         unc_micros = int((unc * Decimal(1_000_000)).to_integral_value())
-        base_dt = max(datetime.fromisoformat(loc_rx), datetime.fromisoformat(pers))
+        ev_dt = datetime.fromisoformat(ex_ev)
+        rx_dt = datetime.fromisoformat(loc_rx)
+        pers_dt = datetime.fromisoformat(pers)
+        skew_sec = (ev_dt - rx_dt).total_seconds()
+        base_dt = max(ev_dt, rx_dt, pers_dt)
         min_eff_dt = base_dt + timedelta(microseconds=unc_micros)
 
         if qualification_status == 'QUALIFIED':
             check(quarantine_reason is None, 'QUALIFIED_ROW_CANNOT_HAVE_QUARANTINE_REASON')
-            check(ex_ev <= loc_rx, 'FUTURE_EVENT_CANNOT_BE_QUALIFIED')
+            check(skew_sec <= skew_cap, 'FUTURE_EVENT_CANNOT_BE_QUALIFIED')
             check(datetime.fromisoformat(eff_avail) >= min_eff_dt, 'EFFECTIVE_AVAILABLE_BEFORE_CONSERVATIVE_FLOOR')
         else:
             check(isinstance(quarantine_reason, str) and bool(quarantine_reason.strip()), 'QUARANTINE_REASON_REQUIRED')
@@ -646,4 +661,5 @@ def freshness(row,now):
     if row['market_state']=='UNKNOWN':return 'UNKNOWN'
     if row['last_success_at'] is None:return 'BLIND'
     delta=(datetime.fromisoformat(at)-datetime.fromisoformat(row['last_success_at'])).total_seconds()
+    check(delta>=-MAX_FAST_SKEW_SECONDS,'HEARTBEAT_FUTURE_SKEW_EXCEEDED')
     return 'FRESH' if delta<=row['ttl_seconds'] else 'STALE'

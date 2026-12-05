@@ -39,8 +39,15 @@ def load(path):
 
 
 def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None):
-    last_close = min((row['last_close_at'] for name,row in (analysis['features'] or {}).items()
+    features = analysis.get('features') or {}
+    last_close = min((row['last_close_at'] for name,row in features.items()
                      if name.endswith('|1H')), default=None)
+    per_period_last_close = {}
+    for period in ('1H', '4H', '1D'):
+        closes = [row['last_close_at'] for name, row in features.items()
+                  if name.endswith('|' + period) and row.get('last_close_at')]
+        if closes:
+            per_period_last_close[period] = min(closes)
     scope = 'LIVE_REST' if live_health is not None else 'SEALED_REST'
     if alert_summary is not None:
         risk = dict(
@@ -57,7 +64,10 @@ def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None
     return dict(schema='MILLENNIUMSHIELD_STEP12_READ_ONLY_V1', scope=scope, **SAFETY,
                 market=dict(status=analysis['gate_status'], as_of=analysis['asof_time'], tracks=tracks,
                             macro_status=(analysis.get('macro') or {}).get('status'),
-                            last_close_at=last_close, reason=analysis.get('reason'),
+                            macro_gate_mode=analysis.get('macro_gate_mode', 'REQUIRED'),
+                            last_close_at=last_close,
+                            per_period_last_close=per_period_last_close,
+                            reason=analysis.get('reason'),
                             blocked_track=analysis.get('blocked_track'),
                             fast_state=(live_health or {}).get('state','BLIND'),
                             fast_tracks=(live_health or {}).get('tracks',{}),
@@ -250,7 +260,8 @@ def current_view(directory, *, live_mode=False, alert_journal_path=None):
                  source_label='封存真实行情联调' if item['source']=='SEALED_REPLAY' else '采集器发布的已分析快照',
                  source_as_of=datetime.fromisoformat(analysis['asof_time']).astimezone(timezone.utc).isoformat(),
                  state_saved=analysis.get('state_id') is not None, closed_bars=sum(x['bars'] for x in tracks.values()),
-                 bar_receipts=analysis.get('capture_bar_receipts_verified'))
+                 bar_receipts=analysis.get('capture_bar_receipts_verified'),
+                 trigger=item.get('trigger'))
     if live_mode:
         audit['request_slots'] = state['spent']
         audit['clock_epoch'] = gate.get('clock_epoch')

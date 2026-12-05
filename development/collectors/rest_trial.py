@@ -329,10 +329,20 @@ class TrialTransport:
             return received
         return self.crypto.utcnow()
 
+    def fast_skew_cap_seconds(self, *, now=None):
+        if self.ledger is None or self.ledger.run_scope != tracks.SUSTAINED:
+            return 0.0
+        gate = self.ledger.live_gate_status(now=now)
+        if not gate.get('ok') or gate.get('uncertainty_seconds') is None:
+            return 0.0
+        return min(float(gate['uncertainty_seconds']) + 0.050, rest_time_engine.DEFAULT_MAX_SKEW_SECONDS)
+
     def causal_metadata(self, table, record_key, track, event_time, received, persisted_now):
         from decimal import Decimal
         from datetime import timedelta
         from . import rest_live_permit as permits
+        is_fast_track = track.endswith(('|TRADE', '|MARK', '|OI'))
+        skew_cap = self.fast_skew_cap_seconds(now=persisted_now) if is_fast_track else 0.0
         clock_epoch = 1
         unc_sec = Decimal('0.250000')
         q_status = 'QUALIFIED'
@@ -353,7 +363,11 @@ class TrialTransport:
                 else:
                     q_status = 'UNQUALIFIED'
                 q_reason = r
-        base_dt = max(received, persisted_now)
+        ev_dt = datetime.fromisoformat(event_time)
+        if q_status == 'QUALIFIED' and (ev_dt - received).total_seconds() > skew_cap:
+            q_status = 'QUARANTINED_FUTURE_EVENT'
+            q_reason = 'SKEW_EXCEEDS_BOUND'
+        base_dt = max(ev_dt, received, persisted_now)
         eff = base_dt + timedelta(microseconds=int((unc_sec * Decimal(1_000_000)).to_integral_value()))
         return dict(
             track=track,
@@ -366,6 +380,7 @@ class TrialTransport:
             qualification_status=q_status,
             quarantine_reason=q_reason,
             boot_session_id=permits.boot_session_id(),
+            allowed_skew_seconds=skew_cap,
         )
 
     def get(self, kind, instrument, bar, cursor):
@@ -635,6 +650,41 @@ class BarHeartbeatRecovery:
         self.track = recoverable_bar_track(self.db,result,self.transport.mode) if self.attempts<2 else None
 
 
+def synchronized_close_for_period(db, crypto_mod, assets, period, now_iso):
+    with db.read() as reader:
+        rows = reader.execute(
+            """SELECT instrument, max(close_at) FROM market_bars
+               WHERE exchange='OKX' AND interval=? AND price_basis='TRADE' AND closed=1 AND close_at<=?
+               GROUP BY instrument""",
+            (period, now_iso),
+        )
+    closes = dict(rows)
+    return min(closes.values()) if set(closes) == set(assets) else None
+
+
+def check_and_trigger_closed_bars(collector, db, crypto_mod, assets, periods, now_dt, analyze_fn, recovery):
+    now_iso = crypto_mod.iso(now_dt)
+    due = {}
+    for period in periods:
+        expected = crypto_mod.iso(crypto_mod.when(crypto_mod.boundary(now_dt, period)))
+        current = synchronized_close_for_period(db, crypto_mod, assets, period, now_iso)
+        if current is not None and current < expected:
+            due[period] = current
+    if not due:
+        return []
+    for period in due:
+        for inst in assets:
+            collector.bars(inst, period)
+    advanced = []
+    for period, previous_close in due.items():
+        updated = synchronized_close_for_period(db, crypto_mod, assets, period, now_iso)
+        if updated is not None and updated > previous_close:
+            advanced.append(period)
+    if advanced:
+        recovery.after_scan(analyze_fn('new-bar-close-' + '+'.join(advanced)))
+    return advanced
+
+
 def main():
     require(LIVE is not None, 'NEW_LIVE_AUTHORIZATION_REQUIRED')
     candles_only = LIVE.run_scope=='candles-only'
@@ -683,9 +733,21 @@ def main():
         analyses = []
 
         def analyze(stage):
-            at = crypto.iso(crypto.utcnow())
+            now_dt = crypto.utcnow()
+            with db.read() as reader:
+                row = reader.execute(
+                    "SELECT max(effective_available_at) FROM causal_time_records WHERE qualification_status='QUALIFIED'"
+                )[0]
+                max_eff = row[0] if row else None
+            if max_eff:
+                eff_dt = datetime.fromisoformat(max_eff)
+                wait_sec = (eff_dt - now_dt).total_seconds()
+                if 0.0 <= wait_sec <= 0.5:
+                    transport.sleep(wait_sec + 0.005)
+                    now_dt = crypto.utcnow()
+            at = crypto.iso(now_dt)
             result = evaluate_rest_bars(db, analysis_root/'step04-states.sqlite', at,
-                                        transport.requests, RUN/'requests')
+                                        transport.requests, RUN/'requests', require_macro=not sustained)
             path = analysis_root/f'{uuid4().hex}-{stage}.json'
             save(path, dict(run_id=transport.run_id, trigger=stage, step04=result))
             entry = dict(trigger=stage, asof=at, gate_status=result['gate_status'],
@@ -702,13 +764,6 @@ def main():
             return result
 
         recovery = BarHeartbeatRecovery(db,transport,analyze)
-
-        def synchronized_close():
-            with db.read() as reader:
-                rows = reader.execute('''SELECT instrument, max(close_at) FROM market_bars WHERE exchange='OKX'
-                   AND interval='1H' AND closed=1 AND close_at<=? GROUP BY instrument''', (crypto.iso(crypto.utcnow()),))
-            closes = dict(rows)
-            return min(closes.values()) if set(closes)==set(ASSETS) else None
 
         class AnalyzingCollector(scope.ScopedCollector):
             full_scan_active = False
@@ -728,6 +783,10 @@ def main():
                         for instrument in ASSETS:
                             for kind in ('TRADE','MARK'):
                                 self.fast_observation(instrument,kind,120)
+                        oi_status = crypto.status(db, self.clock())
+                        for instrument in ASSETS:
+                            if oi_status.get(instrument+'|OI', {}).get('state') != 'FRESH':
+                                self.fast_observation(instrument,'OI',1800)
                     else:
                         super().fast()
                     if expanded:
@@ -738,17 +797,10 @@ def main():
                                 transport.log('MINUTE_TRACK',instrument=instrument,**observation)
                 elif self.full_scan_active:
                     return
-                # Scan just after a new hour instead of waiting for the next
-                # 15-minute full sweep. Retry on the next fast tick if unclosed.
-                expected = crypto.iso(crypto.when(crypto.boundary(self.clock(),'1H')))
-                current = synchronized_close()
-                if current is not None and current < expected:
-                    for instrument in ASSETS:
-                        self.bars(instrument,'1H')
-                    updated = synchronized_close()
-                    if updated is not None and updated>current:
-                        recovery.after_scan(analyze('new-1h-close'))
-                        return
+                # Scan promptly after any tracked period closes instead of waiting
+                # for the 15-minute full sweep.
+                if check_and_trigger_closed_bars(self, db, crypto, ASSETS, PERIODS, self.clock(), analyze, recovery):
+                    return
                 if not self.full_scan_active:
                     recovery.tick(self.bars)
 

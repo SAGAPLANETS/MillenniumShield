@@ -233,12 +233,18 @@ ReadResult decode_sealed_rest(const JsonObject& root) {
     line(m,L"市场状态",gate);
     if(market.HasKey(L"fast_state")) {
         const auto fast=text(market,L"fast_state");
-        line(m,L"实时报价 / 标记价 / OI",fast);
-        if(fast==L"DEGRADED"||fast==L"BLIND") {
-            const auto ft=maybe_object(market,L"fast_tracks");
+        const auto ft=maybe_object(market,L"fast_tracks");
+        const auto fresh_val=field(market,L"fresh_tracks");
+        const auto fresh_count=(fresh_val.ValueType()==JsonValueType::Array)?fresh_val.GetArray().Size():0u;
+        const auto count_suffix=ft.Size()?(L" ("+std::to_wstring(fresh_count)+L"/"+std::to_wstring(ft.Size())+L")"):std::wstring{};
+        line(m,L"实时报价 / 标记价 / OI",fast+count_suffix);
+        if(fast==L"FRESH"||fast==L"DEGRADED"||fast==L"BLIND") {
             for(auto entry:ft) {
                 const auto fitem=entry.Value().GetObject();
-                line(m,(L"快轨 "+std::wstring(entry.Key())).c_str(),text(fitem,L"state"));
+                const auto fstate=text(fitem,L"state");
+                const auto lsa=text(fitem,L"last_success_at");
+                const auto detail=(lsa!=missing)?(fstate+L" · "+lsa):fstate;
+                line(m,(L"快轨 "+std::wstring(entry.Key())).c_str(),detail);
             }
         }
     }
@@ -253,7 +259,21 @@ ReadResult decode_sealed_rest(const JsonObject& root) {
         }
     } else {
         line(m,L"最新 1H 闭合",text(market,L"last_close_at"));
-        line(m,L"宏观依赖",text(market,L"macro_status"));
+        const auto pplc=maybe_object(market,L"per_period_last_close");
+        for(auto entry:pplc) {
+            if(std::wstring(entry.Key())==L"1H") continue;
+            if(entry.Value().ValueType()==JsonValueType::String) {
+                const auto pval=std::wstring(entry.Value().GetString());
+                line(m,(L"最新 "+std::wstring(entry.Key())+L" 闭合").c_str(),pval);
+            }
+        }
+        const auto macro_mode=text(market,L"macro_gate_mode");
+        const auto macro_stat=text(market,L"macro_status");
+        if(macro_mode==L"OPTIONAL_ADVISORY") {
+            line(m,L"宏观依赖",L"可选参考（"+macro_stat+L"，未阻断主链）");
+        } else {
+            line(m,L"宏观依赖",macro_stat);
+        }
     }
     for(auto entry:tracks) {
         const auto item=entry.Value().GetObject();
@@ -309,6 +329,10 @@ ReadResult decode_sealed_rest(const JsonObject& root) {
     auto& a=out.panels[3];
     line(a,L"数据来源",text(audit,L"source_label"));
     line(a,L"运行 ID",text(audit,L"run_id"));
+    if(audit.HasKey(L"trigger")) {
+        const auto trig=text(audit,L"trigger");
+        if(trig!=missing) line(a,L"触发来源",trig);
+    }
     if(audit.HasKey(L"request_slots")) line(a,L"已用请求槽位",number(audit,L"request_slots",0));
     if(audit.HasKey(L"successful_gets")) line(a,L"本次捕获 GET",number(audit,L"successful_gets",0));
     else line(a,L"已核验 K 线收据",number(audit,L"bar_receipts",0));
