@@ -739,6 +739,81 @@ def schedule_sustained(
             collector.sleep(max(0, min(fast, slow) - collector.mono()))
 
 
+def run_sustained_warmup(
+    scope,
+    db,
+    transport,
+    assets=ASSETS,
+    periods=PERIODS,
+    *,
+    max_rounds=3,
+    retry_sleep_seconds=2,
+):
+    """Run bounded 152-bar historical warmup with automatic retry for transient failures."""
+    limit = len(assets) * len(periods) * scope.warmup.PAGES
+    backfill = scope.warmup.Backfill(db, transport, clock=transport.clock, sleep=transport.sleep, limit=limit)
+    tracks_map = {f'{instrument}|{bar}': None for instrument in assets for bar in periods}
+    for round_idx in range(max_rounds):
+        incomplete = [
+            (instrument, bar)
+            for instrument in assets
+            for bar in periods
+            if not isinstance(tracks_map[f'{instrument}|{bar}'], dict)
+            or tracks_map[f'{instrument}|{bar}'].get('state') != 'COMPLETE'
+        ]
+        if not incomplete or backfill.remaining <= 0:
+            break
+        if round_idx > 0 and retry_sleep_seconds > 0:
+            transport.sleep(retry_sleep_seconds)
+        for instrument, bar in incomplete:
+            if backfill.remaining <= 0:
+                break
+            tracks_map[f'{instrument}|{bar}'] = watch_track(
+                transport, instrument, 'BARS', backfill.series, 'BARS', instrument, bar, period=bar
+            )
+    return dict(tracks=tracks_map, attempts=backfill.requests)
+
+
+def heal_incomplete_warmup_tracks(scope, db, transport, assets=ASSETS, periods=PERIODS):
+    """Self-heal any primary bar track with fewer than WARMUP (152) closed bars."""
+    with db.read() as reader:
+        rows = reader.execute(
+            """SELECT instrument, interval, COUNT(DISTINCT open_at)
+               FROM market_bars
+               WHERE exchange='OKX' AND price_basis='TRADE' AND closed=1
+               GROUP BY instrument, interval"""
+        )
+    counts = {(row[0], row[1]): int(row[2]) for row in rows}
+    healed = []
+    for instrument in assets:
+        for period in periods:
+            before = counts.get((instrument, period), 0)
+            if before >= scope.warmup.WARMUP:
+                continue
+            prev_role = getattr(transport, 'ingest_role', 'DIRECT')
+            transport.ingest_role = 'HISTORICAL_IMPORT'
+            try:
+                backfill = scope.warmup.Backfill(
+                    db, transport, clock=transport.clock, sleep=transport.sleep, limit=scope.warmup.PAGES
+                )
+                res = watch_track(
+                    transport, instrument, 'BARS', backfill.series, 'BARS', instrument, period, period=period
+                )
+            finally:
+                transport.ingest_role = prev_role
+            state = res.get('state') if isinstance(res, dict) else None
+            transport.log(
+                'WARMUP_TRACK_HEALED',
+                instrument=instrument,
+                period=period,
+                before_bars=before,
+                result_state=state,
+                attempts=backfill.requests,
+            )
+            healed.append(dict(instrument=instrument, period=period, before_bars=before, result_state=state))
+    return healed
+
+
 def main():
     require(LIVE is not None, 'NEW_LIVE_AUTHORIZATION_REQUIRED')
     candles_only = LIVE.run_scope=='candles-only'
@@ -885,6 +960,7 @@ def main():
                             for period in PERIODS:
                                 self.bars(instrument,period,tick)
                     elif sustained:
+                        heal_incomplete_warmup_tracks(scope, db, transport, ASSETS, PERIODS)
                         mono_now = self.mono()
                         high_due = (
                             self.last_high_period_scan is None
@@ -960,10 +1036,7 @@ def main():
                 try:
                     limit = len(ASSETS)*len(PERIODS)*scope.warmup.PAGES
                     if sustained:
-                        backfill = scope.warmup.Backfill(db,transport,clock=transport.clock,sleep=transport.sleep,limit=limit)
-                        history = dict(tracks={instrument+'|'+bar:watch_track(transport,instrument,'BARS',backfill.series,
-                                       'BARS',instrument,bar,period=bar) for instrument in ASSETS for bar in PERIODS},
-                                       attempts=backfill.requests)
+                        history = run_sustained_warmup(scope, db, transport, ASSETS, PERIODS)
                     else:
                         history = scope.historical_coverage(
                             db, transport, clock=transport.clock, sleep=transport.sleep,request_limit=limit)

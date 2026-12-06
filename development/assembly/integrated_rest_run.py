@@ -15,7 +15,7 @@ import time
 from uuid import UUID, uuid4
 
 from . import rest_analysis_feed as feed, verified_rest_view as view
-from ..collectors import release_binding, rest_clock_preflight, rest_live_permit as permit
+from ..collectors import release_binding, rest_clock, rest_clock_preflight, rest_live_permit as permit
 from ..collectors.rest_candidate_tracks import SUSTAINED
 from ..collectors.rest_step04_handoff import ensure_market_timezone, replay_closed_trial
 
@@ -208,8 +208,9 @@ def maybe_refresh_sustained_preflight(
     measure_fn=rest_clock_preflight.measure,
     now=None,
     lead_seconds=300,
+    anchor_drift_threshold_ns=55_000_000,
 ):
-    """Proactively refresh a sustained clock preflight before its TTL expires."""
+    """Proactively refresh a sustained clock preflight before its TTL expires or anchor drift accumulates."""
     state = ledger.status()
     if state.get('closed_reason') is not None or state.get('epoch_quarantined'):
         return dict(action='SKIP', reason='NOT_ACTIVE')
@@ -221,7 +222,21 @@ def maybe_refresh_sustained_preflight(
     needs_unc_refresh = (not gate.get('ok') and gate.get('reason') == 'CLOCK_PREFLIGHT_UNCERTAINTY_EXCEEDED') or (
         unc is not None and float(unc) >= 0.235
     )
-    if exp_text and not needs_unc_refresh:
+    needs_anchor_refresh = False
+    if now is None and state.get('anchor') and anchor_drift_threshold_ns:
+        try:
+            anchor_sample = json.loads(state['anchor'])
+            cur_sample = rest_clock.capture()
+            qual = rest_clock.qualification({'anchor': anchor_sample, 'now': cur_sample})
+            if not qual.get('error') and qual.get('residuals'):
+                r = qual['residuals'][0]
+                wall_ns = r['wall_elapsed_ns']
+                mid_mono_ns = (r['monotonic_min_ns'] + r['monotonic_max_ns']) // 2
+                if abs(wall_ns - mid_mono_ns) >= int(anchor_drift_threshold_ns):
+                    needs_anchor_refresh = True
+        except (ValueError, KeyError, TypeError):
+            pass
+    if exp_text and not needs_unc_refresh and not needs_anchor_refresh:
         remaining = (datetime.fromisoformat(exp_text) - now_dt).total_seconds()
         if remaining > lead_seconds:
             return dict(action='FRESH', remaining_seconds=remaining, clock_epoch=cur_epoch)

@@ -209,6 +209,126 @@ class P1BudgetAndLauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 integrated_rest_run._load_verified_release_binding(fake_manifest)
 
+    def test_05_preflight_refresh_slides_clock_anchor_and_prevents_24h_cumulative_drift(self):
+        from contextlib import closing
+        from development.collectors import rest_clock, rest_live_permit as permits
+        from development.collectors.test_p0_fast_skew_and_closed_loop import _write_preflight_blob
+
+        t0 = datetime(2026, 12, 6, 15, 0, 0, tzinfo=timezone.utc)
+        base_mono = 10_000_000_000_000
+
+        def sample_with_drift(elapsed_s, drift_ms):
+            utc_dt = t0 + timedelta(seconds=elapsed_s, milliseconds=drift_ms)
+            mono_ns = base_mono + int(elapsed_s * 1_000_000_000)
+            return dict(utc=utc_dt.isoformat(timespec='microseconds'),
+                        monotonic_before_ns=mono_ns, monotonic_after_ns=mono_ns)
+
+        with ExitStack() as stack:
+            root = Path(stack.enter_context(TemporaryDirectory()))
+            stack.enter_context(patch.object(permits, 'ROOT', root))
+            stack.enter_context(patch.object(permits, 'GRANTS', root / 'grants'))
+            stack.enter_context(patch.object(permits, 'RUNS', root / 'runs'))
+            stack.enter_context(patch.object(permits, 'FEEDS', root / 'feeds'))
+            stack.enter_context(patch.object(permits, 'cancelled', return_value=False))
+            for d in ('grants', 'runs', 'feeds', 'clock-preflights'):
+                (root / d).mkdir(parents=True, exist_ok=True)
+            stack.enter_context(patch.object(permits, 'boot_session_id', return_value='boot-test-drift'))
+
+            stack.enter_context(patch.object(permits, 'ordinary_desktop'))
+            with patch.object(rest_clock, 'capture', return_value=sample_with_drift(0, 0)):
+                class _Now0(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return t0 if tz is not None else t0.replace(tzinfo=None)
+                with patch.object(permits, 'datetime', _Now0):
+                    grant = permits.issue('TEST-DRIFT', 1440, 12500, probe_policy='per-track', run_scope='sustained')
+                    gid = grant['grant_id']
+                ledger = permits.Ledger(gid, create=True)
+                ledger.register('supervisor', 1001, instance_id='inst-drift')
+                pf0, sha0 = _write_preflight_blob(root, gid, instance_id='inst-drift', clock_epoch=1, at_dt=t0, offset='+0.010')
+                ledger.record_clock_preflight(1001, path=pf0, expected_sha=sha0, instance_id='inst-drift', clock_epoch=1, now=t0)
+
+            # 3 consecutive 25-min renewals with +45ms crystal drift each -> +135ms cumulative (> 100ms hard gate!)
+            for step in (1, 2, 3):
+                elapsed_s = step * 1500
+                drift_ms = step * 45
+                now_dt = t0 + timedelta(seconds=elapsed_s, milliseconds=drift_ms)
+                pf_path, pf_sha = _write_preflight_blob(root, gid, instance_id='inst-drift', clock_epoch=1, at_dt=now_dt, offset='+0.010')
+                with patch.object(rest_clock, 'capture', return_value=sample_with_drift(elapsed_s, drift_ms)):
+                    ledger.record_clock_preflight(1001, path=pf_path, expected_sha=pf_sha, instance_id='inst-drift', clock_epoch=1, now=now_dt)
+
+            # Verify active() succeeds at +150ms cumulative drift (only +15ms from last slided anchor)
+            with closing(ledger.db(readonly=True)) as rdb:
+                row = ledger.state(rdb)
+                ledger.active(row, sample_with_drift(4800, 150))
+                # Sudden +150ms step in a single interval (+150ms from last anchor) MUST still fail closed!
+                with self.assertRaisesRegex(ValueError, 'LIVE_GRANT_CLOCK_CHANGED:UTC_CLOCK_DISCONTINUITY'):
+                    ledger.active(row, sample_with_drift(4810, 285))
+
+    def test_06_sustained_warmup_retries_transient_failure_and_heals_incomplete_tracks(self):
+        from types import SimpleNamespace
+
+        class _FakeBackfill:
+            call_counts = {}
+
+            def __init__(self, db, transport, clock=None, sleep=None, limit=18):
+                self.remaining = limit
+                self.requests = 0
+
+            def series(self, kind, inst, bar=None):
+                self.requests += 1
+                self.remaining -= 1
+                key = f'{inst}|{bar}'
+                n = _FakeBackfill.call_counts.get(key, 0) + 1
+                _FakeBackfill.call_counts[key] = n
+                # Simulate transient TimeoutError on round 1 for ETH 1H and 4H
+                if inst == 'ETH-USDT-SWAP' and bar in ('1H', '4H') and n == 1:
+                    return dict(state='GAPPED_OR_UNPROVEN', integer_points=0, errors=['TimeoutError'])
+                return dict(state='COMPLETE', integer_points=152, errors=[])
+
+        scope = SimpleNamespace(warmup=SimpleNamespace(PAGES=3, WARMUP=152, Backfill=_FakeBackfill))
+        sleeps = []
+        logs = []
+        transport = SimpleNamespace(
+            clock=lambda: datetime(2026, 12, 6, 16, 0, 0, tzinfo=timezone.utc),
+            sleep=lambda s: sleeps.append(s),
+            log=lambda ev, **kw: logs.append((ev, kw)),
+            ingest_role='HISTORICAL_IMPORT',
+        )
+        res = rest_trial.run_sustained_warmup(scope, None, transport, assets=('ETH-USDT-SWAP', 'BTC-USDT-SWAP'), periods=('1H', '4H', '1D'))
+        self.assertEqual(res['attempts'], 8)  # 6 initial + 2 retries
+        self.assertEqual(sleeps, [2])
+        for tk, tv in res['tracks'].items():
+            self.assertEqual(tv['state'], 'COMPLETE', tk)
+
+        # Verify heal_incomplete_warmup_tracks only heals tracks with < 152 closed bars
+        from development.bus import schema as bus
+        with TemporaryDirectory() as tmp:
+            db = bus.Bus(Path(tmp) / 'heal.sqlite')
+            db.initialize()
+            t0 = datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+            rx_iso = crypto.iso(t0 + timedelta(hours=153))
+            with db.submit() as w:
+                rid = w.raw(
+                    receipt_key='r-heal', source='OKX', source_type=crypto.MOCK,
+                    request={'path': '/candles'}, http_status=200, system_received_at=rx_iso,
+                    sha256=bus.digest(b'{}'), body=b'{}',
+                )
+                for i in range(152):
+                    op = t0 + timedelta(hours=i)
+                    cl = op + timedelta(hours=1)
+                    w.append(
+                        'market_bars', record_key=f'OKX|BTC|1H|{i}', revision=1, raw_id=rid,
+                        event_time=crypto.iso(cl), first_published_at=None, system_received_at=rx_iso,
+                        exchange='OKX', instrument=BTC, interval='1H', open_at=crypto.iso(op), close_at=crypto.iso(cl),
+                        closed=1, price_basis='TRADE', open='95000', high='95100', low='94900', close='95050', volume='10',
+                    )
+            _FakeBackfill.call_counts.clear()
+            healed = rest_trial.heal_incomplete_warmup_tracks(scope, db, transport, assets=(BTC,), periods=('1H', '4H'))
+            self.assertEqual(len(healed), 1)
+            self.assertEqual(healed[0]['period'], '4H')
+            self.assertEqual(healed[0]['result_state'], 'COMPLETE')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

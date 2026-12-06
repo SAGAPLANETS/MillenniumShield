@@ -446,7 +446,8 @@ class Ledger:
             db.execute('BEGIN IMMEDIATE')
             row = self.state(db)
             need(row['supervisor'] == owner, 'LIVE_SUPERVISOR_OWNER_MISMATCH')
-            self.active(row, rest_clock.capture())
+            anchor_sample = rest_clock.capture()
+            self.active(row, anchor_sample)
             if instance_id is not None and row['instance_id'] != instance_id:
                 db.execute('UPDATE grant_state SET instance_id=? WHERE id=1', (instance_id,))
                 row = self.state(db)
@@ -454,17 +455,18 @@ class Ledger:
                 need(row['clock_epoch'] == clock_epoch, 'LIVE_CLOCK_EPOCH_MISMATCH')
             ok, err, meta = self._validate_preflight_blob(str(path), expected_sha, row, now=now)
             need(ok, f'LIVE_CLOCK_PREFLIGHT_INVALID:{err}')
+            anchor_json = json.dumps(anchor_sample)
             db.execute(
                 '''UPDATE grant_state
-                   SET preflight_path=?, preflight_sha256=?, preflight_at=?, preflight_expires_at=?
+                   SET anchor=?, preflight_path=?, preflight_sha256=?, preflight_at=?, preflight_expires_at=?
                    WHERE id=1''',
-                (str(path), expected_sha, meta['at'], meta['expires_at']),
+                (anchor_json, str(path), expected_sha, meta['at'], meta['expires_at']),
             )
             db.execute(
                 '''UPDATE clock_epochs
-                   SET instance_id=?, preflight_path=?, preflight_sha256=?, preflight_at=?, preflight_expires_at=?
+                   SET anchor=?, instance_id=?, preflight_path=?, preflight_sha256=?, preflight_at=?, preflight_expires_at=?
                    WHERE epoch=?''',
-                (row['instance_id'], str(path), expected_sha, meta['at'], meta['expires_at'], row['clock_epoch']),
+                (anchor_json, row['instance_id'], str(path), expected_sha, meta['at'], meta['expires_at'], row['clock_epoch']),
             )
 
     def quarantine_clock_epoch(self, reason, *, expected_epoch=None):
