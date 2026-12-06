@@ -216,7 +216,12 @@ def maybe_refresh_sustained_preflight(
     now_dt = now if now is not None else datetime.now(timezone.utc)
     cur_epoch = int(state.get('clock_epoch') or 1)
     exp_text = state.get('preflight_expires_at')
-    if exp_text:
+    gate = ledger.live_gate_status(now=now_dt)
+    unc = gate.get('uncertainty_seconds')
+    needs_unc_refresh = (not gate.get('ok') and gate.get('reason') == 'CLOCK_PREFLIGHT_UNCERTAINTY_EXCEEDED') or (
+        unc is not None and float(unc) >= 0.235
+    )
+    if exp_text and not needs_unc_refresh:
         remaining = (datetime.fromisoformat(exp_text) - now_dt).total_seconds()
         if remaining > lead_seconds:
             return dict(action='FRESH', remaining_seconds=remaining, clock_epoch=cur_epoch)
@@ -312,10 +317,11 @@ def run_live(*, background_grant=None):
                                 instance_id=instance_id,
                                 clock_root=clock_root_live,
                             )
+                            refresh_fields = {k: v for k, v in refresh_res.items() if k != 'action'}
                             if refresh_res['action'] == 'REFRESHED':
-                                event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESHED', **refresh_res)
+                                event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESHED', **refresh_fields)
                             elif refresh_res['action'] == 'FAILED':
-                                event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESH_FAILED', **refresh_res)
+                                event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESH_FAILED', **refresh_fields)
                         except (ValueError, OSError) as exc:
                             event(log, 'LIVE_CLOCK_PREFLIGHT_REFRESH_FAILED', reason=str(exc))
                     if not stopped:
