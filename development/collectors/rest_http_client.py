@@ -11,7 +11,10 @@ from datetime import datetime, timezone
 import http.client
 from typing import Callable
 
-from . import rest_backoff
+if __package__:
+    from . import rest_backoff
+else:
+    import rest_backoff
 
 
 DEFAULT_HOST = 'www.okx.com'
