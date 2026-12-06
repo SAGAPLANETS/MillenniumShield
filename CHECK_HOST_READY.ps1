@@ -111,7 +111,7 @@ Write-Output ''
 Write-Output '=== 5. Signed Release Manifest + Git HEAD + 24h Budget Check ==='
 Push-Location -LiteralPath $repo
 try {
-    $pyCode = @"
+    $pyCode = @'
 import hashlib, json, sys
 from pathlib import Path
 from development.collectors import release_binding, rest_budget_sim
@@ -132,11 +132,11 @@ verified = release_binding.verify_manifest(
 )
 budget = rest_budget_sim.default_sustained_budget_report()
 assert budget['pass'], 'BUDGET_HEADROOM_CHECK_FAILED'
+pct = round(budget['baseline']['headroom_ratio'] * 100.0, 2)
 print('PASS: Manifest verified:', verified['release_id'], 'HEAD:', verified['commit_sha'])
 print('PASS: 24h budget baseline:', budget['baseline']['total_gets'], '/', budget['baseline']['max_gets'],
-      f"({budget['baseline']['headroom_ratio']*100:.2f}% headroom), stressed:",
-      budget['stressed']['total_gets'], '/', budget['stressed']['max_gets'])
-"@
+      '(' + str(pct) + '% headroom), stressed:', budget['stressed']['total_gets'], '/', budget['stressed']['max_gets'])
+'@
     & $python -B -X utf8 -c $pyCode $repo $ManifestPath
     if ($LASTEXITCODE -ne 0) {
         $failures.Add('MANIFEST_OR_BUDGET_VERIFY_FAILED')
