@@ -15,9 +15,9 @@ import time
 from uuid import UUID, uuid4
 
 from . import rest_analysis_feed as feed, verified_rest_view as view
-from ..collectors import rest_clock_preflight, rest_live_permit as permit
+from ..collectors import release_binding, rest_clock_preflight, rest_live_permit as permit
 from ..collectors.rest_candidate_tracks import SUSTAINED
-from ..collectors.rest_step04_handoff import replay_closed_trial
+from ..collectors.rest_step04_handoff import ensure_market_timezone, replay_closed_trial
 
 
 TRIALS = feed.LEGACY_RUN_ROOT
@@ -374,7 +374,32 @@ def run_live(*, background_grant=None):
                 event(log,'LIVE_RUN_FINISHED',grant_id=grant_id,spent=ledger.status()['spent'])
 
 
+def _load_verified_release_binding(manifest_path: Path) -> dict:
+    resolved = manifest_path.resolve()
+    manifest_sha = view.digest(resolved)
+    doc = json.loads(resolved.read_bytes())
+    frozen_pins = view.WORKSPACE / 'MS_P0_PUBLIC_REST_20261130' / 'source-integrity.json'
+    verified = release_binding.verify_manifest(
+        view.REPO,
+        resolved,
+        manifest_sha,
+        frozen_pins_path=frozen_pins,
+        expected_release_id=doc.get('release_id'),
+        expected_commit_sha=doc.get('commit_sha'),
+        check_git_head=True,
+        check_binary=True,
+        require_signature=True,
+    )
+    return dict(
+        release_id=verified['release_id'],
+        manifest_path=str(resolved),
+        manifest_sha256=manifest_sha,
+        commit_sha=verified['commit_sha'],
+    )
+
+
 def main():
+    ensure_market_timezone()
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--sealed-replay', action='store_true')
@@ -385,15 +410,18 @@ def main():
     parser.add_argument('--max-gets',type=int)
     parser.add_argument('--probe-policy',choices=(*permit.PROBE_POLICIES,'per-track'))
     parser.add_argument('--scope',choices=permit.RUN_SCOPES)
+    parser.add_argument('--release-manifest',type=Path)
     args = parser.parse_args()
     if args.authorize_live is not None:
+        rb = _load_verified_release_binding(args.release_manifest) if args.release_manifest is not None else None
         grant = permit.issue(args.authorize_live,args.minutes,args.max_gets,probe_policy=args.probe_policy or 'strict',
-                             run_scope=args.scope or 'full')
+                             run_scope=args.scope or 'full',release_binding=rb)
         print('LIVE_GRANT_ISSUED',grant['grant_id'],'expires',grant['expires_at'],'max GETs',grant['max_gets'],
-              'scope',grant['run_scope'],'probe',grant['probe_policy'] if grant['run_scope']!='candles-only' else 'not-run')
+              'scope',grant['run_scope'],'probe',grant['probe_policy'] if grant['run_scope']!='candles-only' else 'not-run',
+              'release',rb['release_id'] if rb else 'UNBOUND')
         return 0
-    if any(value is not None for value in (args.minutes,args.max_gets,args.probe_policy,args.scope)):
-        parser.error('--minutes, --max-gets, --probe-policy and --scope require --authorize-live')
+    if any(value is not None for value in (args.minutes,args.max_gets,args.probe_policy,args.scope,args.release_manifest)):
+        parser.error('--minutes, --max-gets, --probe-policy, --scope and --release-manifest require --authorize-live')
     if args.replay_worker is not None:
         if UUID(args.replay_worker).hex != args.replay_worker:
             raise ValueError('REPLAY_SESSION_INVALID')

@@ -114,11 +114,11 @@ class Capture:
         require(raw is not None and raw['source'] == 'OKX' and raw['http_status'] == 200
                 and row['source_type'] == raw['source_type'] == crypto.REAL and row['first_published_at'] is None
                 and row['system_received_at'] == raw['system_received_at'], 'BUS_SOURCE_MISMATCH')
-        require(self.start <= received <= min(self.end, cutoff)
-                and timedelta(0) <= received - event <= TTL, 'EVENT_RECEIPT_TIME_UNQUALIFIED')
+        require(self.start <= received <= min(self.end, cutoff), 'EVENT_RECEIPT_TIME_UNQUALIFIED')
         has_causal = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='causal_time_records'"
         ).fetchone()
+        ct = None
         if has_causal:
             ct = db.execute(
                 'SELECT qualification_status, effective_available_at FROM causal_time_records WHERE raw_id=? AND record_key=?',
@@ -129,6 +129,11 @@ class Capture:
                     ct['qualification_status'] == 'QUALIFIED' and ct['effective_available_at'] <= crypto.iso(cutoff),
                     'CAUSAL_TIME_QUARANTINED_OR_NOT_YET_AVAILABLE',
                 )
+        delta_sec = (received - event).total_seconds()
+        if not bar and ct is not None and ct['qualification_status'] == 'QUALIFIED':
+            require(-crypto.MAX_FAST_SKEW_SECONDS <= delta_sec <= TTL.total_seconds(), 'EVENT_RECEIPT_TIME_UNQUALIFIED')
+        else:
+            require(0.0 <= delta_sec <= TTL.total_seconds(), 'EVENT_RECEIPT_TIME_UNQUALIFIED')
         meta = json.loads(raw['request_json'], object_pairs_hook=crypto.unique_pairs)
         target = tracks.minute_target(asset) if bar else f'{crypto.PATH["TRADE"]}?instId={asset}'
         if bar:
@@ -164,7 +169,8 @@ class Capture:
         if bar:
             decoded = tracks.decode_minute(crypto, body, received, asset)
         else:
-            decoded, _ = crypto.decode(body, 'TRADE', asset, None, received)
+            skew_limit = crypto.MAX_FAST_SKEW_SECONDS if (ct is not None and ct['qualification_status'] == 'QUALIFIED') else 0.0
+            decoded, _ = crypto.decode(body, 'TRADE', asset, None, received, max_fast_skew_seconds=skew_limit)
         matching = [fields for source_table, timestamp, fields in decoded
                     if source_table == table and timestamp == row['event_time']]
         require(len(matching) == 1 and all(row[key] == value for key, value in matching[0].items()),

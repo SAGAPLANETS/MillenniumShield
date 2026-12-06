@@ -35,6 +35,9 @@ BASE = '4a2d7ff2421cd62e89418a2922b02be86092cb5f'
 HOST = 'www.okx.com'
 ASSETS = ('ETH-USDT-SWAP', 'BTC-USDT-SWAP')
 PERIODS = ('1H', '4H', '1D')
+SUSTAINED_FAST_INTERVAL_SECONDS = 75
+SUSTAINED_SLOW_INTERVAL_SECONDS = 900
+SUSTAINED_HIGH_PERIOD_INTERVAL_SECONDS = 3600
 REQUEST_WALL_SECONDS = 15
 CANDLE_IDLE_HEARTBEAT_SECONDS = 60
 RECOVERABLE_BAR_TRANSPORT_ERRORS = {
@@ -685,6 +688,57 @@ def check_and_trigger_closed_bars(collector, db, crypto_mod, assets, periods, no
     return advanced
 
 
+def zero_gap_single_page_eligible(db, crypto_mod, instrument, bar, now_dt):
+    """Return True when steady-state zero-gap bar scan only needs 1 page (100 bars)."""
+    track = f'{instrument}|BARS|{bar}'
+    with db.read() as reader:
+        scans = reader.execute(
+            'SELECT missing_bars FROM collection_scans WHERE record_key=? ORDER BY revision DESC LIMIT 1',
+            (track,),
+        )
+        if not scans or scans[0]['missing_bars'] != 0:
+            return False
+        latest = reader.execute(
+            """SELECT max(open_at) FROM market_bars
+               WHERE exchange='OKX' AND instrument=? AND interval=? AND price_basis='TRADE' AND closed=1""",
+            (instrument, bar),
+        )[0][0]
+    if not latest:
+        return False
+    end_sec = crypto_mod.boundary(now_dt, bar)
+    latest_sec = int(datetime.fromisoformat(latest).timestamp())
+    return (end_sec - latest_sec) <= 50 * crypto_mod.WIDTH[bar]
+
+
+def schedule_sustained(
+    collector,
+    *,
+    fast_interval=SUSTAINED_FAST_INTERVAL_SECONDS,
+    slow_interval=SUSTAINED_SLOW_INTERVAL_SECONDS,
+    cycles=None,
+):
+    """Bounded sustained scheduler conserving 24h GET budget while honoring all track TTLs."""
+    fast = slow = 0
+    n = 0
+
+    def fast_tick():
+        nonlocal n, fast
+        now = collector.mono()
+        if now >= fast and (cycles is None or n < cycles):
+            fast = now + fast_interval
+            collector.fast()
+            n += 1
+
+    while cycles is None or n < cycles:
+        fast_tick()
+        now = collector.mono()
+        if now >= slow:
+            slow = now + slow_interval
+            collector.slow(fast_tick)
+        if cycles is None or n < cycles:
+            collector.sleep(max(0, min(fast, slow) - collector.mono()))
+
+
 def main():
     require(LIVE is not None, 'NEW_LIVE_AUTHORIZATION_REQUIRED')
     candles_only = LIVE.run_scope=='candles-only'
@@ -767,8 +821,16 @@ def main():
 
         class AnalyzingCollector(scope.ScopedCollector):
             full_scan_active = False
+            last_high_period_scan = None
 
             def bars(self, instrument, bar, tick=lambda:None):
+                if sustained and zero_gap_single_page_eligible(db, crypto, instrument, bar, self.clock()):
+                    prev_pages = self.pages
+                    self.pages = 1
+                    try:
+                        return watch_track(transport,instrument,'BARS',super().bars,instrument,bar,tick,period=bar)
+                    finally:
+                        self.pages = prev_pages
                 return watch_track(transport,instrument,'BARS',super().bars,instrument,bar,tick,period=bar)
 
             def fast_observation(self, instrument, kind, ttl):
@@ -823,13 +885,22 @@ def main():
                             for period in PERIODS:
                                 self.bars(instrument,period,tick)
                     elif sustained:
+                        mono_now = self.mono()
+                        high_due = (
+                            self.last_high_period_scan is None
+                            or (mono_now - self.last_high_period_scan) >= SUSTAINED_HIGH_PERIOD_INTERVAL_SECONDS
+                        )
                         for instrument in ASSETS:
                             for period in (*PERIODS,*tracks.EXTRA_FROZEN_BARS):
+                                if period in ('4H', '1D') and not high_due and zero_gap_single_page_eligible(db, crypto, instrument, period, self.clock()):
+                                    continue
                                 self.bars(instrument,period,tick)
                             for kind in ('OI',*tracks.FUNDING):
                                 tick()
                                 self.fast_observation(instrument,kind,1800)
                             self.repair_minute(instrument,tick)
+                        if high_due:
+                            self.last_high_period_scan = mono_now
                         transport.log('SUSTAINED_TRACK_STATES',tracks=crypto.status(db,crypto.utcnow()))
                     else:
                         super().slow(tick)
@@ -902,7 +973,10 @@ def main():
             else:
                 history = load(history_path)
             recovery.after_scan(analyze('historical-warmup'))
-            crypto.schedule(collector)
+            if sustained:
+                schedule_sustained(collector)
+            else:
+                crypto.schedule(collector)
         except TrialStop as stop:
             reason = str(stop)
         except KeyboardInterrupt:

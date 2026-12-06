@@ -10,6 +10,7 @@ import sys
 
 from . import rest_analysis_feed as feed
 from ..collectors import rest_live_permit as live
+from ..collectors.rest_step04_handoff import ensure_market_timezone
 from ..step10 import rest_alert_monitor as alert_monitor
 
 
@@ -189,6 +190,7 @@ def _safe_historical_meta(directory):
 
 
 def current_view(directory, *, live_mode=False, alert_journal_path=None):
+    ensure_market_timezone()
     if live_mode:
         require(directory.resolve().parent==live.FEEDS.resolve(), 'LIVE_VIEW_PATH_REQUIRED')
         now_utc = datetime.now(timezone.utc)

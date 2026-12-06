@@ -18,13 +18,13 @@ EXPECTED_SAFETY = {
     'AUTO_TRADE': 'PROHIBITED',
 }
 
-# Stage 4 FCR-authorized modifications within the historical 79 files (never altering original 3 worktrees).
+# Stage 4 + P0 FCR-authorized modifications within the historical 79 files (never altering original 3 worktrees).
 STAGE4_FCR_AUTHORIZED_DELTAS = {
-    'development/bus/schema.py': 'FCR-2',
-    'development/collectors/crypto_collector.py': 'FCR-2+STAGE4-SEC-NET-HARDENING',
+    'development/bus/schema.py': 'FCR-2+P0-BOUNDED-FAST-SKEW',
+    'development/collectors/crypto_collector.py': 'FCR-2+STAGE4-SEC-NET-HARDENING+P0-BOUNDED-FAST-SKEW',
     'development/collectors/crypto_warmup.py': 'STAGE4-SEC-NET-HARDENING',
     'development/collectors/macro_collector.py': 'STAGE4-SEC-NET-HARDENING',
-    'development/regime/step04_adapter.py': 'FCR-2',
+    'development/regime/step04_adapter.py': 'FCR-2+P0-OPTIONAL-MACRO-ADVISORY',
     'development/step10/ws_connector.py': 'STAGE4-SEC-NET-HARDENING',
     'development/step10/ws_smoke.py': 'STAGE4-SEC-NET-HARDENING',
     'development/bus/test_bus.py': 'FCR-3',
