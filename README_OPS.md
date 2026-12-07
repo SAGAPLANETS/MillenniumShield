@@ -2,7 +2,30 @@
 
 > **安全边界提示**：本系统当前保持只读采集与离线/纸面研究模式（`PIT_VALID=0`、`STEP05_REAL_FORECAST=ABSTAIN`、`STEP06_REAL_ROUTE=WAIT`、`FORMAL_TRADE_PERMISSION=DENY`、`AUTO_TRADE=PROHIBITED`），**不包含私钥，也不会执行任何真实下单**。
 
-所有命令均在普通 Windows PowerShell 中直接粘贴运行即可。
+---
+
+## 0. 推荐：V19 风格统一入口 (`RUN.ps1`)
+
+只需要记住这一条命令，进入交互式中文菜单（`[1]`–`[8]` 覆盖体检、24h 采集、C++ 看板、7 天 SLO 汇总、网格爆仓压测、12 步纸面复盘、回归测试、停止任务）：
+
+```powershell
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1'
+```
+
+也支持直接传 `-Action` 一行非交互执行：
+
+```powershell
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1' -Action Check      # 主机体检
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1' -Action Start24H   # 自动体检并启动新一轮 24h
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1' -Action Dashboard  # 自动打开最新 C++ 指挥台
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1' -Action Status     # 7 天 SLO + 影子账本 + Step06 门控
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1' -Action PaperLoop  # 12 步纸面闭环复盘
+& 'H:\MillenniumShield_Unified\p1-unified-integration\RUN.ps1' -Action Test       # 46 项离线回归测试
+```
+
+---
+
+以下是底层单独命令参考（供排查或定制参数时使用）：
 
 ---
 

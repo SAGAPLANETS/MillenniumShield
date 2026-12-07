@@ -187,8 +187,8 @@ class P1BudgetAndLauncherTests(unittest.TestCase):
                 self.assertEqual(verified['price'], '95000')
 
     def test_04_authorize_live_release_manifest_binding_and_ps1_syntax(self):
-        # 1) Verify both PowerShell scripts parse with zero syntax errors
-        for script_name in ('CHECK_HOST_READY.ps1', 'START_UNIFIED_SUSTAINED.ps1'):
+        # 1) Verify all PowerShell launcher scripts parse with zero syntax errors
+        for script_name in ('RUN.ps1', 'CHECK_HOST_READY.ps1', 'START_UNIFIED_SUSTAINED.ps1'):
             script_path = REPO / script_name
             self.assertTrue(script_path.is_file(), f'Missing {script_path}')
             ps_check = (
