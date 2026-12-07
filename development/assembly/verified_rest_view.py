@@ -39,7 +39,39 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
-def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None):
+def compute_regime_v2_summary(db_path, as_of_iso):
+    """Best-effort read-only P2 orthogonal regime (R1..R4 x BULL/BEAR/NEUTRAL) for Step 12."""
+    from ..bus import schema as bus
+    from ..regime import regime_math_v2 as rm2
+
+    if not db_path or not Path(db_path).is_file() or not as_of_iso:
+        return {}
+    out = {}
+    try:
+        market_bus = bus.Bus(Path(db_path))
+        with market_bus.read() as rd:
+            rows = bus.as_of(rd, 'market_bars', as_of_iso, closed_only=True)
+        for inst in ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'):
+            bars = sorted(
+                [r for r in rows if r['instrument'] == inst and r['interval'] == '1H' and r['price_basis'] == 'TRADE'],
+                key=lambda r: r['close_at'],
+            )
+            closes = [float(r['close']) for r in bars]
+            if len(closes) >= 40:
+                reg = rm2.analyze_regime_v2(closes)
+                out[inst] = dict(
+                    regime_code=reg['regime_code'],
+                    trend_direction=reg['trend_direction'],
+                    orthogonal_state=reg['orthogonal_state'],
+                    ou_stationary=reg['features']['ou'].get('stationarity_supported'),
+                    vr=reg['features']['variance_ratio'].get('vr'),
+                )
+    except (ValueError, KeyError, OSError, sqlite3.Error):
+        return {}
+    return out
+
+
+def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None, regime_v2=None):
     features = analysis.get('features') or {}
     last_close = min((row['last_close_at'] for name,row in features.items()
                      if name.endswith('|1H')), default=None)
@@ -74,7 +106,8 @@ def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None
                             fast_tracks=(live_health or {}).get('tracks',{}),
                             fresh_tracks=(live_health or {}).get('fresh_tracks',[]),
                             blind_tracks=(live_health or {}).get('blind_tracks',[]),
-                            fast_reason=(live_health or {}).get('reason')),
+                            fast_reason=(live_health or {}).get('reason'),
+                            regime_v2=regime_v2 or {}),
                 grid=dict(forecast=SAFETY['STEP05_REAL_FORECAST'], route=SAFETY['STEP06_REAL_ROUTE']),
                 risk=risk, audit=audit)
 
@@ -264,13 +297,15 @@ def current_view(directory, *, live_mode=False, alert_journal_path=None):
                  state_saved=analysis.get('state_id') is not None, closed_bars=sum(x['bars'] for x in tracks.values()),
                  bar_receipts=analysis.get('capture_bar_receipts_verified'),
                  trigger=item.get('trigger'))
+    regime_v2 = None
     if live_mode:
         audit['request_slots'] = state['spent']
         audit['clock_epoch'] = gate.get('clock_epoch')
         audit['preflight_expires_at'] = gate.get('preflight_expires_at')
         audit['source_label'] = 'OKX 只读 K 线实采' if candles_only else 'OKX 独立授权实采'
+        regime_v2 = compute_regime_v2_summary(ledger.run / 'step02.sqlite', analysis.get('asof_time'))
     return format_view(analysis,audit,tracks,live_health=health if live_mode else None,
-                       alert_summary=alert_summary if live_mode else None)
+                       alert_summary=alert_summary if live_mode else None, regime_v2=regime_v2)
 
 
 def forbid_network(event, _):
