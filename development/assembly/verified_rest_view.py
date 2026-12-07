@@ -71,7 +71,25 @@ def compute_regime_v2_summary(db_path, as_of_iso):
     return out
 
 
-def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None, regime_v2=None):
+def compute_step03_calendar_advisory(as_of_iso):
+    """Best-effort zero-network Layer-1 public macro calendar advisory for Step 12."""
+    from ..collectors import step03_public_calendar as s3cal
+
+    if not as_of_iso:
+        return None
+    try:
+        rep = s3cal.evaluate_default_calendar_window(as_of_iso)
+        return dict(
+            risk_window_state=rep['risk_window_state'],
+            active_count=len(rep['active_events']),
+            next_event=rep.get('next_scheduled_event'),
+            blocks_track_a=False,
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None, regime_v2=None, calendar_advisory=None):
     features = analysis.get('features') or {}
     last_close = min((row['last_close_at'] for name,row in features.items()
                      if name.endswith('|1H')), default=None)
@@ -107,7 +125,8 @@ def format_view(analysis, audit, tracks, *, live_health=None, alert_summary=None
                             fresh_tracks=(live_health or {}).get('fresh_tracks',[]),
                             blind_tracks=(live_health or {}).get('blind_tracks',[]),
                             fast_reason=(live_health or {}).get('reason'),
-                            regime_v2=regime_v2 or {}),
+                            regime_v2=regime_v2 or {},
+                            step03_calendar_advisory=calendar_advisory),
                 grid=dict(forecast=SAFETY['STEP05_REAL_FORECAST'], route=SAFETY['STEP06_REAL_ROUTE']),
                 risk=risk, audit=audit)
 
@@ -298,6 +317,7 @@ def current_view(directory, *, live_mode=False, alert_journal_path=None):
                  bar_receipts=analysis.get('capture_bar_receipts_verified'),
                  trigger=item.get('trigger'))
     regime_v2 = None
+    calendar_advisory = compute_step03_calendar_advisory(analysis.get('asof_time'))
     if live_mode:
         audit['request_slots'] = state['spent']
         audit['clock_epoch'] = gate.get('clock_epoch')
@@ -305,7 +325,8 @@ def current_view(directory, *, live_mode=False, alert_journal_path=None):
         audit['source_label'] = 'OKX 只读 K 线实采' if candles_only else 'OKX 独立授权实采'
         regime_v2 = compute_regime_v2_summary(ledger.run / 'step02.sqlite', analysis.get('asof_time'))
     return format_view(analysis,audit,tracks,live_health=health if live_mode else None,
-                       alert_summary=alert_summary if live_mode else None, regime_v2=regime_v2)
+                       alert_summary=alert_summary if live_mode else None,
+                       regime_v2=regime_v2, calendar_advisory=calendar_advisory)
 
 
 def forbid_network(event, _):

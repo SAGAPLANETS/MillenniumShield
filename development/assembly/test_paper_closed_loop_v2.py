@@ -116,6 +116,59 @@ class PaperClosedLoopV2Tests(unittest.TestCase):
             actions = set(c['step09']['recommended_action'] for c in rep['cycles'])
             self.assertTrue(actions.intersection({'PAUSE', 'REDUCE', 'FLATTEN', 'CIRCUIT_BREAK'}), actions)
 
+    def test_03_step03_public_calendar_treasury_parser_and_cpp_step12_regime_v2_decode(self):
+        import subprocess
+        from ..collectors import step03_public_calendar as s3cal
+
+        # 1. Public calendar registry: CLEAR with upcoming CPI on Dec 8; PRE_EVENT_CAUTION 1h before Dec 16 FOMC
+        c_clear = s3cal.evaluate_default_calendar_window('2026-12-08T04:00:00Z')
+        self.assertEqual(c_clear['risk_window_state'], 'CLEAR')
+        self.assertEqual(c_clear['next_scheduled_event']['event_id'], 'CPI-2026-12')
+
+        c_pre = s3cal.evaluate_default_calendar_window('2026-12-16T18:00:00Z')
+        self.assertEqual(c_pre['risk_window_state'], 'PRE_EVENT_CAUTION')
+        self.assertFalse(c_pre['BLOCKS_TRACK_A'])
+
+        # 2. Pure offline Treasury Daily Par Yield CSV parser -> Layer-2 causal feature pack
+        sample_csv = 'Date,2 Yr,10 Yr,30 Yr\n12/07/2026,4.12,4.28,4.51\n'
+        obs = s3cal.parse_treasury_daily_yield_csv(sample_csv, received_at_utc='2026-12-07T21:15:00Z')
+        self.assertEqual(len(obs), 3)
+        pack = s3v2.build_macro_incremental_feature_pack('2026-12-08T04:00:00Z', obs)
+        self.assertEqual(pack['status'], 'ADVISORY_FEATURES_READY')
+        self.assertAlmostEqual(pack['features']['US10Y']['value'], 4.28)
+        self.assertFalse(pack['BLOCKS_TRACK_A'])
+
+        # 3. Native C++ Step 12 decoder parses regime_v2 and step03_calendar_advisory cleanly
+        decode_exe = Path(r'H:\MillenniumShield_Unified\MS_UNIFIED_P0_20261205\bin\test_step12_decode.exe')
+        if decode_exe.is_file():
+            analysis = dict(
+                gate_status='READY',
+                asof_time='2026-12-08T04:00:00.000000+00:00',
+                macro={'status': 'UNAVAILABLE'},
+                macro_gate_mode='OPTIONAL_ADVISORY',
+                features={
+                    f'{inst}|{p}': {'last_close_at': '2026-12-08T04:00:00.000000+00:00', 'window_bars': 152}
+                    for inst in ('BTC-USDT-SWAP', 'ETH-USDT-SWAP') for p in ('1H', '4H', '1D')
+                },
+            )
+            tracks = {k: {'bars': 152, 'classification': 'R1'} for k in analysis['features']}
+            audit = dict(run_id='a' * 32, evidence_hash='b' * 64, source_label='TEST', closed_bars=912)
+            payload = vrv.format_view(
+                analysis, audit, tracks,
+                live_health={'state': 'FRESH', 'tracks': {}, 'fresh_tracks': [], 'blind_tracks': []},
+                regime_v2={'BTC-USDT-SWAP': {'orthogonal_state': 'R2_BULL', 'vr': 1.18}},
+                calendar_advisory=vrv.compute_step03_calendar_advisory('2026-12-08T04:00:00Z'),
+            )
+            with TemporaryDirectory() as tmp:
+                jpath = Path(tmp) / 'step12_v2.json'
+                jpath.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+                proc = subprocess.run([str(decode_exe), str(jpath), 'expect_ok'], capture_output=True, text=True, encoding='utf-8', timeout=10)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn('宏观日历窗口', proc.stdout)
+                self.assertIn('CPI-2026-12', proc.stdout)
+                self.assertIn('正交状态 V2 BTC-USDT-SWAP', proc.stdout)
+                self.assertIn('R2_BULL', proc.stdout)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

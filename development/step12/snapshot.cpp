@@ -274,6 +274,25 @@ ReadResult decode_sealed_rest(const JsonObject& root) {
         } else {
             line(m,L"宏观依赖",macro_stat);
         }
+        const auto cal_adv=maybe_object(market,L"step03_calendar_advisory");
+        if(cal_adv.Size()>0) {
+            auto cal_str=text(cal_adv,L"risk_window_state");
+            const auto nxt=maybe_object(cal_adv,L"next_event");
+            if(nxt.Size()>0) {
+                cal_str+=L" · 下次 "+text(nxt,L"event_id")+L" ("+text(nxt,L"scheduled_at_utc")+L")";
+            }
+            line(m,L"宏观日历窗口",cal_str);
+        }
+        const auto rv2=maybe_object(market,L"regime_v2");
+        if(rv2.Size()>0) {
+            for(auto entry:rv2) {
+                if(entry.Value().ValueType()!=JsonValueType::Object) continue;
+                const auto robj=entry.Value().GetObject();
+                const auto ortho=text(robj,L"orthogonal_state");
+                const auto vr=number(robj,L"vr",3);
+                line(m,(L"正交状态 V2 "+std::wstring(entry.Key())).c_str(),ortho+L" (VR="+vr+L")");
+            }
+        }
     }
     for(auto entry:tracks) {
         const auto item=entry.Value().GetObject();

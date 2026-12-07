@@ -47,6 +47,7 @@ from typing import Any
 from ..bus import schema as bus
 from ..collectors import p3_slo_aggregator as slo_agg
 from ..collectors import step03_advisory_v2 as s3v2
+from ..collectors import step03_public_calendar as s3cal
 from ..forecast import shadow_forward_ledger as sfl
 from ..forecast import slim_step05_v2 as s5v2
 from ..regime import regime_math_v2 as rm2
@@ -392,7 +393,7 @@ def run_12step_paper_closed_loop(
         horizon_td = timedelta(seconds=horizon_seconds)
 
         cycles: list[dict[str, Any]] = []
-        cal_evs = calendar_events or []
+        cal_evs = calendar_events if calendar_events is not None else s3cal.load_calendar_events()
 
         for inst in instruments:
             t_cur = first_live
