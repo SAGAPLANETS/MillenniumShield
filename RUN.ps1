@@ -142,7 +142,7 @@ function Invoke-StatusRollup {
 import json, sys
 from pathlib import Path
 from development.collectors import p3_slo_aggregator as slo_agg
-from development.forecast import shadow_forward_ledger as sfl, slim_step05_v2 as s5v2
+from development.forecast import shadow_forward_ledger as sfl, slim_step05_flow_v3 as s5v3, slim_step05_v2 as s5v2
 from development.step06 import p3_conditional_unlock_gate as unlock
 
 ledger_path = Path(sys.argv[1])
@@ -150,10 +150,12 @@ caps = sys.argv[2:]
 slo = slo_agg.evaluate_7d_slo(caps)
 rollups = [slo_agg.rollup_capture_into_shadow_ledger(c, ledger_path) for c in caps]
 ledger = sfl.ShadowForwardLedger(ledger_path)
-eval_btc = s5v2.evaluate_slim_vs_random_walk(ledger, instrument='BTC-USDT-SWAP', horizon_seconds=14400)
-eval_eth = s5v2.evaluate_slim_vs_random_walk(ledger, instrument='ETH-USDT-SWAP', horizon_seconds=14400)
-gate_btc = unlock.evaluate_step06_conditional_unlock(slo_report=slo, slim_eval_report=eval_btc)
-gate_eth = unlock.evaluate_step06_conditional_unlock(slo_report=slo, slim_eval_report=eval_eth)
+eval_btc_v2 = s5v2.evaluate_slim_vs_random_walk(ledger, instrument='BTC-USDT-SWAP', horizon_seconds=14400)
+eval_btc_v3 = s5v2.evaluate_slim_vs_random_walk(ledger, instrument='BTC-USDT-SWAP', horizon_seconds=14400, candidate_model=s5v3.MODEL_ID)
+eval_eth_v2 = s5v2.evaluate_slim_vs_random_walk(ledger, instrument='ETH-USDT-SWAP', horizon_seconds=14400)
+eval_eth_v3 = s5v2.evaluate_slim_vs_random_walk(ledger, instrument='ETH-USDT-SWAP', horizon_seconds=14400, candidate_model=s5v3.MODEL_ID)
+gate_btc = unlock.evaluate_step06_conditional_unlock(slo_report=slo, slim_eval_report=eval_btc_v3)
+gate_eth = unlock.evaluate_step06_conditional_unlock(slo_report=slo, slim_eval_report=eval_eth_v3)
 
 out = {
     'slo_status': slo['slo_status'],
@@ -162,8 +164,12 @@ out = {
     'min_budget_headroom_ratio': slo['summary']['min_budget_headroom_ratio'],
     'total_preflight_refreshes': slo['summary']['total_preflight_refreshes'],
     'crash_runs': slo['summary']['crash_runs'],
-    'btc_4h_settled': eval_btc['evaluation']['count'],
-    'eth_4h_settled': eval_eth['evaluation']['count'],
+    'btc_4h_settled': eval_btc_v3['evaluation']['count'],
+    'eth_4h_settled': eval_eth_v3['evaluation']['count'],
+    'btc_v2_crps_skill': eval_btc_v2['evaluation'].get('skill_scores', {}).get('crps_skill'),
+    'btc_v3_crps_skill': eval_btc_v3['evaluation'].get('skill_scores', {}).get('crps_skill'),
+    'eth_v2_crps_skill': eval_eth_v2['evaluation'].get('skill_scores', {}).get('crps_skill'),
+    'eth_v3_crps_skill': eval_eth_v3['evaluation'].get('skill_scores', {}).get('crps_skill'),
     'btc_step06_gate': gate_btc['unlock_decision'],
     'eth_step06_gate': gate_eth['unlock_decision'],
     'btc_blocking_gates': gate_btc['blocking_gates'],
@@ -237,6 +243,7 @@ function Invoke-RegressionTests {
     Push-Location -LiteralPath $RepoRoot
     try {
         & $PythonExe -B -m unittest `
+            development.forecast.test_slim_step05_flow_v3 `
             development.assembly.test_paper_closed_loop_v2 `
             development.step06.test_p3_slo_expansion_and_unlock `
             development.forecast.test_p2_math_remediation `

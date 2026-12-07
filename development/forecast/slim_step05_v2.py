@@ -175,10 +175,11 @@ def evaluate_slim_vs_random_walk(
     *,
     instrument: str,
     horizon_seconds: int,
+    candidate_model: str = MODEL_ID,
     min_samples: int = 30,
     hac_lag: int = 0,
 ) -> dict[str, Any]:
-    """Run MR-04 proper-scoring comparison of SLIM_STEP05_REGIME_V2 vs BASELINE_RANDOM_WALK_V1."""
+    """Run MR-04 proper-scoring comparison of a slim candidate model vs BASELINE_RANDOM_WALK_V1."""
     if horizon_seconds not in SLIM_HORIZONS_SECONDS:
         raise ValueError(f'SLIM_HORIZON_ONLY_4H_OR_24H:{horizon_seconds}')
 
@@ -196,7 +197,7 @@ def evaluate_slim_vs_random_walk(
                WHERE v.instrument=? AND v.horizon_seconds=?
                  AND v.model_id IN (?, 'BASELINE_RANDOM_WALK_V1')
                ORDER BY v.issued_at ASC""",
-            (instrument, horizon_seconds, MODEL_ID),
+            (instrument, horizon_seconds, candidate_model),
         ).fetchall()
 
     by_ts: dict[str, dict[str, dict[str, Any]]] = {}
@@ -223,8 +224,8 @@ def evaluate_slim_vs_random_walk(
     base_recs: list[dict[str, Any]] = []
     for ts in sorted(by_ts.keys()):
         pair = by_ts[ts]
-        if MODEL_ID in pair and 'BASELINE_RANDOM_WALK_V1' in pair:
-            cand_recs.append(pair[MODEL_ID])
+        if candidate_model in pair and 'BASELINE_RANDOM_WALK_V1' in pair:
+            cand_recs.append(pair[candidate_model])
             base_recs.append(pair['BASELINE_RANDOM_WALK_V1'])
 
     report = ps2.evaluate_vs_baseline(cand_recs, base_recs, min_samples=min_samples, hac_lag=hac_lag)
@@ -232,7 +233,7 @@ def evaluate_slim_vs_random_walk(
         schema=SCHEMA_VERSION,
         instrument=instrument,
         horizon_seconds=horizon_seconds,
-        candidate_model=MODEL_ID,
+        candidate_model=candidate_model,
         baseline_model='BASELINE_RANDOM_WALK_V1',
         evaluation=report,
         **SAFETY,

@@ -182,7 +182,7 @@ class PaperClosedLoopV2Tests(unittest.TestCase):
             self.assertTrue(r1['PAPER_SIMULATION_ONLY'])
             self.assertEqual(r1['STEP06_REAL_ROUTE'], 'WAIT')
             self.assertEqual(r1['issued_baseline_vintages'], 12)  # 2 inst * 2 horizons (4H,24H) * 3 baselines
-            self.assertEqual(r1['issued_slim_step05_vintages'], 4)  # 2 inst * 2 horizons
+            self.assertEqual(r1['issued_slim_step05_vintages'], 8)  # 2 inst * 2 horizons * (V2 + V3)
             self.assertEqual(r1['newly_settled_vintages'], 0)
             self.assertTrue(r1['step11_chain_ok'])
             self.assertEqual(r1['step11_chain_count'], 2)
@@ -191,9 +191,9 @@ class PaperClosedLoopV2Tests(unittest.TestCase):
             r1_dup = pcl.run_live_4h_shadow_and_paper_hook(market_bus, cap, t_first, trigger='new-bar-close-1H+4H')
             self.assertEqual(r1_dup['step11_chain_count'], 2)
 
-            # 4 hours later -> automatically settles all 8 matured 4H vintages & appends 2 new journal entries
+            # 4 hours later -> automatically settles all 10 matured 4H vintages & appends 2 new journal entries
             r2 = pcl.run_live_4h_shadow_and_paper_hook(market_bus, cap, t_second, trigger='new-bar-close-1H+4H')
-            self.assertEqual(r2['newly_settled_vintages'], 8)  # 2 inst * 4 models (4H horizon)
+            self.assertEqual(r2['newly_settled_vintages'], 10)  # 2 inst * 5 models (3 baselines + V2 + V3)
             self.assertTrue(r2['step11_chain_ok'])
             self.assertEqual(r2['step11_chain_count'], 4)
 

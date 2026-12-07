@@ -49,6 +49,7 @@ from ..collectors import p3_slo_aggregator as slo_agg
 from ..collectors import step03_advisory_v2 as s3v2
 from ..collectors import step03_public_calendar as s3cal
 from ..forecast import shadow_forward_ledger as sfl
+from ..forecast import slim_step05_flow_v3 as s5v3
 from ..forecast import slim_step05_v2 as s5v2
 from ..regime import regime_math_v2 as rm2
 from ..step06 import p3_conditional_unlock_gate as unlock
@@ -420,9 +421,10 @@ def run_12step_paper_closed_loop(
                 # Step 04 V2: Orthogonal Regime x Direction
                 s04 = rm2.analyze_regime_v2(closes)
 
-                # Step 05 V2: Slim forecast + Shadow Forward Ledger
+                # Step 05 V2 + V3: Slim forecasts + Shadow Forward Ledger
                 sfl.issue_baselines_from_bus(ledger, market_bus, inst, ts_iso, horizon_seconds=horizon_seconds, bar_interval='1H')
                 s05_out = s5v2.issue_slim_step05_from_bus(ledger, market_bus, inst, ts_iso, horizon_seconds=horizon_seconds, bar_interval='1H')
+                s05_v3_out = s5v3.issue_flow_v3_from_bus(ledger, market_bus, inst, ts_iso, horizon_seconds=horizon_seconds, bar_interval='1H')
                 s05_fc = s05_out['forecast']
 
                 # Step 06: Real unlock gate (stays WAIT) + tagged PAPER_SIMULATION_ONLY intent
@@ -591,7 +593,10 @@ def run_live_4h_shadow_and_paper_hook(
                 out_s5 = s5v2.issue_slim_step05_from_bus(
                     ledger, market_bus, inst, issue_ts, horizon_seconds=h_sec, bar_interval='1H',
                 )
-                issued_slim += 1
+                s5v3.issue_flow_v3_from_bus(
+                    ledger, market_bus, inst, issue_ts, horizon_seconds=h_sec, bar_interval='1H',
+                )
+                issued_slim += 2
                 if h_sec == 14400:
                     primary_fc = out_s5['forecast']
             except ValueError:

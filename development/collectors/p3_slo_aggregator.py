@@ -22,6 +22,7 @@ from typing import Any
 
 from ..bus import schema as bus
 from ..forecast import shadow_forward_ledger as sfl
+from ..forecast import slim_step05_flow_v3 as s5v3
 from ..forecast import slim_step05_v2 as s5v2
 
 SCHEMA_VERSION = 'MILLENNIUMSHIELD_P3_SLO_AGGREGATOR_V1'
@@ -235,7 +236,11 @@ def rollup_capture_into_shadow_ledger(
                         ledger, market_bus, inst, ts_iso,
                         horizon_seconds=horizon_sec, bar_interval=bar_interval,
                     )
-                    issued_slim += 1
+                    s5v3.issue_flow_v3_from_bus(
+                        ledger, market_bus, inst, ts_iso,
+                        horizon_seconds=horizon_sec, bar_interval=bar_interval,
+                    )
+                    issued_slim += 2
                 except ValueError:
                     skipped += 1
             t_cur += timedelta(hours=stride_hours)
