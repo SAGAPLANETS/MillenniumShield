@@ -142,6 +142,19 @@ def _norm_cdf(x):
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
+def _norm_ppf(p):
+    """Accurate inverse standard normal CDF via bisection (exact to 1e-12, zero external deps)."""
+    p = min(1.0 - 1e-12, max(1e-12, float(p)))
+    lo, hi = -8.0, 8.0
+    for _ in range(70):
+        mid = 0.5 * (lo + hi)
+        if _norm_cdf(mid) < p:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
 def quantify_external_event_incremental_impact(payload, *, enabled=True, allow_synthetic_for_test=False):
     """Quantify incremental post-event impact on BTC/ETH baseline forecast after discounting K-line absorption.
 
@@ -386,14 +399,28 @@ def quantify_external_event_incremental_impact(payload, *, enabled=True, allow_s
         adj_std_pct = math.sqrt(base_std ** 2 + extra_std_pct ** 2)
         adj_ret_pct = base_ret + residual_ret_delta_pct
 
-        # Convert shifted mean & std into shifted up-probability consistently via Gaussian z-shift
-        adj_prob = min(0.995, max(0.005, _norm_cdf(adj_ret_pct / max(adj_std_pct, 1e-6))))
-        delta_prob = adj_prob - base_prob
+        # MR-05 Zero-Shock Invariance: anchor probit shift directly to `base_prob` so that
+        # when residual_ret_delta_pct == 0 and extra_std_pct == 0, adj_prob == base_prob identically.
+        if abs(residual_ret_delta_pct) < 1e-12 and abs(extra_std_pct) < 1e-12:
+            adj_prob = base_prob
+            delta_prob = 0.0
+        else:
+            clamped_base = min(0.995, max(0.005, base_prob))
+            z_base = _norm_ppf(clamped_base)
+            z_adj = (z_base * base_std + residual_ret_delta_pct) / max(adj_std_pct, 1e-6)
+            adj_prob = min(0.995, max(0.005, _norm_cdf(z_adj)))
+            delta_prob = adj_prob - base_prob
 
-        # Shift interval relative to current observed price using residual return & updated uncertainty
+        # MR-05 Zero-Shock Invariance for price interval: anchor to baseline interval scaled by
+        # realized price ratio, shifted by residual return, and widened only by incremental std.
         z_90 = 1.6448536
-        adj_low = obs_price_after * (1.0 + (adj_ret_pct - z_90 * adj_std_pct) / 100.0)
-        adj_high = obs_price_after * (1.0 + (adj_ret_pct + z_90 * adj_std_pct) / 100.0)
+        price_ratio = obs_price_after / ref_price_before
+        delta_std_pct = adj_std_pct - base_std
+        adj_low = base_low * price_ratio * (1.0 + (residual_ret_delta_pct - z_90 * delta_std_pct) / 100.0)
+        adj_high = base_high * price_ratio * (1.0 + (residual_ret_delta_pct + z_90 * delta_std_pct) / 100.0)
+        if adj_low > adj_high:
+            mid = 0.5 * (adj_low + adj_high)
+            adj_low, adj_high = mid, mid
 
         horizon_results[h_key] = dict(
             horizon=h_key,
