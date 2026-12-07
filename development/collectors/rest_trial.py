@@ -889,6 +889,21 @@ def main():
                     transport.log('STEP04_VIEW_UPDATED', asof=at, path=entry['path'])
             except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
                 transport.log('STEP04_VIEW_ERROR', reason=str(exc), path=entry['path'])
+            if sustained and '4H' in str(stage) and entry['gate_status'] == 'READY':
+                try:
+                    from development.assembly import paper_closed_loop_v2 as pcl2
+                    hook_res = pcl2.run_live_4h_shadow_and_paper_hook(db, RUN, at, trigger=str(stage))
+                    transport.log(
+                        'LIVE_4H_SHADOW_PAPER_HOOK',
+                        trigger=stage,
+                        issued_baselines=hook_res['issued_baseline_vintages'],
+                        issued_slim=hook_res['issued_slim_step05_vintages'],
+                        settled=hook_res['newly_settled_vintages'],
+                        chain_ok=hook_res['step11_chain_ok'],
+                        chain_count=hook_res['step11_chain_count'],
+                    )
+                except Exception as exc:
+                    transport.log('LIVE_4H_SHADOW_PAPER_HOOK_ERROR', trigger=stage, reason=str(exc))
             print('Step04', stage, entry['gate_status'], entry['reason'] or entry['state_id'], flush=True)
             return result
 

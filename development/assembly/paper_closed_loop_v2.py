@@ -537,6 +537,135 @@ def run_12step_paper_closed_loop(
     return report
 
 
+def run_live_4h_shadow_and_paper_hook(
+    market_bus: bus.Bus,
+    run_dir: Path | str,
+    as_of_iso: str,
+    *,
+    trigger: str = 'new-bar-close-1H+4H',
+    instruments: tuple[str, ...] = ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'),
+    horizons_seconds: tuple[int, ...] = (14400, 86400),
+) -> dict[str, Any]:
+    """Fail-soft live 4H hook: auto-issues/settles ShadowForwardLedger & appends Step 11 paper journal.
+
+    Called by `rest_trial.py` right after a READY 4H bar-close analysis during sustained runs.
+    Uses ZERO network requests, ZERO private keys, and keeps all outputs self-contained inside `run_dir`.
+    """
+    out = Path(run_dir)
+    ledger = sfl.ShadowForwardLedger(out / 'shadow_forward_live.sqlite')
+    ledger.initialize()
+    journal = PaperExecutionJournal(out / 'step11_paper_journal_live.sqlite')
+    journal.initialize()
+
+    cutoff_iso = bus.stamp(as_of_iso)
+    with market_bus.read() as rd:
+        visible = bus.as_of_causal(rd, 'market_bars', cutoff_iso, closed_only=True, require_causal=False)
+
+    cal_evs = s3cal.load_calendar_events()
+    issued_baselines = 0
+    issued_slim = 0
+    journaled: list[dict[str, Any]] = []
+
+    for inst in instruments:
+        bars_1h = sorted(
+            [b for b in visible if b['exchange'] == 'OKX' and b['instrument'] == inst
+             and b['interval'] == '1H' and b['price_basis'] == 'TRADE' and b['close_at'] <= cutoff_iso],
+            key=lambda b: b['close_at'],
+        )
+        closes = [float(b['close']) for b in bars_1h]
+        if len(closes) < 40:
+            continue
+
+        # Align issuance timestamp to latest closed 1H bar boundary so 4H/24H maturity matches exact close_at
+        issue_ts = bars_1h[-1]['close_at']
+        s03 = s3v2.evaluate_calendar_risk_window(issue_ts, cal_evs)
+        s04 = rm2.analyze_regime_v2(closes)
+
+        primary_fc = None
+        for h_sec in horizons_seconds:
+            try:
+                res_b = sfl.issue_baselines_from_bus(
+                    ledger, market_bus, inst, issue_ts, horizon_seconds=h_sec, bar_interval='1H',
+                )
+                issued_baselines += len(res_b)
+                out_s5 = s5v2.issue_slim_step05_from_bus(
+                    ledger, market_bus, inst, issue_ts, horizon_seconds=h_sec, bar_interval='1H',
+                )
+                issued_slim += 1
+                if h_sec == 14400:
+                    primary_fc = out_s5['forecast']
+            except ValueError:
+                continue
+
+        if primary_fc is None:
+            continue
+
+        paper_intent = _select_paper_intent(s04, s03['risk_window_state'])
+        if paper_intent in ('LONG_GRID', 'SHORT_GRID', 'NEUTRAL_GRID'):
+            plan = _build_step07_grid_plan(inst, paper_intent, closes[-1], primary_fc)
+            stress = track_c.evaluate_grid_stress(plan)
+            any_liq = any(bool(s.get('liquidated')) for s in stress.get('scenarios', []))
+            s07_summary = dict(
+                status='PAPER_GRID_BUILT', side=plan.side,
+                lower=str(plan.lower_price), upper=str(plan.upper_price),
+                grid_count=plan.grid_count, contracts_per_grid=str(plan.contracts_per_grid),
+                leverage=str(plan.leverage),
+            )
+            s08_summary = dict(
+                overall_verdict='LIQUIDATION_BLOCKED' if any_liq else 'STRESS_SURVIVED',
+                liquidated_any=any_liq,
+            )
+            s09_summary = dict(
+                status='LIVE_4H_PAPER_SNAPSHOT_RECORDED',
+                recommended_action='CIRCUIT_BREAK' if any_liq else 'CONTINUE',
+                simulated_pnl_usdt=0.0,
+                max_adverse_drawdown_pct=0.0,
+            )
+        else:
+            s07_summary = dict(status='PAPER_WAIT_NO_GRID', side=None)
+            s08_summary = dict(overall_verdict='NO_POSITION_SAFE', liquidated_any=False)
+            s09_summary = dict(
+                status='PAPER_WAIT_NO_POSITION',
+                recommended_action='PAUSE',
+                simulated_pnl_usdt=0.0,
+                max_adverse_drawdown_pct=0.0,
+            )
+
+        rec = dict(
+            schema=SCHEMA_VERSION,
+            trigger=trigger,
+            instrument=inst,
+            decision_at=issue_ts,
+            horizon_seconds=14400,
+            step03=dict(risk_window_state=s03['risk_window_state'], blocks_track_a=False),
+            step04=dict(regime_code=s04['regime_code'], trend_direction=s04['trend_direction'],
+                        orthogonal_state=s04['orthogonal_state']),
+            step05=dict(prob_up=primary_fc['prob_up'], p10=primary_fc['p10_price'],
+                        p50=primary_fc['p50_price'], p90=primary_fc['p90_price']),
+            step06=dict(real_route='WAIT', paper_intent=paper_intent),
+            step07=s07_summary,
+            step08=s08_summary,
+            step09=s09_summary,
+            **SAFETY,
+        )
+        journaled.append(journal.append_cycle(rec))
+
+    settled = sfl.settle_mature_from_bus(ledger, market_bus, cutoff_iso, bar_interval='1H')
+    chain_check = journal.verify_hash_chain()
+    return dict(
+        schema=SCHEMA_VERSION,
+        trigger=trigger,
+        as_of=cutoff_iso,
+        issued_baseline_vintages=issued_baselines,
+        issued_slim_step05_vintages=issued_slim,
+        newly_settled_vintages=len(settled),
+        journal_entries_processed=len(journaled),
+        step11_chain_ok=chain_check['ok'],
+        step11_chain_count=chain_check.get('count', 0),
+        **SAFETY,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Run 12-step PAPER_SIMULATION_ONLY closed loop over a sealed capture')
     parser.add_argument('--capture', required=True, help='Sealed capture directory containing step02.sqlite')

@@ -169,6 +169,34 @@ class PaperClosedLoopV2Tests(unittest.TestCase):
                 self.assertIn('正交状态 V2 BTC-USDT-SWAP', proc.stdout)
                 self.assertIn('R2_BULL', proc.stdout)
 
+    def test_04_live_4h_shadow_and_paper_hook_issues_settles_and_journals_automatically(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cap = _build_synthetic_capture(root, include_crash=False)
+            market_bus = bus.Bus(cap / 'step02.sqlite')
+            # t0 = 2026-12-01T00:00Z; warmup_rx = t0 + 100h10s; live bars run to t0 + 124h
+            t_first = '2026-12-05T08:00:15.000000+00:00'   # t0 + 104h -> 104 closed 1H bars visible
+            t_second = '2026-12-05T12:00:15.000000+00:00'  # t0 + 108h -> 4H vintages from t_first mature!
+
+            r1 = pcl.run_live_4h_shadow_and_paper_hook(market_bus, cap, t_first, trigger='new-bar-close-1H+4H')
+            self.assertTrue(r1['PAPER_SIMULATION_ONLY'])
+            self.assertEqual(r1['STEP06_REAL_ROUTE'], 'WAIT')
+            self.assertEqual(r1['issued_baseline_vintages'], 12)  # 2 inst * 2 horizons (4H,24H) * 3 baselines
+            self.assertEqual(r1['issued_slim_step05_vintages'], 4)  # 2 inst * 2 horizons
+            self.assertEqual(r1['newly_settled_vintages'], 0)
+            self.assertTrue(r1['step11_chain_ok'])
+            self.assertEqual(r1['step11_chain_count'], 2)
+
+            # Idempotent re-call at same timestamp adds 0 duplicates
+            r1_dup = pcl.run_live_4h_shadow_and_paper_hook(market_bus, cap, t_first, trigger='new-bar-close-1H+4H')
+            self.assertEqual(r1_dup['step11_chain_count'], 2)
+
+            # 4 hours later -> automatically settles all 8 matured 4H vintages & appends 2 new journal entries
+            r2 = pcl.run_live_4h_shadow_and_paper_hook(market_bus, cap, t_second, trigger='new-bar-close-1H+4H')
+            self.assertEqual(r2['newly_settled_vintages'], 8)  # 2 inst * 4 models (4H horizon)
+            self.assertTrue(r2['step11_chain_ok'])
+            self.assertEqual(r2['step11_chain_count'], 4)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
