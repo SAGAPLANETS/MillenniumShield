@@ -1,0 +1,380 @@
+"""MCSRE Section 5: Official Data Source Catalog & Strict Point-in-Time (PIT) Governance.
+
+Implements:
+1. Formal catalog of all 12 mandated data sources (FRED/ALFRED, IMF, BIS, OECD,
+   Federal Reserve, World Gold Council, SEC EDGAR, EIA, GDELT, ACLED, UCDP,
+   and authorized local OKX crypto captures) with access, license, cadence,
+   historical coverage, revision mechanism, and network authorization status.
+2. Strict `PITObservation` schema recording `observation_time`,
+   `publication_time`, `available_at`, `vintage`, `ingested_at`, `source_id`,
+   `quality_status`, and `data_origin` (`REAL_OBSERVED_LOCAL_SEALED` vs
+   `SYNTHETIC_TEST_ONLY`).
+3. Anti-leakage `PITStore` that blocks future observations, post-asof revised
+   vintages, unreleased filings, and any unauthorized external network fetches.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+import math
+from types import MappingProxyType
+from typing import Any
+
+from . import MCSRE_SAFETY_GATES
+
+SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V1'
+
+VALID_QUALITY_STATUSES = frozenset((
+    'VERIFIED_PIT_VINTAGE',
+    'PROVISIONAL_UNREVISED',
+    'REVISED_VINTAGE',
+    'ASSUMED_SESSION_CLOSE_UNVERIFIED_PIT',
+    'SYNTHETIC_TEST_FIXTURE',
+    'DEGRADED_OR_PARTIAL',
+))
+
+VALID_DATA_ORIGINS = frozenset((
+    'REAL_OBSERVED_LOCAL_SEALED',
+    'REAL_IMPORTED_OFFLINE_ARCHIVE',
+    'SYNTHETIC_TEST_ONLY',
+))
+
+
+def parse_utc(ts: str) -> datetime:
+    if not isinstance(ts, str) or not ts.strip():
+        raise ValueError('UTC_TIMESTAMP_STRING_REQUIRED')
+    dt = datetime.fromisoformat(ts.replace('Z', '+00:00'))
+    if dt.tzinfo is None or dt.utcoffset() != timedelta(0):
+        raise ValueError('UTC_TIMEZONE_REQUIRED')
+    return dt.astimezone(timezone.utc)
+
+
+def iso_utc(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+@dataclass(frozen=True)
+class DataSourceSpec:
+    source_id: str
+    provider: str
+    domain_coverage: tuple[str, ...]
+    access_method: str
+    license_and_terms: str
+    update_frequency: str
+    historical_coverage: str
+    revision_mechanism: str
+    pit_support_grade: str
+    network_authorized: bool
+    network_block_reason: str | None
+    reuses_existing_module: str | None = None
+
+
+DATA_SOURCE_CATALOG: MappingProxyType[str, DataSourceSpec] = MappingProxyType({
+    'FRED_ALFRED': DataSourceSpec(
+        source_id='FRED_ALFRED',
+        provider='Federal Reserve Bank of St. Louis (FRED / ALFRED)',
+        domain_coverage=('HY_OAS', 'IG_OAS', 'US10Y_2Y_SPREAD', 'DFII10_REAL_YIELD', 'T10YIE_BREAKEVEN', 'NFCI', 'WALCL_LIQUIDITY', 'CPI', 'UNRATE', 'DXY_PROXY'),
+        access_method='Official REST API (requires API key) + CSV endpoints; ALFRED provides vintage realtime_start/realtime_end',
+        license_and_terms='Mixed series copyrights; public US gov series open, ICE BofA / S&P series restricted for commercial redistribution',
+        update_frequency='Daily / Weekly / Monthly depending on series',
+        historical_coverage='1950s–present (ALFRED vintage archives mainly 1990s/2000s–present)',
+        revision_mechanism='Explicit vintage dates in ALFRED (`realtime_start` / `realtime_end`); GDP/CPI/NFP frequently revised',
+        pit_support_grade='TRUE_VINTAGE_VIA_ALFRED_WHEN_AUTHORIZED',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+        reuses_existing_module='development.collectors.macro_collector',
+    ),
+    'IMF': DataSourceSpec(
+        source_id='IMF',
+        provider='International Monetary Fund (IFS / WEO / COFER / Global Debt)',
+        domain_coverage=('SOVEREIGN_DEBT_GDP', 'CENTRAL_BANK_GOLD_RESERVES', 'GLOBAL_GROWTH', 'FISCAL_BALANCE'),
+        access_method='IMF SDMX / JSON REST API (public read-only)',
+        license_and_terms='IMF Open Data terms with attribution required',
+        update_frequency='Monthly (IFS) / Semi-annual (WEO) / Quarterly (COFER)',
+        historical_coverage='1950s/1980s–present depending on country/series',
+        revision_mechanism='WEO published as discrete semi-annual vintages; IFS subject to retrospective country revisions',
+        pit_support_grade='DISCRETE_RELEASE_VINTAGE_ONLY',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
+    'BIS': DataSourceSpec(
+        source_id='BIS',
+        provider='Bank for International Settlements (Credit-to-GDP / DSR / GLI / NBFI)',
+        domain_coverage=('CREDIT_TO_GDP_GAP', 'DEBT_SERVICE_RATIO', 'GLOBAL_LIQUIDITY_INDICATORS', 'NBFI_CROSS_BORDER_CREDIT'),
+        access_method='BIS SDMX REST API & bulk CSV downloads (public read-only)',
+        license_and_terms='BIS public statistical data terms with attribution',
+        update_frequency='Quarterly (typically 3–6 months publication lag)',
+        historical_coverage='1960s/1970s–present for major economies',
+        revision_mechanism='Quarterly restatements; no full vintage replay API -> must capture local receipt timestamps',
+        pit_support_grade='LOCAL_RECEIPT_SNAPSHOT_REQUIRED',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
+    'OECD': DataSourceSpec(
+        source_id='OECD',
+        provider='Organisation for Economic Co-operation and Development (CLI / MEI)',
+        domain_coverage=('COMPOSITE_LEADING_INDICATOR', 'INVENTORY_CYCLE_PROXIES', 'CAPEX_INVESTMENT', 'PRODUCTIVITY'),
+        access_method='OECD SDMX-JSON REST API (public read-only)',
+        license_and_terms='OECD Terms and Conditions (attribution required)',
+        update_frequency='Monthly / Quarterly',
+        historical_coverage='1960s–present',
+        revision_mechanism='CLI detrending filter revises historical values every release (endpoint revision risk -> MUST store vintage!)',
+        pit_support_grade='SEVERE_REVISION_RISK_VINTAGE_MANDATORY',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
+    'FEDERAL_RESERVE': DataSourceSpec(
+        source_id='FEDERAL_RESERVE',
+        provider='Board of Governors of the Federal Reserve System (H.4.1 / H.8 / SLOOS / FOMC)',
+        domain_coverage=('FOMC_POLICY_RATE', 'BANK_RESERVES_H41', 'BANK_CREDIT_H8', 'SLOOS_LENDING_STANDARDS', 'FOMC_CALENDAR'),
+        access_method='Federal Reserve DDP / XML / official HTML release pages',
+        license_and_terms='US Federal Government public domain',
+        update_frequency='Weekly (H.4.1/H.8), 8x/year (FOMC), Quarterly (SLOOS)',
+        historical_coverage='1970s/2002–present depending on release',
+        revision_mechanism='Weekly releases revise prior weeks; official release timestamps archived on press pages',
+        pit_support_grade='OFFICIAL_RELEASE_TIMESTAMP_AVAILABLE',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+        reuses_existing_module='development.collectors.macro_collector',
+    ),
+    'WORLD_GOLD_COUNCIL': DataSourceSpec(
+        source_id='WORLD_GOLD_COUNCIL',
+        provider='World Gold Council (Gold Demand Trends / ETF Flows / Central Bank Stats)',
+        domain_coverage=('GOLD_ETF_FLOWS', 'CENTRAL_BANK_GOLD_DEMAND', 'PHYSICAL_GOLD_SUPPLY_DEMAND'),
+        access_method='Portal registration / downloadable spreadsheets (no free unauthenticated open PIT API)',
+        license_and_terms='Proprietary WGC terms; registration required, commercial redistribution restricted',
+        update_frequency='Monthly (ETF flows) / Quarterly (Gold Demand Trends)',
+        historical_coverage='2000s/2010–present',
+        revision_mechanism='Quarterly restatements of supply/demand estimates',
+        pit_support_grade='MANUAL_LICENSED_ARCHIVE_REQUIRED',
+        network_authorized=False,
+        network_block_reason='NO_OPEN_PUBLIC_API_AND_NETWORK_NOT_AUTHORIZED',
+    ),
+    'SEC_EDGAR': DataSourceSpec(
+        source_id='SEC_EDGAR',
+        provider='U.S. Securities and Exchange Commission (EDGAR 10-K / 10-Q / XBRL CompanyFacts)',
+        domain_coverage=('AI_HYPERSCALER_CAPEX', 'AI_FREE_CASH_FLOW', 'AI_OPERATING_INCOME_ROIC', 'DEBT_FINANCING', 'RELATED_PARTY_DISCLOSURES'),
+        access_method='Official data.sec.gov JSON/XBRL API (requires compliant User-Agent header, <=10 req/s)',
+        license_and_terms='US Federal Government public filings',
+        update_frequency='Quarterly (10-Q) / Annual (10-K) / Event-driven (8-K)',
+        historical_coverage='2009–present in structured XBRL; 1994–present in raw filings',
+        revision_mechanism='Every XBRL fact carries exact `filed` acceptance timestamp (strict PIT: NEVER use period `end` date as `available_at`!)',
+        pit_support_grade='STRICT_FILING_TIMESTAMP_PIT',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
+    'EIA': DataSourceSpec(
+        source_id='EIA',
+        provider='U.S. Energy Information Administration (Petroleum / Natural Gas / Power)',
+        domain_coverage=('WTI_BRENT_CRUDE', 'ENERGY_INVENTORIES', 'DATA_CENTER_POWER_DEMAND'),
+        access_method='EIA Open Data API v2 (free API key required)',
+        license_and_terms='US Federal Government public domain',
+        update_frequency='Daily / Weekly / Monthly',
+        historical_coverage='1980s–present',
+        revision_mechanism='Weekly estimates revised in subsequent monthly petroleum supply reports',
+        pit_support_grade='RELEASE_SCHEDULE_TIMESTAMPED',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+        reuses_existing_module='development.collectors.macro_collector',
+    ),
+    'GDELT': DataSourceSpec(
+        source_id='GDELT',
+        provider='Global Database of Events, Language, and Tone (GDELT 2.0)',
+        domain_coverage=('GLOBAL_NEWS_CONFLICT_INTENSITY', 'SANCTIONS_TRADE_TONE', 'GEOPOLITICAL_EVENT_STREAMS'),
+        access_method='Public 15-minute CSV/BigQuery dumps (unauthenticated bulk)',
+        license_and_terms='Open for research/non-commercial with attribution; noisy automated NLP extraction',
+        update_frequency='Every 15 minutes',
+        historical_coverage='1979–present (GDELT 2.0 from 2015–present)',
+        revision_mechanism='Append-only 15-min slices; HIGH FALSE-POSITIVE NOISE -> cannot certify ceasefire/peace alone!',
+        pit_support_grade='REALTIME_APPEND_ONLY_HIGH_NOISE',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
+    'ACLED': DataSourceSpec(
+        source_id='ACLED',
+        provider='Armed Conflict Location & Event Data Project (ACLED)',
+        domain_coverage=('ARMED_CONFLICT_EVENTS', 'CEASEFIRE_VIOLATIONS', 'BATTLE_FATALITIES'),
+        access_method='ACLED API (requires registered account + API key)',
+        license_and_terms='Restricted license (non-commercial/academic vs paid commercial tier)',
+        update_frequency='Weekly (typically 1-week publication lag)',
+        historical_coverage='1997–present (varies by region; Ukraine 2018–present)',
+        revision_mechanism='Retrospective verification updates as conflict reports are audited',
+        pit_support_grade='HUMAN_CURATED_WITH_LAGGED_REVISIONS',
+        network_authorized=False,
+        network_block_reason='API_KEY_AND_LICENSE_AND_NETWORK_NOT_AUTHORIZED',
+    ),
+    'UCDP': DataSourceSpec(
+        source_id='UCDP',
+        provider='Uppsala Conflict Data Program (UCDP GED / Peace Agreements)',
+        domain_coverage=('STATE_BASED_CONFLICT', 'FORMAL_PEACE_AGREEMENTS', 'CONFLICT_TERMINATION'),
+        access_method='UCDP public REST API & annual datasets',
+        license_and_terms='Academic/open citation license (CC-BY style with attribution)',
+        update_frequency='Monthly candidate events + Annual finalized release',
+        historical_coverage='1946–present (GED 1989–present)',
+        revision_mechanism='Candidate monthly releases reconciled into annual finalized dataset',
+        pit_support_grade='CANDIDATE_VS_FINALIZED_VINTAGE_DISTINCTION',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
+    'OKX_AUTHORIZED_CRYPTO': DataSourceSpec(
+        source_id='OKX_AUTHORIZED_CRYPTO',
+        provider='OKX Public REST v5 (Authorized Local Sealed Bus V5 Captures Only)',
+        domain_coverage=('BTC_USDT_SWAP', 'ETH_USDT_SWAP', 'OPEN_INTEREST', 'FUNDING_RATE', 'HALVING_CONTEXT'),
+        access_method='Read-only local SQLite Bus V5 captures produced by authorized `START_UNIFIED_SUSTAINED.ps1` runs',
+        license_and_terms='OKX public market data under local bounded grant (<=12,500 GET/24h)',
+        update_frequency='Real-time fast track (75s) + 1H/4H/1D closed bars',
+        historical_coverage='Local sealed captures + bounded 152-bar historical warmup',
+        revision_mechanism='Append-only revisions with Bus V5 `causal_time_records` and `effective_available_at`',
+        pit_support_grade='CAUSAL_LOCAL_RECEIPT_BOUNDED_SKEW',
+        network_authorized=True,  # ONLY via existing authorized collector & read-only local SQLite!
+        network_block_reason=None,
+        reuses_existing_module='development.collectors.rest_trial',
+    ),
+})
+
+
+@dataclass(frozen=True)
+class PITObservation:
+    """Strictly governed Point-in-Time observation record (Section 5 contract)."""
+    series_id: str
+    value: float
+    observation_time: str
+    publication_time: str
+    available_at: str
+    vintage: str
+    ingested_at: str
+    source_id: str
+    quality_status: str
+    data_origin: str
+    unit: str = ''
+    notes: str = ''
+
+    def __post_init__(self) -> None:
+        if not self.series_id or not isinstance(self.series_id, str):
+            raise ValueError('SERIES_ID_REQUIRED')
+        if isinstance(self.value, bool) or not math.isfinite(float(self.value)):
+            raise ValueError('FINITE_NUMERIC_VALUE_REQUIRED')
+        if self.source_id not in DATA_SOURCE_CATALOG:
+            raise ValueError(f'UNREGISTERED_DATA_SOURCE:{self.source_id}')
+        if self.quality_status not in VALID_QUALITY_STATUSES:
+            raise ValueError(f'INVALID_QUALITY_STATUS:{self.quality_status}')
+        if self.data_origin not in VALID_DATA_ORIGINS:
+            raise ValueError(f'INVALID_DATA_ORIGIN:{self.data_origin}')
+        if not self.vintage or not isinstance(self.vintage, str):
+            raise ValueError('VINTAGE_ID_REQUIRED')
+
+        obs_dt = parse_utc(self.observation_time)
+        pub_dt = parse_utc(self.publication_time)
+        avl_dt = parse_utc(self.available_at)
+        ing_dt = parse_utc(self.ingested_at)
+
+        # Fundamental causal PIT ordering invariants:
+        # 1. Cannot be published before the observation period ends (exception: scheduled calendars not stored here)
+        if pub_dt < obs_dt:
+            raise ValueError('PIT_VIOLATION_PUBLISHED_BEFORE_OBSERVATION')
+        # 2. Cannot be available to the model before official publication
+        if avl_dt < pub_dt:
+            raise ValueError('PIT_VIOLATION_AVAILABLE_BEFORE_PUBLICATION')
+        # 3. Cannot be ingested before it was published
+        if ing_dt < pub_dt:
+            raise ValueError('PIT_VIOLATION_INGESTED_BEFORE_PUBLICATION')
+
+
+class PITStore:
+    """In-memory strict Point-in-Time vintage store enforcing zero lookahead & zero post-hoc revision leakage."""
+
+    def __init__(self) -> None:
+        self._records: list[PITObservation] = []
+
+    def add(self, obs: PITObservation) -> None:
+        self._records.append(obs)
+
+    def add_many(self, items: list[PITObservation]) -> None:
+        for item in items:
+            self.add(item)
+
+    def query_as_of(
+        self,
+        series_id: str,
+        as_of_utc: str,
+        *,
+        allow_synthetic: bool = False,
+    ) -> list[PITObservation]:
+        """Return strictly PIT-visible observations as of `as_of_utc`, resolving vintages per `observation_time`.
+
+        If multiple vintages exist for the same `observation_time`, selects ONLY the latest vintage
+        whose `available_at <= as_of_utc` and `publication_time <= as_of_utc`. Later revisions are invisible.
+        """
+        cutoff = parse_utc(as_of_utc)
+        by_obs_time: dict[str, PITObservation] = {}
+        for rec in self._records:
+            if rec.series_id != series_id:
+                continue
+            if rec.data_origin == 'SYNTHETIC_TEST_ONLY' and not allow_synthetic:
+                continue
+            pub_dt = parse_utc(rec.publication_time)
+            avl_dt = parse_utc(rec.available_at)
+            if pub_dt > cutoff or avl_dt > cutoff:
+                continue
+            prev = by_obs_time.get(rec.observation_time)
+            if prev is None:
+                by_obs_time[rec.observation_time] = rec
+            else:
+                # Choose latest vintage visible as of cutoff (tie-break by available_at)
+                if (parse_utc(rec.available_at), rec.vintage) >= (parse_utc(prev.available_at), prev.vintage):
+                    by_obs_time[rec.observation_time] = rec
+        return [by_obs_time[k] for k in sorted(by_obs_time.keys(), key=parse_utc)]
+
+    def latest_as_of(
+        self,
+        series_id: str,
+        as_of_utc: str,
+        *,
+        allow_synthetic: bool = False,
+    ) -> PITObservation | None:
+        rows = self.query_as_of(series_id, as_of_utc, allow_synthetic=allow_synthetic)
+        return rows[-1] if rows else None
+
+    def data_origin_summary(self, as_of_utc: str, *, allow_synthetic: bool = False) -> dict[str, Any]:
+        cutoff = parse_utc(as_of_utc)
+        real_series: set[str] = set()
+        syn_series: set[str] = set()
+        for rec in self._records:
+            if parse_utc(rec.available_at) > cutoff or parse_utc(rec.publication_time) > cutoff:
+                continue
+            if rec.data_origin == 'SYNTHETIC_TEST_ONLY':
+                if allow_synthetic:
+                    syn_series.add(rec.series_id)
+            else:
+                real_series.add(rec.series_id)
+        return dict(
+            real_series_count=len(real_series),
+            real_series=sorted(real_series),
+            synthetic_series_count=len(syn_series),
+            synthetic_series=sorted(syn_series),
+            synthetic_mixed_with_real=bool(real_series and syn_series),
+            pit_valid_certified=0,
+        )
+
+
+def request_live_external_fetch(source_id: str) -> None:
+    """Explicit fail-closed guard: MCSRE is prohibited from making unauthorized live network calls."""
+    if source_id not in DATA_SOURCE_CATALOG:
+        raise PermissionError(f'MCSRE_EXTERNAL_NETWORK_UNAUTHORIZED:UNKNOWN_SOURCE:{source_id}')
+    spec = DATA_SOURCE_CATALOG[source_id]
+    if not spec.network_authorized:
+        raise PermissionError(
+            f'MCSRE_EXTERNAL_NETWORK_UNAUTHORIZED:{source_id}:{spec.network_block_reason}'
+        )
+    raise PermissionError(
+        f'MCSRE_DIRECT_FETCH_FORBIDDEN:{source_id}:USE_EXISTING_AUTHORIZED_LOCAL_BUS_ONLY'
+    )
+
+
+def export_source_catalog_report() -> dict[str, Any]:
+    return dict(
+        schema=SCHEMA_VERSION,
+        source_count=len(DATA_SOURCE_CATALOG),
+        sources={k: asdict(v) for k, v in DATA_SOURCE_CATALOG.items()},
+        **MCSRE_SAFETY_GATES,
+    )

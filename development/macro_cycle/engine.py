@@ -1,0 +1,285 @@
+"""MCSRE Section 7: Multi-Horizon Macro Research Output Engine (1D..Multi-Year).
+
+Produces structured, strictly auditable offline research reports across all
+7 mandated timescales:
+- `1D`, `7D`, `30D`, `90D`, `180D`, `365D`, `MULTI_YEAR_STRUCTURAL`
+
+Each timescale explicitly outputs:
+- `market_state`
+- `risk_state`
+- `risk_transmission_paths`
+- `data_quality`
+- `model_uncertainty`
+- `supporting_evidence`
+- `contradicting_evidence`
+
+Can ingest real sealed local OKX Bus V5 captures (`step02.sqlite`, strictly
+read-only, tagged `REAL_OBSERVED_LOCAL_SEALED`) alongside any offline PIT macro
+store, while strictly separating real observations from synthetic test fixtures
+and refusing to alter live grid or trade permissions.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any
+
+from ..bus import schema as bus
+from ..collectors import step03_public_calendar as s3cal
+from ..regime import regime_math_v2 as rm2
+from . import ARCHITECTURE_V1_BINDING, MCSRE_SAFETY_GATES, MCSRE_SCHEMA_VERSION
+from .data_governance import DATA_SOURCE_CATALOG, PITObservation, PITStore, export_source_catalog_report
+from .hypothesis_registry import export_hypothesis_registry_report
+from . import theory_modules as tm
+
+HORIZONS: tuple[tuple[str, int], ...] = (
+    ('1D', 1),
+    ('7D', 7),
+    ('30D', 30),
+    ('90D', 90),
+    ('180D', 180),
+    ('365D', 365),
+    ('MULTI_YEAR_STRUCTURAL', 1460),
+)
+
+
+def ingest_local_sealed_okx_to_pit(
+    step02_sqlite: Path | str,
+    pit_store: PITStore,
+    as_of_utc: str,
+) -> dict[str, Any]:
+    """Read-only ingestion of locally sealed OKX Bus V5 bars/derivatives into PITStore."""
+    db_path = Path(step02_sqlite)
+    if not db_path.is_file():
+        return dict(loaded=False, reason=f'SQLITE_NOT_FOUND:{db_path}', bars_loaded=0, regime_v2={})
+
+    market_bus = bus.Bus(db_path)
+    cutoff = bus.stamp(as_of_utc)
+    with market_bus.read() as rd:
+        bars = bus.as_of_causal(rd, 'market_bars', cutoff, closed_only=True, require_causal=False)
+        derivs = bus.as_of_causal(rd, 'derivatives', cutoff, require_causal=False)
+
+    bars_loaded = 0
+    regime_summary: dict[str, Any] = {}
+    for inst in ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'):
+        daily = sorted(
+            [b for b in bars if b['exchange'] == 'OKX' and b['instrument'] == inst
+             and b['interval'] == '1D' and b['price_basis'] == 'TRADE' and b['close_at'] <= cutoff],
+            key=lambda b: b['close_at'],
+        )
+        for b in daily:
+            pit_store.add(PITObservation(
+                series_id=f'{inst}_1D_CLOSE',
+                value=float(b['close']),
+                observation_time=b['close_at'],
+                publication_time=b['close_at'],
+                available_at=b['system_received_at'],
+                vintage=f"rev-{b['revision']}",
+                ingested_at=b['system_received_at'],
+                source_id='OKX_AUTHORIZED_CRYPTO',
+                quality_status='PROVISIONAL_UNREVISED',
+                data_origin='REAL_OBSERVED_LOCAL_SEALED',
+                unit='USDT',
+            ))
+            bars_loaded += 1
+
+        hourly = sorted(
+            [b for b in bars if b['exchange'] == 'OKX' and b['instrument'] == inst
+             and b['interval'] == '1H' and b['price_basis'] == 'TRADE' and b['close_at'] <= cutoff],
+            key=lambda b: b['close_at'],
+        )
+        closes_1h = [float(b['close']) for b in hourly]
+        if len(closes_1h) >= 40:
+            reg = rm2.analyze_regime_v2(closes_1h)
+            regime_summary[inst] = dict(
+                orthogonal_state=reg['orthogonal_state'],
+                regime_code=reg['regime_code'],
+                trend_direction=reg['trend_direction'],
+                vr=reg['features']['variance_ratio'].get('vr'),
+                ou_stationary=reg['features']['ou'].get('stationarity_supported'),
+            )
+
+    oi_count = sum(1 for d in derivs if d['kind'] == 'OI')
+    return dict(
+        loaded=True,
+        db_path=str(db_path),
+        data_origin='REAL_OBSERVED_LOCAL_SEALED',
+        daily_bars_loaded=bars_loaded,
+        oi_observations_visible=oi_count,
+        regime_v2_1h=regime_summary,
+    )
+
+
+def run_mcsre_research_snapshot(
+    as_of_utc: str,
+    pit_store: PITStore,
+    *,
+    geopolitical_events: list[dict[str, Any]] | None = None,
+    local_okx_sqlite: Path | str | None = None,
+    allow_synthetic: bool = False,
+) -> dict[str, Any]:
+    """Execute full offline MCSRE diagnostic snapshot across all 6 theories & 7 horizons."""
+    okx_meta = (
+        ingest_local_sealed_okx_to_pit(local_okx_sqlite, pit_store, as_of_utc)
+        if local_okx_sqlite is not None
+        else dict(loaded=False, reason='NO_LOCAL_OKX_CAPTURE_SUPPLIED', daily_bars_loaded=0, regime_v2_1h={})
+    )
+
+    # Reuse Step 03 Layer-1 calendar advisory directly (no duplication!)
+    step03_cal = s3cal.evaluate_default_calendar_window(as_of_utc)
+
+    # Evaluate all 6 theory modules (A..F)
+    mod_a = tm.evaluate_political_economic_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_b = tm.evaluate_multiscale_economic_cycles(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_c = tm.evaluate_gold_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_d = tm.evaluate_systemic_financial_risk(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_e = tm.evaluate_ai_technology_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_f = tm.evaluate_geopolitical_events(as_of_utc, geopolitical_events or [])
+
+    hyp_report = export_hypothesis_registry_report(
+        as_of_utc=as_of_utc, pit_store=pit_store, allow_synthetic=allow_synthetic,
+    )
+    origin_audit = pit_store.data_origin_summary(as_of_utc, allow_synthetic=allow_synthetic)
+
+    # Identify active transmission channels solely from present PIT indicators (zero fabrication)
+    transmission_paths: list[str] = []
+    if mod_d['risk_regime'] in ('LIQUIDITY_CRISIS', 'SYSTEMIC_FINANCIAL_CRISIS'):
+        transmission_paths.append('CREDIT_SPREADS_AND_BANK_LIQUIDITY -> CROSS_ASSET_DELEVERAGING -> CRYPTO_PERP_LIQUIDATIONS')
+    if mod_d['risk_regime'] == 'ECONOMIC_RECESSION':
+        transmission_paths.append('YIELD_CURVE_AND_DEFAULTS -> EARNINGS_CONTRACTION -> RISK_ASSET_MULTIPLE_COMPRESSION')
+    if mod_e['cycle_state'] == 'OVERINVESTMENT_AND_FINANCING_DIVERGENCE_WARNING':
+        transmission_paths.append('AI_CAPEX_DEBT_AND_PRIVATE_CREDIT -> SEMICONDUCTOR_AND_TECH_EQUITY_DERATING -> CRYPTO_RISK_CORRELATION')
+    if mod_f['overall_state'] == 'ELEVATED_ACTIVE_CONFLICT_RISK':
+        transmission_paths.append('GEOPOLITICAL_ESCALATION -> ENERGY_AND_SAFE_HAVEN_FLOWS -> GOLD_AND_USD_VOLATILITY')
+    if not transmission_paths:
+        transmission_paths.append('NO_VERIFIED_ACTIVE_MACRO_CONTAGION_CHANNEL_OBSERVED_IN_AVAILABLE_PIT_DATA')
+
+    # Build structured outputs across all 7 required timescales
+    horizons_out: dict[str, dict[str, Any]] = {}
+    btc_reg = (okx_meta.get('regime_v2_1h') or {}).get('BTC-USDT-SWAP')
+    for h_label, h_days in HORIZONS:
+        supporting: list[str] = []
+        contradicting: list[str] = []
+
+        if h_days <= 7:
+            mkt_state = (btc_reg['orthogonal_state'] if btc_reg else 'UNAVAILABLE_NO_LOCAL_CRYPTO_SERIES')
+            if step03_cal['risk_window_state'] != 'CLEAR':
+                supporting.append(f"STEP03_CALENDAR_WINDOW:{step03_cal['risk_window_state']}")
+            if btc_reg:
+                supporting.append(f"LOCAL_OKX_1H_REGIME_V2:{btc_reg['orthogonal_state']} (VR={btc_reg['vr']})")
+            else:
+                contradicting.append('LOCAL_OKX_1H_BARS_NOT_LOADED')
+            unc_band = 'HIGH_UNVALIDATED_SHORT_HORIZON_MACRO_NOISE'
+        elif h_days <= 90:
+            mkt_state = (
+                f"SYSTEMIC:{mod_d['risk_regime']} | AI:{mod_e['cycle_state']}"
+                if mod_d['risk_regime'] != 'INSUFFICIENT_EVIDENCE'
+                else 'INSUFFICIENT_MACRO_PIT_EVIDENCE'
+            )
+            if mod_d['triggered_criteria']:
+                supporting.extend(mod_d['triggered_criteria'])
+            if mod_e['divergence_flags']:
+                supporting.extend(mod_e['divergence_flags'])
+            if mod_c['status'] == 'INSUFFICIENT_EVIDENCE':
+                contradicting.append('GOLD_REAL_AND_NOMINAL_PIT_MISSING')
+            unc_band = 'HIGH_PENDING_EXTERNAL_PIT_FEEDS_AND_OOS_VALIDATION'
+        else:
+            mkt_state = (
+                f"POLITICAL:{mod_a['presidential_cycle_phase']} | "
+                f"BTC_HALVING_DAYS:{mod_b['btc_halving_context']['days_since_last_halving']} | "
+                f"SYSTEMIC:{mod_d['risk_regime']}"
+            )
+            supporting.append(f"PRESIDENTIAL_CYCLE_PHASE:{mod_a['presidential_cycle_phase']} (UNVERIFIED_HYPOTHESIS)")
+            contradicting.append('PRESIDENTIAL_4Y_AND_BTC_HALVING_4Y_COLLINEAR_UNDERIDENTIFIED')
+            contradicting.append('LONG_CYCLES_INSUFFICIENT_INDEPENDENT_MACRO_N')
+            unc_band = 'VERY_HIGH_STRUCTURAL_UNDERIDENTIFICATION'
+
+        if origin_audit['real_series_count'] == 0 and origin_audit['synthetic_series_count'] == 0:
+            dq_grade = 'OFFLINE_NO_EXTERNAL_MACRO_PIT_DATA_AUTHORIZED'
+        elif origin_audit['synthetic_series_count'] > 0 and origin_audit['real_series_count'] == 0:
+            dq_grade = 'SYNTHETIC_TEST_ONLY_NOT_REAL_MARKET_EVIDENCE'
+        elif origin_audit['synthetic_mixed_with_real']:
+            dq_grade = 'MIXED_REAL_AND_SYNTHETIC_TEST_ONLY'
+        else:
+            dq_grade = 'LOCAL_SEALED_OKX_ONLY_EXTERNAL_MACRO_BLOCKED'
+
+        horizons_out[h_label] = dict(
+            horizon=h_label,
+            horizon_days=h_days,
+            market_state=mkt_state,
+            risk_state=mod_d['risk_regime'],
+            risk_transmission_paths=list(transmission_paths),
+            data_quality=dq_grade,
+            model_uncertainty=dict(
+                level=unc_band,
+                calibrated_probability_available=False,
+                calibration_status='UNCALIBRATED_RESEARCH_ONLY',
+            ),
+            supporting_evidence=supporting,
+            contradicting_evidence=contradicting,
+        )
+
+    blocked_external_sources = sorted(
+        sid for sid, spec in DATA_SOURCE_CATALOG.items() if not spec.network_authorized
+    )
+
+    return dict(
+        schema=MCSRE_SCHEMA_VERSION,
+        as_of_utc=as_of_utc,
+        architecture_v1_binding=dict(ARCHITECTURE_V1_BINDING),
+        data_origin_audit=origin_audit,
+        local_okx_ingestion=okx_meta,
+        blocked_external_sources_count=len(blocked_external_sources),
+        blocked_external_sources=blocked_external_sources,
+        step03_calendar_reused=step03_cal,
+        theories=dict(
+            A_political_economic=mod_a,
+            B_multiscale_cycles=mod_b,
+            C_gold_cycle=mod_c,
+            D_systemic_crisis=mod_d,
+            E_ai_technology=mod_e,
+            F_geopolitical=mod_f,
+        ),
+        hypothesis_registry=hyp_report,
+        horizons=horizons_out,
+        future_advisory_hooks=dict(
+            market_weather_ready=False,
+            track_c_stress_advisory_ready=False,
+            reason='REQUIRES_AUTHORIZED_EXTERNAL_PIT_FEEDS_AND_INDEPENDENT_CHAT_AUDIT',
+        ),
+        **MCSRE_SAFETY_GATES,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description='Run offline MCSRE diagnostic snapshot (zero external network)')
+    parser.add_argument('--as-of', default='2026-12-09T09:00:00Z', help='UTC as-of timestamp')
+    parser.add_argument('--local-okx-db', default=None, help='Optional read-only path to sealed step02.sqlite')
+    parser.add_argument('--out', default=None, help='Optional JSON output path')
+    args = parser.parse_args(argv)
+
+    store = PITStore()
+    report = run_mcsre_research_snapshot(args.as_of, store, local_okx_sqlite=args.local_okx_db)
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(text, encoding='utf-8')
+    print(json.dumps({
+        'schema': report['schema'],
+        'as_of_utc': report['as_of_utc'],
+        'RUNTIME_PERMISSION': report['RUNTIME_PERMISSION'],
+        'data_origin_audit': report['data_origin_audit'],
+        'blocked_external_sources_count': report['blocked_external_sources_count'],
+        'hypotheses_status': {k: v['status'] for k, v in report['hypothesis_registry']['evaluations'].items()},
+        'horizons_count': len(report['horizons']),
+        'FORMAL_TRADE_PERMISSION': report['FORMAL_TRADE_PERMISSION'],
+        'AUTO_TRADE': report['AUTO_TRADE'],
+    }, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
