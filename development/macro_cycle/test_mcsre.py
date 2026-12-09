@@ -111,7 +111,7 @@ class MCSRETests(unittest.TestCase):
         # Even if synthetic gold drops -25% in 2026 H2, H02 is NEVER credited as OOS success
         store = dg.PITStore()
         for i, px in enumerate((2800.0, 2750.0, 2600.0, 2300.0, 2080.0)):
-            ts = f'2026-0{7 + i}-15T00:00:00Z'
+            ts = f'2026-{7 + i:02d}-15T00:00:00Z'
             store.add(_obs('GOLD_NOMINAL_USD', px, ts, ts, source_id='WORLD_GOLD_COUNCIL'))
         ev_h02 = hreg.evaluate_hypothesis(h02, store, '2026-12-09T09:00:00Z', allow_synthetic=True)
         self.assertEqual(ev_h02['status'], 'SUPPORTED')
@@ -137,14 +137,17 @@ class MCSRETests(unittest.TestCase):
         self.assertTrue(all(c['hypothesis_only'] and not c['verified'] for c in b['cycles']))
 
         # C. Gold Cycle: nominal + CPI-adjusted real + dynamic correlations
-        for i in range(8):
-            ts = f'2026-0{i + 1}-28T00:00:00Z'
-            store.add(_obs('GOLD_NOMINAL_USD', 2400.0 + 40.0 * i, ts, ts, source_id='WORLD_GOLD_COUNCIL'))
+        gold_pxs = (2400.0, 2415.0, 2490.0, 2470.0, 2560.0, 2595.0, 2680.0, 2670.0)
+        real_ylds = (2.35, 2.32, 2.12, 2.18, 1.92, 1.85, 1.62, 1.66)
+        for i, (g_px, ry) in enumerate(zip(gold_pxs, real_ylds)):
+            ts = f'2026-{i + 1:02d}-28T00:00:00Z'
+            store.add(_obs('GOLD_NOMINAL_USD', g_px, ts, ts, source_id='WORLD_GOLD_COUNCIL'))
             store.add(_obs('US_CPI_INDEX', 300.0 + 1.5 * i, ts, ts, source_id='FRED_ALFRED'))
-            store.add(_obs('US_REAL_YIELD_10Y', 2.2 - 0.1 * i, ts, ts, source_id='FRED_ALFRED'))
+            store.add(_obs('US_REAL_YIELD_10Y', ry, ts, ts, source_id='FRED_ALFRED'))
         c = tm.evaluate_gold_cycle(asof, store, allow_synthetic=True)
         self.assertIsNotNone(c['nominal_gold'])
         self.assertIsNotNone(c['real_gold_cpi_adjusted'])
+        self.assertIsNotNone(c['driver_correlations']['US_REAL_YIELD_10Y'])
         self.assertLess(c['driver_correlations']['US_REAL_YIELD_10Y'], 0.0)
 
         # D. Systemic Crisis Monitor: distinguish CORRECTION vs SYSTEMIC_FINANCIAL_CRISIS
