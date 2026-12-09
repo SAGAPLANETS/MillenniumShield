@@ -30,7 +30,7 @@ from .data_governance import (
 )
 from .hypothesis_registry import build_default_hypothesis_registry
 
-LIBRARIES_SCHEMA_VERSION = 'MCSRE_KNOWLEDGE_LIBRARIES_V1'
+LIBRARIES_SCHEMA_VERSION = 'MCSRE_KNOWLEDGE_LIBRARIES_V2_R1'
 
 
 @dataclass(frozen=True)
@@ -338,6 +338,128 @@ MACRO_INDICATOR_LIBRARY: MappingProxyType[str, MacroIndicatorSpec] = MappingProx
         recommended_causal_filter='ONE_SIDED_CAUSAL_EMA',
         linked_theories=('BTC_HALVING_SUPPLY', 'US_PRESIDENTIAL_ELECTION'),
     ),
+    # --- R1 Mandated Macro Research Mapping (9 FRED/ALFRED series) ---
+    'FRED_PCEPI': MacroIndicatorSpec(
+        indicator_id='FRED_PCEPI', series_id='PCEPI', name_zh='美国个人消费支出物价指数(整体PCE)',
+        source_id='FRED_ALFRED', domain='INFLATION_MONETARY', update_frequency='Monthly',
+        typical_pub_lag_days=30, revision_risk='HIGH_ALFRED_VINTAGE_REQUIRED',
+        recommended_causal_filter='ONE_SIDED_TRAILING_MA',
+        linked_theories=('KONDRATIEV', 'JUGLAR', 'US_PRESIDENTIAL_ELECTION'),
+    ),
+    'FRED_PCEPILFE': MacroIndicatorSpec(
+        indicator_id='FRED_PCEPILFE', series_id='PCEPILFE', name_zh='美国核心PCE物价指数(剔除食品能源)',
+        source_id='FRED_ALFRED', domain='INFLATION_MONETARY', update_frequency='Monthly',
+        typical_pub_lag_days=30, revision_risk='HIGH_ALFRED_VINTAGE_REQUIRED',
+        recommended_causal_filter='ONE_SIDED_TRAILING_MA',
+        linked_theories=('KONDRATIEV', 'JUGLAR', 'US_PRESIDENTIAL_ELECTION'),
+    ),
+    'FRED_DFF': MacroIndicatorSpec(
+        indicator_id='FRED_DFF', series_id='DFF', name_zh='美国有效联邦基金利率(EFFR)',
+        source_id='FRED_ALFRED', domain='POLICY_RATES', update_frequency='Daily',
+        typical_pub_lag_days=1, revision_risk='NONE',
+        recommended_causal_filter='ONE_SIDED_CAUSAL_EMA',
+        linked_theories=('JUGLAR', 'BIS_FINANCIAL_CYCLE', 'MINSKY_FIH', 'US_PRESIDENTIAL_ELECTION'),
+    ),
+    'FRED_TOTBKCR': MacroIndicatorSpec(
+        indicator_id='FRED_TOTBKCR', series_id='TOTBKCR', name_zh='美国商业银行总信贷(H.8)',
+        source_id='FRED_ALFRED', domain='BANK_CREDIT', update_frequency='Weekly',
+        typical_pub_lag_days=9, revision_risk='MEDIUM_WEEKLY_RESTATEMENT',
+        recommended_causal_filter='ONE_SIDED_HAMILTON_TRAILING_REGRESSION',
+        linked_theories=('BIS_FINANCIAL_CYCLE', 'JUGLAR', 'MINSKY_FIH'),
+    ),
+    'FRED_BUSLOANS': MacroIndicatorSpec(
+        indicator_id='FRED_BUSLOANS', series_id='BUSLOANS', name_zh='美国商业银行工商业贷款(C&I Loans)',
+        source_id='FRED_ALFRED', domain='CORPORATE_CREDIT', update_frequency='Weekly',
+        typical_pub_lag_days=9, revision_risk='MEDIUM_WEEKLY_RESTATEMENT',
+        recommended_causal_filter='ONE_SIDED_HAMILTON_TRAILING_REGRESSION',
+        linked_theories=('JUGLAR', 'MINSKY_FIH'),
+    ),
+    'FRED_DRTSCILM': MacroIndicatorSpec(
+        indicator_id='FRED_DRTSCILM', series_id='DRTSCILM', name_zh='美联储SLOOS大中型企业工商业贷款收紧净比例',
+        source_id='FRED_ALFRED', domain='CREDIT_STANDARDS', update_frequency='Quarterly',
+        typical_pub_lag_days=35, revision_risk='LOW_OFFICIAL_RELEASE_TIMESTAMP',
+        recommended_causal_filter='ONE_SIDED_EXPANDING_ZSCORE',
+        linked_theories=('JUGLAR', 'BIS_FINANCIAL_CYCLE', 'MINSKY_FIH'),
+    ),
+    'FRED_ISRATIO': MacroIndicatorSpec(
+        indicator_id='FRED_ISRATIO', series_id='ISRATIO', name_zh='美国企业总库销比(Inventories-to-Sales)',
+        source_id='FRED_ALFRED', domain='INVENTORY_CYCLE', update_frequency='Monthly',
+        typical_pub_lag_days=45, revision_risk='HIGH_ALFRED_VINTAGE_REQUIRED',
+        recommended_causal_filter='ONE_SIDED_TRAILING_MA',
+        linked_theories=('KITCHIN', 'JUGLAR'),
+    ),
+    'FRED_T10Y3M': MacroIndicatorSpec(
+        indicator_id='FRED_T10Y3M', series_id='T10Y3M', name_zh='美债10Y-3M期限利差',
+        source_id='FRED_ALFRED', domain='RATES_CURVE', update_frequency='Daily',
+        typical_pub_lag_days=0, revision_risk='NONE',
+        recommended_causal_filter='ONE_SIDED_TRAILING_MA',
+        linked_theories=('JUGLAR', 'KITCHIN', 'MINSKY_FIH'),
+    ),
+    'FRED_SAHMREALTIME': MacroIndicatorSpec(
+        indicator_id='FRED_SAHMREALTIME', series_id='SAHMREALTIME', name_zh='实时萨姆规则衰退指标(Sahm Rule)',
+        source_id='FRED_ALFRED', domain='RECESSION_REALTIME', update_frequency='Monthly',
+        typical_pub_lag_days=7, revision_risk='HIGH_UNEMPLOYMENT_REVISIONS_USE_ALFRED',
+        recommended_causal_filter='ONE_SIDED_TRAILING_MA',
+        linked_theories=('KITCHIN', 'JUGLAR', 'MINSKY_FIH'),
+    ),
+})
+
+
+# ---------------------------------------------------------------------------
+# R1 Candidate Macro Research Contracts (FOMC Dot Plot, Policy Rate & Macro Surprises)
+# ---------------------------------------------------------------------------
+CANDIDATE_MACRO_RESEARCH_CONTRACTS: MappingProxyType[str, MappingProxyType[str, Any]] = MappingProxyType({
+    'FOMC_DOT_PLOT_VINTAGE_CONTRACT': MappingProxyType({
+        'contract_id': 'FOMC_DOT_PLOT_VINTAGE_CONTRACT',
+        'status': 'CANDIDATE_OFFLINE_CONTRACT_NO_LIVE_FETCH',
+        'source_id': 'FEDERAL_RESERVE',
+        'required_fields': (
+            'meeting_date_utc', 'sep_release_timestamp_utc', 'vintage_id',
+            'median_rate_current_yr_pct', 'median_rate_next_yr_pct',
+            'median_rate_plus_2yr_pct', 'median_longer_run_pct',
+            'dot_iqr_next_yr_bps', 'delta_vs_prior_sep_next_yr_bps',
+            'provenance_receipt_sha256',
+        ),
+        'pit_rules': (
+            'MUST use official 14:00 ET FOMC SEP release timestamp as publication_time/available_at.',
+            'MUST preserve prior SEP vintage immutable; NEVER overwrite historical SEP dots with subsequent meetings.',
+        ),
+        'epistemic_level': 'THEORY',
+    }),
+    'POLICY_RATE_EXPECTATION_GAP_CONTRACT': MappingProxyType({
+        'contract_id': 'POLICY_RATE_EXPECTATION_GAP_CONTRACT',
+        'status': 'CANDIDATE_OFFLINE_CONTRACT_NO_LIVE_FETCH',
+        'source_id': 'FEDERAL_RESERVE',
+        'required_fields': (
+            'meeting_date_utc', 'announcement_timestamp_utc',
+            'realized_target_midpoint_pct', 'pre_meeting_expected_midpoint_pct',
+            'expectation_snapshot_cutoff_utc', 'policy_rate_surprise_bps',
+            'sep_path_surprise_next_yr_bps', 'provenance_receipt_sha256',
+        ),
+        'pit_rules': (
+            'expectation_snapshot_cutoff_utc MUST strictly precede announcement_timestamp_utc.',
+            'policy_rate_surprise_bps = (realized_target_midpoint_pct - pre_meeting_expected_midpoint_pct) * 100.',
+        ),
+        'epistemic_level': 'THEORY',
+    }),
+    'MACRO_RELEASE_SURPRISE_CONTRACT': MappingProxyType({
+        'contract_id': 'MACRO_RELEASE_SURPRISE_CONTRACT',
+        'status': 'CANDIDATE_OFFLINE_CONTRACT_NO_LIVE_FETCH',
+        'source_id': 'FRED_ALFRED',
+        'target_series_ids': ('PCEPI', 'PCEPILFE', 'CPI', 'UNRATE', 'SAHMREALTIME', 'ISRATIO'),
+        'required_fields': (
+            'series_id', 'reference_period_end_utc', 'release_timestamp_utc',
+            'first_release_actual_value', 'pre_release_consensus_value',
+            'consensus_snapshot_cutoff_utc', 'surprise_raw', 'surprise_causal_zscore',
+            'alfred_vintage_date', 'provenance_receipt_sha256',
+        ),
+        'pit_rules': (
+            'MUST compute surprise strictly against first-release vintage (`v1`), NEVER retrospectively revised values.',
+            'consensus_snapshot_cutoff_utc MUST strictly precede release_timestamp_utc.',
+            'surprise_causal_zscore MUST use ONE_SIDED_EXPANDING_ZSCORE (zero full-sample lookahead).',
+        ),
+        'epistemic_level': 'THEORY',
+    }),
 })
 
 
@@ -538,8 +660,41 @@ LITERATURE_LIBRARY: MappingProxyType[str, LiteratureEntry] = MappingProxyType({
 })
 
 
+def audit_library_coverage_gaps() -> dict[str, Any]:
+    """P2-10: Audit coverage gaps between THEORY_LIBRARY, MACRO_INDICATOR_LIBRARY, and DATA_SOURCE_CATALOG."""
+    known_series = {spec.series_id for spec in MACRO_INDICATOR_LIBRARY.values()}
+    theory_gaps: dict[str, dict[str, Any]] = {}
+    for tid, tspec in THEORY_LIBRARY.items():
+        linked_inds = [
+            ind.indicator_id for ind in MACRO_INDICATOR_LIBRARY.values() if tid in ind.linked_theories
+        ]
+        missing_candidates = [c for c in tspec.candidate_indicators if c not in known_series]
+        all_sources = sorted({
+            MACRO_INDICATOR_LIBRARY[iid].source_id for iid in linked_inds
+        })
+        authorized_sources = [s for s in all_sources if DATA_SOURCE_CATALOG[s].network_authorized]
+        blocked_sources = [s for s in all_sources if not DATA_SOURCE_CATALOG[s].network_authorized]
+        theory_gaps[tid] = dict(
+            linked_indicator_ids=sorted(linked_inds),
+            missing_candidate_series_in_indicator_library=missing_candidates,
+            authorized_sources=authorized_sources,
+            blocked_external_sources=blocked_sources,
+            real_pit_ready=bool(authorized_sources and not blocked_sources and not missing_candidates),
+        )
+    unlinked_sources = sorted(
+        sid for sid in DATA_SOURCE_CATALOG
+        if not any(ind.source_id == sid for ind in MACRO_INDICATOR_LIBRARY.values())
+    )
+    return dict(
+        schema='MCSRE_LIBRARY_COVERAGE_GAP_AUDIT_V1',
+        theory_coverage=theory_gaps,
+        sources_without_indicator_mapping=unlinked_sources,
+        blocked_external_source_count=sum(1 for s in DATA_SOURCE_CATALOG.values() if not s.network_authorized),
+    )
+
+
 def export_unified_libraries_report() -> dict[str, Any]:
-    """Export all 5 unified knowledge libraries (reusing hypothesis_registry with zero duplication)."""
+    """Export all 5 unified knowledge libraries + R1 macro contracts + P2-10 coverage gap audit."""
     hyp_reg = build_default_hypothesis_registry()
     return dict(
         schema=LIBRARIES_SCHEMA_VERSION,
@@ -551,9 +706,12 @@ def export_unified_libraries_report() -> dict[str, Any]:
             historical_crisis_cases=len(HISTORICAL_CRISIS_CASE_LIBRARY),
             literature_references=len(LITERATURE_LIBRARY),
             official_data_sources=len(DATA_SOURCE_CATALOG),
+            candidate_macro_contracts=len(CANDIDATE_MACRO_RESEARCH_CONTRACTS),
         ),
         theories={k: asdict(v) for k, v in THEORY_LIBRARY.items()},
         macro_indicators={k: asdict(v) for k, v in MACRO_INDICATOR_LIBRARY.items()},
+        candidate_macro_contracts={k: dict(v) for k, v in CANDIDATE_MACRO_RESEARCH_CONTRACTS.items()},
+        coverage_gap_audit=audit_library_coverage_gaps(),
         external_hypothesis_ids=sorted(hyp_reg.keys()),
         historical_crisis_cases={k: asdict(v) for k, v in HISTORICAL_CRISIS_CASE_LIBRARY.items()},
         literature={k: asdict(v) for k, v in LITERATURE_LIBRARY.items()},

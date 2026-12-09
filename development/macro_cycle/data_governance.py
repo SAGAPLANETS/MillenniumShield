@@ -16,21 +16,41 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
 import math
+import re
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Mapping
 
 from . import MCSRE_SAFETY_GATES
 
-SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V1'
+SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V2_R1'
+_HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
+
+VALID_REPLAY_MODES = frozenset((
+    'MARKET_INFORMATION_REPLAY',
+    'SYSTEM_RECEIPT_REPLAY',
+))
 
 VALID_QUALITY_STATUSES = frozenset((
     'VERIFIED_PIT_VINTAGE',
+    'CAUSAL_QUALIFIED_LIVE_RECEIPT',
     'PROVISIONAL_UNREVISED',
     'REVISED_VINTAGE',
+    'WARMUP_BACKFILL_UNVERIFIED_CAUSAL',
     'ASSUMED_SESSION_CLOSE_UNVERIFIED_PIT',
     'SYNTHETIC_TEST_FIXTURE',
     'DEGRADED_OR_PARTIAL',
+    'CONFLICTED_VALUE_QUARANTINED',
+))
+
+EXCLUDED_FROM_FORMAL_RESEARCH_QUALITIES = frozenset((
+    'ASSUMED_SESSION_CLOSE_UNVERIFIED_PIT',
+    'WARMUP_BACKFILL_UNVERIFIED_CAUSAL',
+    'SYNTHETIC_TEST_FIXTURE',
+    'DEGRADED_OR_PARTIAL',
+    'CONFLICTED_VALUE_QUARANTINED',
 ))
 
 VALID_DATA_ORIGINS = frozenset((
@@ -38,6 +58,34 @@ VALID_DATA_ORIGINS = frozenset((
     'REAL_IMPORTED_OFFLINE_ARCHIVE',
     'SYNTHETIC_TEST_ONLY',
 ))
+
+
+def _freeze_val(obj: Any) -> Any:
+    if isinstance(obj, Mapping):
+        return MappingProxyType({str(k): _freeze_val(v) for k, v in obj.items()})
+    if isinstance(obj, (list, tuple)):
+        return tuple(_freeze_val(v) for v in obj)
+    if isinstance(obj, (set, frozenset)):
+        return tuple(sorted((_freeze_val(v) for v in obj), key=str))
+    return obj
+
+
+def _thaw_val(obj: Any) -> Any:
+    if isinstance(obj, Mapping):
+        return {str(k): _thaw_val(v) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return [_thaw_val(v) for v in obj]
+    return obj
+
+
+def canonical_sha256(obj: Any) -> str:
+    return sha256(
+        json.dumps(_thaw_val(obj), sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8')
+    ).hexdigest()
+
+
+def is_hex64(value: Any) -> bool:
+    return isinstance(value, str) and bool(_HEX64_RE.match(value))
 
 
 def parse_utc(ts: str) -> datetime:
@@ -73,12 +121,17 @@ DATA_SOURCE_CATALOG: MappingProxyType[str, DataSourceSpec] = MappingProxyType({
     'FRED_ALFRED': DataSourceSpec(
         source_id='FRED_ALFRED',
         provider='Federal Reserve Bank of St. Louis (FRED / ALFRED)',
-        domain_coverage=('HY_OAS', 'IG_OAS', 'US10Y_2Y_SPREAD', 'DFII10_REAL_YIELD', 'T10YIE_BREAKEVEN', 'NFCI', 'WALCL_LIQUIDITY', 'CPI', 'UNRATE', 'DXY_PROXY'),
+        domain_coverage=(
+            'HY_OAS', 'IG_OAS', 'US10Y_2Y_SPREAD', 'T10Y3M', 'DFII10_REAL_YIELD',
+            'T10YIE_BREAKEVEN', 'NFCI', 'WALCL_LIQUIDITY', 'CPI', 'PCEPI', 'PCEPILFE',
+            'DFF', 'TOTBKCR', 'BUSLOANS', 'DRTSCILM', 'ISRATIO', 'SAHMREALTIME',
+            'UNRATE', 'DXY_PROXY',
+        ),
         access_method='Official REST API (requires API key) + CSV endpoints; ALFRED provides vintage realtime_start/realtime_end',
         license_and_terms='Mixed series copyrights; public US gov series open, ICE BofA / S&P series restricted for commercial redistribution',
-        update_frequency='Daily / Weekly / Monthly depending on series',
+        update_frequency='Daily / Weekly / Monthly / Quarterly depending on series',
         historical_coverage='1950s–present (ALFRED vintage archives mainly 1990s/2000s–present)',
-        revision_mechanism='Explicit vintage dates in ALFRED (`realtime_start` / `realtime_end`); GDP/CPI/NFP frequently revised',
+        revision_mechanism='Explicit vintage dates in ALFRED (`realtime_start` / `realtime_end`); GDP/CPI/PCE/NFP frequently revised',
         pit_support_grade='TRUE_VINTAGE_VIA_ALFRED_WHEN_AUTHORIZED',
         network_authorized=False,
         network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
@@ -248,7 +301,7 @@ DATA_SOURCE_CATALOG: MappingProxyType[str, DataSourceSpec] = MappingProxyType({
 
 @dataclass(frozen=True)
 class PITObservation:
-    """Strictly governed Point-in-Time observation record (Section 5 contract)."""
+    """Strictly governed Point-in-Time observation record (R1 P1-02 hardened)."""
     series_id: str
     value: float
     observation_time: str
@@ -261,6 +314,8 @@ class PITObservation:
     data_origin: str
     unit: str = ''
     notes: str = ''
+    provenance_receipt_sha256: str | None = None
+    release_archive_ref: str | None = None
 
     def __post_init__(self) -> None:
         if not self.series_id or not isinstance(self.series_id, str):
@@ -273,87 +328,265 @@ class PITObservation:
             raise ValueError(f'INVALID_QUALITY_STATUS:{self.quality_status}')
         if self.data_origin not in VALID_DATA_ORIGINS:
             raise ValueError(f'INVALID_DATA_ORIGIN:{self.data_origin}')
-        if not self.vintage or not isinstance(self.vintage, str):
+        if not self.vintage or not isinstance(self.vintage, str) or not self.vintage.strip():
             raise ValueError('VINTAGE_ID_REQUIRED')
 
+        # Canonical UTC timestamp normalization (blocks same-instant string-format duplicates/bypasses!)
         obs_dt = parse_utc(self.observation_time)
         pub_dt = parse_utc(self.publication_time)
         avl_dt = parse_utc(self.available_at)
         ing_dt = parse_utc(self.ingested_at)
+        object.__setattr__(self, 'observation_time', iso_utc(obs_dt))
+        object.__setattr__(self, 'publication_time', iso_utc(pub_dt))
+        object.__setattr__(self, 'available_at', iso_utc(avl_dt))
+        object.__setattr__(self, 'ingested_at', iso_utc(ing_dt))
 
         # Fundamental causal PIT ordering invariants:
-        # 1. Cannot be published before the observation period ends (exception: scheduled calendars not stored here)
         if pub_dt < obs_dt:
             raise ValueError('PIT_VIOLATION_PUBLISHED_BEFORE_OBSERVATION')
-        # 2. Cannot be available to the model before official publication
         if avl_dt < pub_dt:
             raise ValueError('PIT_VIOLATION_AVAILABLE_BEFORE_PUBLICATION')
-        # 3. Cannot be ingested before it was published
         if ing_dt < pub_dt:
             raise ValueError('PIT_VIOLATION_INGESTED_BEFORE_PUBLICATION')
 
+        # P1-02 #4: Self-filled timestamps/vintage strings CANNOT self-certify VERIFIED_PIT_VINTAGE!
+        if self.quality_status == 'VERIFIED_PIT_VINTAGE':
+            if self.data_origin == 'SYNTHETIC_TEST_ONLY':
+                raise ValueError('SYNTHETIC_CANNOT_CLAIM_VERIFIED_PIT_VINTAGE')
+            if not is_hex64(self.provenance_receipt_sha256) or not (
+                isinstance(self.release_archive_ref, str) and bool(self.release_archive_ref.strip())
+            ):
+                raise ValueError('VERIFIED_PIT_REQUIRES_PROVENANCE_RECEIPT_AND_ARCHIVE_REF')
+        if self.provenance_receipt_sha256 is not None and not is_hex64(self.provenance_receipt_sha256):
+            raise ValueError('INVALID_PROVENANCE_RECEIPT_SHA256')
+
+    @property
+    def has_verified_historical_provenance(self) -> bool:
+        return bool(
+            self.data_origin != 'SYNTHETIC_TEST_ONLY'
+            and is_hex64(self.provenance_receipt_sha256)
+            and isinstance(self.release_archive_ref, str)
+            and bool(self.release_archive_ref.strip())
+        )
+
 
 class PITStore:
-    """In-memory strict Point-in-Time vintage store enforcing zero lookahead & zero post-hoc revision leakage."""
+    """Strictly isolated REAL-DATA Point-in-Time vintage store (R1 P1-02 hardened).
 
-    def __init__(self) -> None:
+    - Hard-rejects `SYNTHETIC_TEST_ONLY` records (use `SyntheticPITStore` for synthetic tests).
+    - Separates `MARKET_INFORMATION_REPLAY` (requires verified historical provenance) from
+      `SYSTEM_RECEIPT_REPLAY` (strictly requires `ingested_at <= cutoff`, blocking fake backfill).
+    - Enforces canonical UTC timestamps, per-series unit consistency, idempotent deduplication,
+      conflict detection/quarantine, and default exclusion of unverified/degraded records.
+    """
+
+    namespace: str = 'REAL_DATA_STORE'
+
+    def __init__(self, *, on_conflict: str = 'RAISE') -> None:
+        if on_conflict not in ('RAISE', 'QUARANTINE'):
+            raise ValueError(f'INVALID_ON_CONFLICT_POLICY:{on_conflict}')
+        self._on_conflict = on_conflict
         self._records: list[PITObservation] = []
+        self._series_units: dict[str, str] = {}
+        self._seen_keys: dict[tuple[str, str, str], PITObservation] = {}
+        self._conflicted_obs_keys: set[tuple[str, str]] = set()
+        self.duplicate_ignored_count: int = 0
+        self.conflict_quarantined_count: int = 0
+
+    def _check_namespace_origin(self, obs: PITObservation) -> None:
+        if obs.data_origin == 'SYNTHETIC_TEST_ONLY':
+            raise ValueError('SYNTHETIC_DATA_FORBIDDEN_IN_REAL_PIT_STORE')
 
     def add(self, obs: PITObservation) -> None:
+        self._check_namespace_origin(obs)
+        # Unit consistency check per series_id
+        prev_unit = self._series_units.get(obs.series_id)
+        if prev_unit is None:
+            self._series_units[obs.series_id] = obs.unit
+        elif prev_unit != obs.unit:
+            raise ValueError(f'UNIT_MISMATCH_FOR_SERIES:{obs.series_id}:{prev_unit}!={obs.unit}')
+
+        key = (obs.series_id, obs.observation_time, obs.vintage)
+        existing = self._seen_keys.get(key)
+        if existing is not None:
+            if (
+                existing.value == obs.value
+                and existing.publication_time == obs.publication_time
+                and existing.available_at == obs.available_at
+                and existing.ingested_at == obs.ingested_at
+                and existing.source_id == obs.source_id
+            ):
+                self.duplicate_ignored_count += 1
+                return
+            if self._on_conflict == 'RAISE':
+                raise ValueError(f'CONFLICTING_PIT_OBSERVATION:{obs.series_id}:{obs.observation_time}:{obs.vintage}')
+            self._conflicted_obs_keys.add((obs.series_id, obs.observation_time))
+            self.conflict_quarantined_count += 1
+            return
+
+        # Also check conflicting values at identical (series_id, observation_time, available_at) across vintages
+        for prev in self._records:
+            if (
+                prev.series_id == obs.series_id
+                and prev.observation_time == obs.observation_time
+                and prev.available_at == obs.available_at
+                and prev.value != obs.value
+            ):
+                if self._on_conflict == 'RAISE':
+                    raise ValueError(
+                        f'CONFLICTING_SAME_TIMESTAMP_VINTAGES:{obs.series_id}:{obs.observation_time}:{obs.available_at}'
+                    )
+                self._conflicted_obs_keys.add((obs.series_id, obs.observation_time))
+                self.conflict_quarantined_count += 1
+                return
+
+        self._seen_keys[key] = obs
         self._records.append(obs)
 
     def add_many(self, items: list[PITObservation]) -> None:
         for item in items:
             self.add(item)
 
+    def query_as_of_with_audit(
+        self,
+        series_id: str,
+        as_of_utc: str,
+        *,
+        replay_mode: str = 'SYSTEM_RECEIPT_REPLAY',
+        require_verified_pit: bool = True,
+        exclude_unverified_and_degraded: bool = True,
+        allow_synthetic: bool = False,
+    ) -> dict[str, Any]:
+        """Return PIT-visible observations plus full exclusion/coverage audit."""
+        if replay_mode not in VALID_REPLAY_MODES:
+            raise ValueError(f'INVALID_REPLAY_MODE:{replay_mode}')
+        cutoff = parse_utc(as_of_utc)
+        by_obs_time: dict[str, PITObservation] = {}
+        excluded = {
+            'future_publication_or_available': 0,
+            'post_cutoff_system_receipt': 0,
+            'unverified_market_provenance': 0,
+            'degraded_or_unverified_quality': 0,
+            'conflicted_quarantined': 0,
+            'synthetic_blocked': 0,
+        }
+        total_series_records = 0
+
+        for rec in self._records:
+            if rec.series_id != series_id:
+                continue
+            total_series_records += 1
+            if rec.data_origin == 'SYNTHETIC_TEST_ONLY' and not allow_synthetic:
+                excluded['synthetic_blocked'] += 1
+                continue
+            if (rec.series_id, rec.observation_time) in self._conflicted_obs_keys:
+                excluded['conflicted_quarantined'] += 1
+                continue
+
+            pub_dt = parse_utc(rec.publication_time)
+            avl_dt = parse_utc(rec.available_at)
+            ing_dt = parse_utc(rec.ingested_at)
+
+            if pub_dt > cutoff or avl_dt > cutoff:
+                excluded['future_publication_or_available'] += 1
+                continue
+
+            if replay_mode == 'SYSTEM_RECEIPT_REPLAY':
+                if ing_dt > cutoff:
+                    excluded['post_cutoff_system_receipt'] += 1
+                    continue
+            elif replay_mode == 'MARKET_INFORMATION_REPLAY':
+                if require_verified_pit and not rec.has_verified_historical_provenance:
+                    excluded['unverified_market_provenance'] += 1
+                    continue
+
+            if exclude_unverified_and_degraded:
+                if rec.quality_status in EXCLUDED_FROM_FORMAL_RESEARCH_QUALITIES:
+                    if not (allow_synthetic and rec.quality_status == 'SYNTHETIC_TEST_FIXTURE'):
+                        excluded['degraded_or_unverified_quality'] += 1
+                        continue
+                if require_verified_pit and rec.quality_status == 'PROVISIONAL_UNREVISED' and not rec.has_verified_historical_provenance:
+                    excluded['degraded_or_unverified_quality'] += 1
+                    continue
+
+            prev = by_obs_time.get(rec.observation_time)
+            if prev is None:
+                by_obs_time[rec.observation_time] = rec
+            else:
+                if (parse_utc(rec.available_at), parse_utc(rec.ingested_at), rec.vintage) >= (
+                    parse_utc(prev.available_at), parse_utc(prev.ingested_at), prev.vintage
+                ):
+                    by_obs_time[rec.observation_time] = rec
+
+        visible = [by_obs_time[k] for k in sorted(by_obs_time.keys(), key=parse_utc)]
+        coverage = round(len(visible) / total_series_records, 6) if total_series_records > 0 else 0.0
+        return dict(
+            series_id=series_id,
+            store_namespace=self.namespace,
+            replay_mode=replay_mode,
+            as_of_utc=iso_utc(cutoff),
+            unit=self._series_units.get(series_id, ''),
+            total_series_records=total_series_records,
+            visible_count=len(visible),
+            coverage_ratio=coverage,
+            excluded_counts=excluded,
+            observations=visible,
+        )
+
     def query_as_of(
         self,
         series_id: str,
         as_of_utc: str,
         *,
+        replay_mode: str = 'SYSTEM_RECEIPT_REPLAY',
+        require_verified_pit: bool = True,
+        exclude_unverified_and_degraded: bool = True,
         allow_synthetic: bool = False,
     ) -> list[PITObservation]:
-        """Return strictly PIT-visible observations as of `as_of_utc`, resolving vintages per `observation_time`.
-
-        If multiple vintages exist for the same `observation_time`, selects ONLY the latest vintage
-        whose `available_at <= as_of_utc` and `publication_time <= as_of_utc`. Later revisions are invisible.
-        """
-        cutoff = parse_utc(as_of_utc)
-        by_obs_time: dict[str, PITObservation] = {}
-        for rec in self._records:
-            if rec.series_id != series_id:
-                continue
-            if rec.data_origin == 'SYNTHETIC_TEST_ONLY' and not allow_synthetic:
-                continue
-            pub_dt = parse_utc(rec.publication_time)
-            avl_dt = parse_utc(rec.available_at)
-            if pub_dt > cutoff or avl_dt > cutoff:
-                continue
-            prev = by_obs_time.get(rec.observation_time)
-            if prev is None:
-                by_obs_time[rec.observation_time] = rec
-            else:
-                # Choose latest vintage visible as of cutoff (tie-break by available_at)
-                if (parse_utc(rec.available_at), rec.vintage) >= (parse_utc(prev.available_at), prev.vintage):
-                    by_obs_time[rec.observation_time] = rec
-        return [by_obs_time[k] for k in sorted(by_obs_time.keys(), key=parse_utc)]
+        """Return strictly PIT-visible observations as of `as_of_utc`."""
+        return self.query_as_of_with_audit(
+            series_id,
+            as_of_utc,
+            replay_mode=replay_mode,
+            require_verified_pit=require_verified_pit,
+            exclude_unverified_and_degraded=exclude_unverified_and_degraded,
+            allow_synthetic=allow_synthetic,
+        )['observations']
 
     def latest_as_of(
         self,
         series_id: str,
         as_of_utc: str,
         *,
+        replay_mode: str = 'SYSTEM_RECEIPT_REPLAY',
+        require_verified_pit: bool = True,
+        exclude_unverified_and_degraded: bool = True,
         allow_synthetic: bool = False,
     ) -> PITObservation | None:
-        rows = self.query_as_of(series_id, as_of_utc, allow_synthetic=allow_synthetic)
+        rows = self.query_as_of(
+            series_id,
+            as_of_utc,
+            replay_mode=replay_mode,
+            require_verified_pit=require_verified_pit,
+            exclude_unverified_and_degraded=exclude_unverified_and_degraded,
+            allow_synthetic=allow_synthetic,
+        )
         return rows[-1] if rows else None
 
-    def data_origin_summary(self, as_of_utc: str, *, allow_synthetic: bool = False) -> dict[str, Any]:
+    def data_origin_summary(
+        self,
+        as_of_utc: str,
+        *,
+        replay_mode: str = 'SYSTEM_RECEIPT_REPLAY',
+        allow_synthetic: bool = False,
+    ) -> dict[str, Any]:
         cutoff = parse_utc(as_of_utc)
         real_series: set[str] = set()
         syn_series: set[str] = set()
         for rec in self._records:
             if parse_utc(rec.available_at) > cutoff or parse_utc(rec.publication_time) > cutoff:
+                continue
+            if replay_mode == 'SYSTEM_RECEIPT_REPLAY' and parse_utc(rec.ingested_at) > cutoff:
                 continue
             if rec.data_origin == 'SYNTHETIC_TEST_ONLY':
                 if allow_synthetic:
@@ -361,12 +594,45 @@ class PITStore:
             else:
                 real_series.add(rec.series_id)
         return dict(
+            store_namespace=self.namespace,
+            replay_mode=replay_mode,
             real_series_count=len(real_series),
             real_series=sorted(real_series),
             synthetic_series_count=len(syn_series),
             synthetic_series=sorted(syn_series),
             synthetic_mixed_with_real=bool(real_series and syn_series),
+            duplicate_ignored_count=self.duplicate_ignored_count,
+            conflict_quarantined_count=self.conflict_quarantined_count,
             pit_valid_certified=0,
+        )
+
+
+class SyntheticPITStore(PITStore):
+    """Strictly isolated SYNTHETIC-DATA store (P1-02 #7) — accepts ONLY `SYNTHETIC_TEST_ONLY`."""
+
+    namespace: str = 'SYNTHETIC_TEST_STORE'
+
+    def _check_namespace_origin(self, obs: PITObservation) -> None:
+        if obs.data_origin != 'SYNTHETIC_TEST_ONLY':
+            raise ValueError('REAL_DATA_FORBIDDEN_IN_SYNTHETIC_STORE')
+
+    def query_as_of_with_audit(
+        self,
+        series_id: str,
+        as_of_utc: str,
+        *,
+        replay_mode: str = 'SYSTEM_RECEIPT_REPLAY',
+        require_verified_pit: bool = False,
+        exclude_unverified_and_degraded: bool = True,
+        allow_synthetic: bool = True,
+    ) -> dict[str, Any]:
+        return super().query_as_of_with_audit(
+            series_id,
+            as_of_utc,
+            replay_mode=replay_mode,
+            require_verified_pit=False,
+            exclude_unverified_and_degraded=exclude_unverified_and_degraded,
+            allow_synthetic=allow_synthetic,
         )
 
 
@@ -402,17 +668,91 @@ VALID_CAUSAL_IDENTIFICATION_DESIGNS = frozenset((
 ))
 
 
+TRUSTED_INDEPENDENT_AUDITORS = frozenset((
+    'CHAT_INDEPENDENT_AUDITOR',
+))
+
+
+def compute_evidence_receipt_hashes(
+    *,
+    receipt_id: str,
+    experiment_run_id: str,
+    dataset_sha256: str,
+    oos_report: Mapping[str, Any],
+    issued_at_utc: str,
+    expires_at_utc: str,
+    independent_audit_status: str,
+    independent_auditor_id: str,
+) -> tuple[str, str]:
+    """Compute canonical `(oos_report_sha256, receipt_sha256)` for verifiable research receipts."""
+    oos_sha = canonical_sha256(oos_report)
+    receipt_sha = canonical_sha256({
+        'receipt_id': receipt_id,
+        'experiment_run_id': experiment_run_id,
+        'dataset_sha256': dataset_sha256,
+        'oos_report_sha256': oos_sha,
+        'issued_at_utc': iso_utc(parse_utc(issued_at_utc)),
+        'expires_at_utc': iso_utc(parse_utc(expires_at_utc)),
+        'independent_audit_status': independent_audit_status,
+        'independent_auditor_id': independent_auditor_id,
+    })
+    return oos_sha, receipt_sha
+
+
+@dataclass(frozen=True)
+class ResearchEvidenceReceipt:
+    """Verifiable, hash-bound research receipt required by P1-03 for CAUSAL_INFERENCE / PREDICTIVE_CAPABILITY."""
+    receipt_id: str
+    experiment_run_id: str
+    dataset_sha256: str
+    oos_report: Mapping[str, Any]
+    oos_report_sha256: str
+    issued_at_utc: str
+    expires_at_utc: str
+    independent_audit_status: str
+    independent_auditor_id: str
+    receipt_sha256: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, 'oos_report', _freeze_val(self.oos_report))
+        if not self.receipt_id or not self.experiment_run_id:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_AND_RUN_ID_REQUIRED')
+        if not is_hex64(self.dataset_sha256):
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_DATASET_SHA256')
+        iss = parse_utc(self.issued_at_utc)
+        exp = parse_utc(self.expires_at_utc)
+        if exp <= iss:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_RECEIPT_VALIDITY_WINDOW')
+        object.__setattr__(self, 'issued_at_utc', iso_utc(iss))
+        object.__setattr__(self, 'expires_at_utc', iso_utc(exp))
+
+        expected_oos_sha, expected_receipt_sha = compute_evidence_receipt_hashes(
+            receipt_id=self.receipt_id,
+            experiment_run_id=self.experiment_run_id,
+            dataset_sha256=self.dataset_sha256,
+            oos_report=self.oos_report,
+            issued_at_utc=self.issued_at_utc,
+            expires_at_utc=self.expires_at_utc,
+            independent_audit_status=self.independent_audit_status,
+            independent_auditor_id=self.independent_auditor_id,
+        )
+        if self.oos_report_sha256 != expected_oos_sha:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:OOS_REPORT_SHA256_MISMATCH')
+        if self.receipt_sha256 != expected_receipt_sha:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_SHA256_MISMATCH')
+
+
 @dataclass(frozen=True)
 class EpistemicClaim:
-    """Typed scientific claim enforcing hard boundaries between theory, fact, correlation, causality, and prediction."""
+    """Typed scientific claim enforcing P1-03 evidence-backed boundaries (ZERO caller boolean trust!)."""
     claim_id: str
     statement: str
     epistemic_level: str
     data_origin: str
     supporting_source_ids: tuple[str, ...] = ()
     identification_design: str | None = None
-    real_oos_verified: bool = False
-    multiple_testing_survived: bool = False
+    evidence_receipt: ResearchEvidenceReceipt | None = None
+    as_of_utc: str | None = None
     notes: str = ''
 
     def __post_init__(self) -> None:
@@ -420,18 +760,65 @@ class EpistemicClaim:
             raise ValueError(f'INVALID_EPISTEMIC_LEVEL:{self.epistemic_level}')
         if self.data_origin not in VALID_DATA_ORIGINS and self.data_origin != 'LITERATURE_AND_THEORY_ONLY':
             raise ValueError(f'INVALID_CLAIM_DATA_ORIGIN:{self.data_origin}')
+
+        # Validate supporting_source_ids against registered DATA_SOURCE_CATALOG (blocks empty/forged sources!)
+        for sid in self.supporting_source_ids:
+            if sid not in DATA_SOURCE_CATALOG:
+                raise ValueError(f'EPISTEMIC_UPGRADE_FORBIDDEN:FORGED_OR_UNREGISTERED_SOURCE:{sid}')
+        if self.epistemic_level != 'THEORY' and len(self.supporting_source_ids) == 0:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:SUPPORTING_SOURCES_REQUIRED')
+
         if self.epistemic_level == 'OBSERVED_FACT' and self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
             raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:SYNTHETIC_OR_THEORY_CANNOT_BE_OBSERVED_FACT')
-        if self.epistemic_level == 'CAUSAL_INFERENCE':
+
+        if self.epistemic_level in ('CAUSAL_INFERENCE', 'PREDICTIVE_CAPABILITY'):
             if self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_INFERENCE_REQUIRES_REAL_DATA')
-            if self.identification_design not in VALID_CAUSAL_IDENTIFICATION_DESIGNS:
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_INFERENCE_REQUIRES_VALID_IDENTIFICATION_DESIGN')
-        if self.epistemic_level == 'PREDICTIVE_CAPABILITY':
-            if self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:PREDICTIVE_CAPABILITY_CANNOT_REST_ON_SYNTHETIC_DATA')
-            if not (self.real_oos_verified and self.multiple_testing_survived):
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:REQUIRES_REAL_OOS_AND_MULTIPLE_TESTING_SURVIVAL')
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:REAL_DATA_REQUIRED')
+            if not isinstance(self.evidence_receipt, ResearchEvidenceReceipt):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:VERIFIABLE_EVIDENCE_RECEIPT_REQUIRED')
+            if not self.as_of_utc:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:AS_OF_UTC_REQUIRED_FOR_RECEIPT_EXPIRY_CHECK')
+            now_dt = parse_utc(self.as_of_utc)
+            iss_dt = parse_utc(self.evidence_receipt.issued_at_utc)
+            exp_dt = parse_utc(self.evidence_receipt.expires_at_utc)
+            if now_dt < iss_dt or now_dt > exp_dt:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:EVIDENCE_RECEIPT_EXPIRED_OR_NOT_YET_VALID')
+
+            # Re-verify receipt hash integrity on admission
+            oos_sha, rec_sha = compute_evidence_receipt_hashes(
+                receipt_id=self.evidence_receipt.receipt_id,
+                experiment_run_id=self.evidence_receipt.experiment_run_id,
+                dataset_sha256=self.evidence_receipt.dataset_sha256,
+                oos_report=self.evidence_receipt.oos_report,
+                issued_at_utc=self.evidence_receipt.issued_at_utc,
+                expires_at_utc=self.evidence_receipt.expires_at_utc,
+                independent_audit_status=self.evidence_receipt.independent_audit_status,
+                independent_auditor_id=self.evidence_receipt.independent_auditor_id,
+            )
+            if oos_sha != self.evidence_receipt.oos_report_sha256 or rec_sha != self.evidence_receipt.receipt_sha256:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:EVIDENCE_RECEIPT_HASH_TAMPERED')
+            if self.evidence_receipt.independent_audit_status != 'APPROVED_BY_INDEPENDENT_AUDIT':
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INDEPENDENT_AUDIT_APPROVAL_REQUIRED')
+            if self.evidence_receipt.independent_auditor_id not in TRUSTED_INDEPENDENT_AUDITORS:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:UNTRUSTED_INDEPENDENT_AUDITOR')
+
+            rep = self.evidence_receipt.oos_report
+            if rep.get('data_origin') in (None, 'SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_REPORT_IS_SYNTHETIC_OR_MISSING_ORIGIN')
+
+            if self.epistemic_level == 'CAUSAL_INFERENCE':
+                if self.identification_design not in VALID_CAUSAL_IDENTIFICATION_DESIGNS:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_INFERENCE_REQUIRES_VALID_IDENTIFICATION_DESIGN')
+                if rep.get('identification_design') != self.identification_design:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_IDENTIFICATION_DESIGN_MISMATCH')
+            elif self.epistemic_level == 'PREDICTIVE_CAPABILITY':
+                if int(rep.get('oos_count', 0)) < 30:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INSUFFICIENT_OOS_COUNT_IN_RECEIPT')
+                if float(rep.get('mse_skill_vs_m0', 0.0)) <= 0.0:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:NO_POSITIVE_OOS_SKILL_IN_RECEIPT')
+                mtc = rep.get('multiple_testing') or {}
+                if not (isinstance(mtc, Mapping) and mtc.get('bh_fdr_pass') is True):
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:MULTIPLE_TESTING_NOT_PASSED_IN_RECEIPT')
 
 
 # --- Supplemental Directive #8: Anti-Two-Sided-Filter / Causal One-Sided Filtering Guard ---

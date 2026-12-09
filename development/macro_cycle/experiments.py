@@ -1,41 +1,51 @@
-"""MCSRE Section 6: Controlled Experiment Suite (M0..M8) & Econometric Validation.
+"""MCSRE Section 6 (R1 Hardened): Controlled Experiment Suite (M0..M8) & Econometric Validation.
 
-Implements the exact 9-model controlled experiment grid:
-- M0: Baseline model (intercept / naive AR baseline)
-- M1: M0 + Political Cycle
-- M2: M0 + Multiscale Economic Cycle
-- M3: M0 + Monetary Policy & Global Liquidity
-- M4: M0 + Gold & Cross-Asset Cycle
-- M5: M0 + AI Investment & Credit Risk
-- M6: M0 + Geopolitical Risk
-- M7: M0 + BTC Supply / Halving Cycle
-- M8: Multi-Factor Joint Model
-
-Enforces strict scientific discipline:
-1. Expanding-window rolling out-of-sample (OOS) Ridge regression with purge gap.
-2. Ablation delta skill vs M0 + Diebold-Mariano HAC t-test (reusing `path_scoring_v2`).
-3. Collinearity audit (pairwise |r| + VIF) with dedicated `US Presidential Cycle
-   vs BTC Halving Cycle` collinearity audit.
-4. Structural break test (Chow-style split-sample F-test).
-5. Multiple-hypothesis correction (Bonferroni & Benjamini-Hochberg FDR).
-6. Probability calibration check (ECE) — refuses to claim calibrated probability
-   without verified OOS calibration.
-7. Explicitly allows and emits `NO_PREDICTIVE_INCREMENT`,
-   `UNIDENTIFIABLE_DUE_TO_COLLINEARITY`, or `INSUFFICIENT_EVIDENCE`.
+R1 Remediation (P1-04 — all 11 requirements):
+1. Unknown `effective_macro_cycles_n` MUST evaluate to `INSUFFICIENT_EVIDENCE` (never defaults to pass).
+2. `compute_auditable_effective_macro_cycles` derives independent cycle N strictly from the actual
+   calendar span of records (`span_years / cycle_period_years`), NEVER from high-frequency bar counts;
+   inflated caller claims exceeding the calendar span are hard-rejected.
+3. Real-data provenance cannot be spoofed via an arbitrary `data_origin` string: non-synthetic runs
+   require a hash-verified `RealDatasetProvenance` binding `dataset_sha256`, registered `source_ids`,
+   `store_namespace == 'REAL_DATA_STORE'`, and `replay_mode`.
+4. Missing / None / non-finite feature or target values are NEVER silently imputed to `0.0`
+   (default `missing_policy='REJECT'` raises `ValueError`; `'STRICT_DROP_AND_AUDIT'` drops with audit).
+5. Strict temporal ordering & zero-leakage validation on every record:
+   `decision_time_utc`, `feature_available_at_utc <= decision_time_utc`,
+   `target_start_utc >= decision_time_utc`, `target_maturity_utc > target_start_utc`.
+6. True horizon-aware time-based Purge + Embargo: training row `s` is admitted for test row `t`
+   ONLY when `s.target_maturity_utc <= t.decision_time_utc - embargo_delta`, with horizon-matched
+   Newey-West HAC lag in `diebold_mariano_test`.
+7. Collinearity gate runs BEFORE winner declaration, strictly separating `factor_attribution_verdict`
+   (M1/M7 blocked under collinearity) from `joint_predictive_verdict` (M8 joint model).
+8. Explicitly labels the intercept control as `M0_SIMPLE_INTERCEPT_CONTROL`
+   (`is_active_millenniumshield_baseline=False`) and provides an auditable
+   `ActiveBaselineBenchmark` interface for real MillenniumShield Step 05 comparisons.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import timedelta
 import math
 import statistics
 from typing import Any
 
 from ..forecast import path_scoring_v2 as ps2
 from . import MCSRE_SAFETY_GATES
+from .data_governance import (
+    DATA_SOURCE_CATALOG,
+    VALID_DATA_ORIGINS,
+    VALID_REPLAY_MODES,
+    canonical_sha256,
+    is_hex64,
+    iso_utc,
+    parse_utc,
+)
 
-SCHEMA_VERSION = 'MCSRE_M0_M8_EXPERIMENT_SUITE_V1'
+SCHEMA_VERSION = 'MCSRE_M0_M8_EXPERIMENT_SUITE_V2_R1'
 
 EXPERIMENT_GROUPS: dict[str, tuple[str, ...]] = {
-    'M0_BASELINE': (),
+    'M0_SIMPLE_INTERCEPT_CONTROL': (),
     'M1_POLITICAL': ('political_sin', 'political_cos', 'epu_z'),
     'M2_ECONOMIC_CYCLE': ('kitchin_proxy', 'juglar_credit_gap'),
     'M3_MONETARY_LIQUIDITY': ('fed_rate_chg', 'global_liquidity_chg'),
@@ -55,12 +65,54 @@ EXPERIMENT_GROUPS: dict[str, tuple[str, ...]] = {
 }
 
 
+@dataclass(frozen=True)
+class RealDatasetProvenance:
+    """Verifiable provenance proof required for any non-synthetic M0..M8 run (P1-04 #4)."""
+    dataset_sha256: str
+    source_ids: tuple[str, ...]
+    store_namespace: str
+    replay_mode: str
+    provenance_note: str = ''
+
+    def verify_against(self, dataset: list[dict[str, Any]]) -> None:
+        if not is_hex64(self.dataset_sha256):
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:INVALID_DATASET_SHA256')
+        if self.store_namespace != 'REAL_DATA_STORE':
+            raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:INVALID_STORE_NAMESPACE:{self.store_namespace}')
+        if self.replay_mode not in VALID_REPLAY_MODES:
+            raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:INVALID_REPLAY_MODE:{self.replay_mode}')
+        if not self.source_ids:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:SOURCE_IDS_REQUIRED')
+        for sid in self.source_ids:
+            if sid not in DATA_SOURCE_CATALOG:
+                raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:UNKNOWN_SOURCE:{sid}')
+        actual_sha = canonical_sha256(dataset)
+        if actual_sha != self.dataset_sha256:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:DATASET_HASH_MISMATCH')
+
+
+@dataclass(frozen=True)
+class ActiveBaselineBenchmark:
+    """Interface for benchmarking M1..M8 against a real MillenniumShield Step 05 baseline (P1-04 #10)."""
+    model_id: str
+    model_version: str
+    predictions_by_decision_utc: dict[str, dict[str, float]]  # decision_utc -> {'y_hat': float, 'p_up': float}
+    evidence_sha256: str
+
+    def verify(self) -> None:
+        if not self.model_id or not self.model_version:
+            raise ValueError('ACTIVE_BASELINE_MODEL_METADATA_REQUIRED')
+        if not is_hex64(self.evidence_sha256):
+            raise ValueError('ACTIVE_BASELINE_INVALID_EVIDENCE_SHA256')
+        if canonical_sha256(self.predictions_by_decision_utc) != self.evidence_sha256:
+            raise ValueError('ACTIVE_BASELINE_EVIDENCE_HASH_MISMATCH')
+
+
 def _norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
 def _solve_linear(a: list[list[float]], b: list[float]) -> list[float]:
-    """Gaussian elimination with partial pivoting (pure stdlib, deterministic)."""
     n = len(b)
     mat = [row[:] + [b[i]] for i, row in enumerate(a)]
     for col in range(n):
@@ -81,8 +133,6 @@ def _solve_linear(a: list[list[float]], b: list[float]) -> list[float]:
 
 
 def _fit_ridge(X: list[list[float]], y: list[float], ridge_lambda: float = 2.0) -> list[float]:
-    """Fit Ridge regression with unpenalized intercept (column 0 = 1.0)."""
-    n = len(y)
     p = len(X[0])
     xtx = [[0.0] * p for _ in range(p)]
     xty = [0.0] * p
@@ -95,10 +145,7 @@ def _fit_ridge(X: list[list[float]], y: list[float], ridge_lambda: float = 2.0) 
     for i in range(p):
         for j in range(i):
             xtx[i][j] = xtx[j][i]
-        if i > 0:
-            xtx[i][i] += ridge_lambda
-        else:
-            xtx[i][i] += 1e-9
+        xtx[i][i] += (ridge_lambda if i > 0 else 1e-9)
     return _solve_linear(xtx, xty)
 
 
@@ -116,20 +163,116 @@ def _pearson(xs: list[float], ys: list[float]) -> float:
     return max(-1.0, min(1.0, math.fsum((x - mx) * (y - my) for x, y in zip(xs, ys)) / math.sqrt(sxx * syy)))
 
 
+def _require_finite_feature(row: dict[str, Any], key: str, row_idx: int) -> float:
+    if key not in row or row[key] is None:
+        raise ValueError(f'MISSING_OR_NONFINITE_FEATURE:row={row_idx}:key={key}')
+    val = row[key]
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+        raise ValueError(f'MISSING_OR_NONFINITE_FEATURE:row={row_idx}:key={key}')
+    return float(val)
+
+
+def compute_auditable_effective_macro_cycles(
+    dataset: list[dict[str, Any]],
+    *,
+    reference_cycle_years: float = 4.0,
+) -> dict[str, Any]:
+    """Derive auditable effective independent macro cycles strictly from calendar span, NEVER bar count."""
+    if reference_cycle_years <= 0:
+        raise ValueError('REFERENCE_CYCLE_YEARS_MUST_BE_POSITIVE')
+    if len(dataset) < 2:
+        return dict(
+            computable=False,
+            effective_cycles=None,
+            calendar_span_years=0.0,
+            raw_observation_count=len(dataset),
+            reference_cycle_years=reference_cycle_years,
+            basis='INSUFFICIENT_OBSERVATIONS_FOR_TIMESPAN',
+        )
+    dts = [parse_utc(r['decision_time_utc']) for r in dataset]
+    span_days = (max(dts) - min(dts)).total_seconds() / 86400.0
+    span_years = max(0.0, span_days / 365.25)
+    eff_cycles = span_years / reference_cycle_years
+    return dict(
+        computable=True,
+        effective_cycles=round(eff_cycles, 4),
+        calendar_span_years=round(span_years, 4),
+        raw_observation_count=len(dataset),
+        reference_cycle_years=reference_cycle_years,
+        start_utc=iso_utc(min(dts)),
+        end_utc=iso_utc(max(dts)),
+        basis='CALENDAR_SPAN_YEARS_DIVIDED_BY_REFERENCE_CYCLE_YEARS_NEVER_BAR_COUNT',
+    )
+
+
+def _validate_temporal_and_feature_integrity(
+    dataset: list[dict[str, Any]],
+    required_features: tuple[str, ...],
+    *,
+    missing_policy: str = 'REJECT',
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Enforce monotonic decision timestamps, zero feature/target leakage, and zero silent imputation."""
+    if missing_policy not in ('REJECT', 'STRICT_DROP_AND_AUDIT'):
+        raise ValueError(f'INVALID_MISSING_POLICY:{missing_policy}')
+    cleaned: list[dict[str, Any]] = []
+    dropped_missing = 0
+    prev_dec = None
+
+    for idx, row in enumerate(dataset):
+        for tk in ('decision_time_utc', 'feature_available_at_utc', 'target_start_utc', 'target_maturity_utc'):
+            if tk not in row or not row[tk]:
+                raise ValueError(f'TEMPORAL_CONTRACT_MISSING_FIELD:row={idx}:field={tk}')
+        dec_dt = parse_utc(row['decision_time_utc'])
+        fav_dt = parse_utc(row['feature_available_at_utc'])
+        tst_dt = parse_utc(row['target_start_utc'])
+        tmt_dt = parse_utc(row['target_maturity_utc'])
+
+        if prev_dec is not None and dec_dt <= prev_dec:
+            raise ValueError(f'TEMPORAL_ORDER_VIOLATION_NON_MONOTONIC:row={idx}')
+        if fav_dt > dec_dt:
+            raise ValueError(f'TEMPORAL_LEAKAGE_FEATURE_AVAILABLE_AFTER_DECISION:row={idx}')
+        if tst_dt < dec_dt:
+            raise ValueError(f'TEMPORAL_LEAKAGE_TARGET_STARTS_BEFORE_DECISION:row={idx}')
+        if tmt_dt <= tst_dt:
+            raise ValueError(f'TEMPORAL_INVALID_TARGET_MATURITY:row={idx}')
+        prev_dec = dec_dt
+
+        # Strict missing value check (NO silent 0.0 fill!)
+        try:
+            _require_finite_feature(row, 'target_return', idx)
+            for f in required_features:
+                _require_finite_feature(row, f, idx)
+        except ValueError:
+            if missing_policy == 'REJECT':
+                raise
+            dropped_missing += 1
+            continue
+        cleaned.append(row)
+
+    audit = dict(
+        input_rows=len(dataset),
+        valid_rows=len(cleaned),
+        dropped_missing_rows=dropped_missing,
+        missing_policy=missing_policy,
+        zero_silent_imputation_enforced=True,
+    )
+    return cleaned, audit
+
+
 def audit_presidential_vs_btc_halving_collinearity(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Dedicated collinearity audit between 4-year US Presidential cycle and ~4-year BTC Halving cycle."""
     if len(records) < 8:
         return dict(
             status='INSUFFICIENT_SAMPLES',
             n=len(records),
+            severe_collinearity_detected=True,
             verdict='UNIDENTIFIABLE_DUE_TO_SMALL_N',
         )
-    p_sin = [float(r.get('political_sin', 0.0)) for r in records]
-    p_cos = [float(r.get('political_cos', 0.0)) for r in records]
-    b_sin = [float(r.get('btc_halving_sin', 0.0)) for r in records]
-    b_cos = [float(r.get('btc_halving_cos', 0.0)) for r in records]
+    p_sin = [_require_finite_feature(r, 'political_sin', i) for i, r in enumerate(records)]
+    p_cos = [_require_finite_feature(r, 'political_cos', i) for i, r in enumerate(records)]
+    b_sin = [_require_finite_feature(r, 'btc_halving_sin', i) for i, r in enumerate(records)]
+    b_cos = [_require_finite_feature(r, 'btc_halving_cos', i) for i, r in enumerate(records)]
 
-    # Fit b_sin ~ 1 + p_sin + p_cos to compute R^2 and VIF = 1 / (1 - R^2)
     X = [[1.0, ps, pc] for ps, pc in zip(p_sin, p_cos)]
     beta = _fit_ridge(X, b_sin, ridge_lambda=1e-6)
     preds = [_predict_row(beta, row) for row in X]
@@ -159,7 +302,6 @@ def audit_presidential_vs_btc_halving_collinearity(records: list[dict[str, Any]]
 
 
 def chow_structural_break_test(y: list[float], X: list[list[float]]) -> dict[str, Any]:
-    """Split-sample Chow F-statistic testing parameter stability across the sample midpoint."""
     n = len(y)
     k = len(X[0])
     split = n // 2
@@ -177,7 +319,6 @@ def chow_structural_break_test(y: list[float], X: list[list[float]]) -> dict[str
     if denom <= 1e-15:
         return dict(status='DEGENERATE_RESIDUALS', f_stat=0.0, break_detected=False)
     f_stat = max(0.0, ((rss_p - (rss_1 + rss_2)) / k) / denom)
-    # Conservative F critical proxy (~3.0 for df1>=2, df2>=20)
     return dict(
         status='COMPUTED',
         split_index=split,
@@ -187,7 +328,6 @@ def chow_structural_break_test(y: list[float], X: list[list[float]]) -> dict[str
 
 
 def benjamini_hochberg_fdr(pvalues: dict[str, float], alpha: float = 0.05) -> dict[str, dict[str, Any]]:
-    """Apply both Bonferroni and Benjamini-Hochberg FDR multiple-hypothesis corrections."""
     m = len(pvalues)
     if m == 0:
         return {}
@@ -211,7 +351,6 @@ def benjamini_hochberg_fdr(pvalues: dict[str, float], alpha: float = 0.05) -> di
 
 
 def compute_ece(probs: list[float], outcomes: list[int], bins: int = 5) -> float:
-    """Expected Calibration Error across equal-width probability bins."""
     n = len(probs)
     if n == 0:
         return 1.0
@@ -231,26 +370,79 @@ def run_m0_m8_controlled_experiments(
     dataset: list[dict[str, Any]],
     *,
     data_origin: str = 'SYNTHETIC_TEST_ONLY',
+    real_provenance: RealDatasetProvenance | None = None,
+    active_ms_baseline: ActiveBaselineBenchmark | None = None,
     min_train: int = 24,
-    embargo_steps: int = 1,
+    embargo_days: float = 0.0,
+    horizon_steps_for_hac: int = 1,
     min_oos_for_claim: int = 30,
-    effective_macro_cycles_n: int | None = None,
+    effective_macro_cycles_n: float | None = None,
+    reference_cycle_years: float = 4.0,
+    min_effective_macro_cycles: float = 10.0,
+    missing_policy: str = 'REJECT',
     ridge_lambda: float = 4.0,
 ) -> dict[str, Any]:
-    """Run expanding rolling OOS evaluation across M0..M8 with strict ablation & multiple-testing guards."""
-    n = len(dataset)
-    if n < min_train + embargo_steps + 6:
+    """Run expanding rolling OOS M0..M8 evaluation with strict temporal purge/embargo & anti-spoofing."""
+    if data_origin not in VALID_DATA_ORIGINS:
+        raise ValueError(f'INVALID_DATA_ORIGIN:{data_origin}')
+
+    # P1-04 #4: Block arbitrary data_origin string bypassing real-data provenance!
+    if data_origin != 'SYNTHETIC_TEST_ONLY':
+        if real_provenance is None:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:REAL_PROVENANCE_OBJECT_REQUIRED')
+        real_provenance.verify_against(dataset)
+
+    if active_ms_baseline is not None:
+        active_ms_baseline.verify()
+
+    all_required_feats = EXPERIMENT_GROUPS['M8_MULTIFACTOR_JOINT']
+    cleaned, missing_audit = _validate_temporal_and_feature_integrity(
+        dataset, all_required_feats, missing_policy=missing_policy,
+    )
+    n = len(cleaned)
+    cycle_audit = compute_auditable_effective_macro_cycles(cleaned, reference_cycle_years=reference_cycle_years)
+
+    # P1-04 #1, #2, #3: Unknown effective_macro_cycles_n MUST NOT default to passing; high-freq N rejected!
+    if effective_macro_cycles_n is not None:
+        if not math.isfinite(float(effective_macro_cycles_n)) or float(effective_macro_cycles_n) < 0.0:
+            raise ValueError('INVALID_EFFECTIVE_MACRO_CYCLES_N')
+        if cycle_audit['computable'] and float(effective_macro_cycles_n) > float(cycle_audit['effective_cycles']) + 1e-6:
+            raise ValueError(
+                f"CLAIMED_MACRO_CYCLES_EXCEEDS_TIMESPAN:claimed={effective_macro_cycles_n}>span_derived={cycle_audit['effective_cycles']}"
+            )
+        resolved_eff_cycles: float | None = float(effective_macro_cycles_n)
+    else:
+        resolved_eff_cycles = None  # Explicitly unknown -> forces INSUFFICIENT_EVIDENCE below!
+
+    eff_cycles_sufficient = bool(
+        resolved_eff_cycles is not None
+        and cycle_audit['computable']
+        and resolved_eff_cycles >= min_effective_macro_cycles
+        and float(cycle_audit['effective_cycles']) >= min_effective_macro_cycles
+    )
+
+    if n < min_train + 6:
         return dict(
             schema=SCHEMA_VERSION,
             data_origin=data_origin,
+            dataset_sha256=canonical_sha256(cleaned),
             status='INSUFFICIENT_EVIDENCE',
             reason=f'INSUFFICIENT_OBSERVATIONS:{n}',
+            effective_macro_cycles_n=resolved_eff_cycles,
+            effective_macro_cycles_audit=cycle_audit,
+            missing_data_audit=missing_audit,
             overall_verdict='INSUFFICIENT_EVIDENCE',
             calibrated_probability_claimed=False,
             **MCSRE_SAFETY_GATES,
         )
 
-    collinearity = audit_presidential_vs_btc_halving_collinearity(dataset)
+    collinearity = audit_presidential_vs_btc_halving_collinearity(cleaned)
+    embargo_delta = timedelta(days=max(0.0, float(embargo_days)))
+    hac_lag = max(1, int(horizon_steps_for_hac) - 1) if int(horizon_steps_for_hac) > 1 else 1
+
+    # Pre-parse timestamps once
+    dec_dts = [parse_utc(r['decision_time_utc']) for r in cleaned]
+    mat_dts = [parse_utc(r['target_maturity_utc']) for r in cleaned]
 
     def _run_model(feature_names: tuple[str, ...]) -> dict[str, Any]:
         sq_errors: list[float] = []
@@ -259,15 +451,24 @@ def run_m0_m8_controlled_experiments(
         ups: list[int] = []
         all_X: list[list[float]] = []
         all_y: list[float] = []
+        oos_decision_times: list[str] = []
+        purged_pairs_total = 0
 
-        for t in range(min_train + embargo_steps, n):
-            train_slice = dataset[: t - embargo_steps]
-            X_tr = [[1.0] + [float(r.get(f, 0.0)) for f in feature_names] for r in train_slice]
-            y_tr = [float(r['target_return']) for r in train_slice]
+        for t in range(min_train, n):
+            # P1-04 #6, #7: Strict time-based Purge + Embargo:
+            # Admit training row s ONLY IF target_maturity_utc(s) <= decision_time_utc(t) - embargo_delta
+            cutoff_train = dec_dts[t] - embargo_delta
+            train_indices = [s for s in range(0, t) if mat_dts[s] <= cutoff_train]
+            purged_pairs_total += (t - len(train_indices))
+            if len(train_indices) < min_train:
+                continue
+
+            X_tr = [[1.0] + [float(cleaned[s][f]) for f in feature_names] for s in train_indices]
+            y_tr = [float(cleaned[s]['target_return']) for s in train_indices]
 
             beta = _fit_ridge(X_tr, y_tr, ridge_lambda=ridge_lambda)
-            x_te = [1.0] + [float(dataset[t].get(f, 0.0)) for f in feature_names]
-            y_te = float(dataset[t]['target_return'])
+            x_te = [1.0] + [float(cleaned[t][f]) for f in feature_names]
+            y_te = float(cleaned[t]['target_return'])
             y_hat = _predict_row(beta, x_te)
 
             tr_res = [yi - _predict_row(beta, xi) for xi, yi in zip(X_tr, y_tr)]
@@ -281,36 +482,83 @@ def run_m0_m8_controlled_experiments(
             ups.append(up)
             all_X.append(x_te)
             all_y.append(y_te)
+            oos_decision_times.append(cleaned[t]['decision_time_utc'])
 
-        chow = chow_structural_break_test(all_y, all_X)
+        chow = chow_structural_break_test(all_y, all_X) if len(all_y) >= 10 else dict(status='INSUFFICIENT_DOF', f_stat=None, break_detected=False)
         return dict(
             oos_count=len(sq_errors),
-            mse=round(statistics.fmean(sq_errors), 8),
-            brier=round(statistics.fmean(briers), 6),
-            ece=compute_ece(probs, ups),
+            purged_train_pairs_total=purged_pairs_total,
+            mse=round(statistics.fmean(sq_errors), 8) if sq_errors else None,
+            brier=round(statistics.fmean(briers), 6) if briers else None,
+            ece=compute_ece(probs, ups) if probs else 1.0,
             sq_errors=sq_errors,
             briers=briers,
+            oos_decision_times=oos_decision_times,
             structural_break=chow,
         )
 
     raw_results = {name: _run_model(feats) for name, feats in EXPERIMENT_GROUPS.items()}
-    m0 = raw_results['M0_BASELINE']
+    m0 = raw_results['M0_SIMPLE_INTERCEPT_CONTROL']
 
-    # Compare M1..M8 vs M0 via Diebold-Mariano + multiple-testing correction
+    if m0['oos_count'] < 6:
+        return dict(
+            schema=SCHEMA_VERSION,
+            data_origin=data_origin,
+            dataset_sha256=canonical_sha256(cleaned),
+            status='INSUFFICIENT_EVIDENCE',
+            reason='INSUFFICIENT_OOS_AFTER_PURGE_EMBARGO',
+            effective_macro_cycles_n=resolved_eff_cycles,
+            effective_macro_cycles_audit=cycle_audit,
+            missing_data_audit=missing_audit,
+            overall_verdict='INSUFFICIENT_EVIDENCE',
+            calibrated_probability_claimed=False,
+            **MCSRE_SAFETY_GATES,
+        )
+
+    # Optional active MillenniumShield Step 05 benchmark alignment (P1-04 #10)
+    ms_baseline_summary: dict[str, Any]
+    if active_ms_baseline is not None:
+        ms_sq: list[float] = []
+        ms_br: list[float] = []
+        for dt_str, row_idx in zip(m0['oos_decision_times'], range(len(m0['oos_decision_times']))):
+            pred = active_ms_baseline.predictions_by_decision_utc.get(dt_str)
+            if pred is None:
+                raise ValueError(f'ACTIVE_BASELINE_MISSING_OOS_PREDICTION:{dt_str}')
+            # Find matching cleaned row
+            target_row = next(r for r in cleaned if r['decision_time_utc'] == dt_str)
+            y_te = float(target_row['target_return'])
+            up = 1 if y_te > 0.0 else 0
+            ms_sq.append((y_te - float(pred['y_hat'])) ** 2)
+            ms_br.append((float(pred['p_up']) - up) ** 2)
+        ms_baseline_summary = dict(
+            supplied=True,
+            model_id=active_ms_baseline.model_id,
+            model_version=active_ms_baseline.model_version,
+            evidence_sha256=active_ms_baseline.evidence_sha256,
+            oos_count=len(ms_sq),
+            mse=round(statistics.fmean(ms_sq), 8),
+            brier=round(statistics.fmean(ms_br), 6),
+        )
+    else:
+        ms_baseline_summary = dict(
+            supplied=False,
+            reason='NO_ACTIVE_MS_STEP05_BASELINE_SUPPLIED_USING_SIMPLE_INTERCEPT_CONTROL_ONLY',
+        )
+
     pvals_mse: dict[str, float] = {}
     ablation: dict[str, dict[str, Any]] = {}
     for name, res in raw_results.items():
-        if name == 'M0_BASELINE':
+        if name == 'M0_SIMPLE_INTERCEPT_CONTROL':
             continue
-        dm_mse = ps2.diebold_mariano_test(res['sq_errors'], m0['sq_errors'], max_lag=1)
-        dm_brier = ps2.diebold_mariano_test(res['briers'], m0['briers'], max_lag=1)
-        mse_skill = round(1.0 - (res['mse'] / m0['mse']), 6) if m0['mse'] > 1e-12 else 0.0
-        brier_skill = round(1.0 - (res['brier'] / m0['brier']), 6) if m0['brier'] > 1e-12 else 0.0
-        # One-sided p-value for improvement (only count positive dm_t_stat as candidate win!)
+        dm_mse = ps2.diebold_mariano_test(res['sq_errors'], m0['sq_errors'], max_lag=hac_lag)
+        dm_brier = ps2.diebold_mariano_test(res['briers'], m0['briers'], max_lag=hac_lag)
+        mse_skill = round(1.0 - (res['mse'] / m0['mse']), 6) if m0['mse'] and m0['mse'] > 1e-12 else 0.0
+        brier_skill = round(1.0 - (res['brier'] / m0['brier']), 6) if m0['brier'] and m0['brier'] > 1e-12 else 0.0
         raw_p = float(dm_mse['pvalue_two_sided']) if (dm_mse['dm_t_stat'] is not None and dm_mse['dm_t_stat'] > 0) else 1.0
         pvals_mse[name] = raw_p
         ablation[name] = dict(
             oos_count=res['oos_count'],
+            purged_train_pairs_total=res['purged_train_pairs_total'],
             mse=res['mse'],
             brier=res['brier'],
             ece=res['ece'],
@@ -318,55 +566,87 @@ def run_m0_m8_controlled_experiments(
             brier_skill_vs_m0=brier_skill,
             dm_mse=dm_mse,
             dm_brier=dm_brier,
+            hac_lag_used=hac_lag,
             structural_break=res['structural_break'],
         )
 
     mtc = benjamini_hochberg_fdr(pvals_mse, alpha=0.05)
-    winners: list[str] = []
+    winners_factor: list[str] = []
+    winners_joint: list[str] = []
     for name, ab in ablation.items():
         corr = mtc[name]
         ab['multiple_testing'] = corr
-        eff_ok = (effective_macro_cycles_n is None) or (effective_macro_cycles_n >= 10)
-        if (
-            data_origin != 'SYNTHETIC_TEST_ONLY'
-            and ab['oos_count'] >= min_oos_for_claim
-            and eff_ok
-            and ab['mse_skill_vs_m0'] > 0.0
-            and ab['brier_skill_vs_m0'] > 0.0
-            and corr['bh_fdr_pass']
-        ):
-            ab['verdict'] = 'CANDIDATE_INCREMENTAL_SKILL_DETECTED_RESEARCH_ONLY'
-            winners.append(name)
-        elif data_origin == 'SYNTHETIC_TEST_ONLY':
+        is_collinear_factor = (
+            name in ('M1_POLITICAL', 'M7_BTC_SUPPLY_CYCLE')
+            and bool(collinearity.get('severe_collinearity_detected'))
+        )
+        # P1-04 #8: Collinearity check runs BEFORE winner declaration; separate joint vs factor attribution!
+        if data_origin == 'SYNTHETIC_TEST_ONLY':
+            ab['factor_attribution_verdict'] = 'SYNTHETIC_TEST_ONLY_NEVER_REAL_PREDICTIVE_CLAIM'
+            ab['joint_predictive_verdict'] = 'SYNTHETIC_TEST_ONLY_NEVER_REAL_PREDICTIVE_CLAIM'
             ab['verdict'] = 'SYNTHETIC_TEST_ONLY_NEVER_REAL_PREDICTIVE_CLAIM'
-        elif ab['oos_count'] < min_oos_for_claim or not eff_ok:
+        elif ab['oos_count'] < min_oos_for_claim or not eff_cycles_sufficient:
+            ab['factor_attribution_verdict'] = 'INSUFFICIENT_EVIDENCE'
+            ab['joint_predictive_verdict'] = 'INSUFFICIENT_EVIDENCE'
             ab['verdict'] = 'INSUFFICIENT_EVIDENCE'
-        elif name in ('M1_POLITICAL', 'M7_BTC_SUPPLY_CYCLE') and collinearity.get('severe_collinearity_detected'):
+        elif is_collinear_factor:
+            ab['factor_attribution_verdict'] = 'UNIDENTIFIABLE_DUE_TO_COLLINEARITY'
+            ab['joint_predictive_verdict'] = 'NOT_APPLICABLE_SINGLE_FACTOR_CONFOUNDED'
             ab['verdict'] = 'UNIDENTIFIABLE_DUE_TO_COLLINEARITY'
+        elif ab['mse_skill_vs_m0'] > 0.0 and ab['brier_skill_vs_m0'] > 0.0 and corr['bh_fdr_pass']:
+            if name == 'M8_MULTIFACTOR_JOINT':
+                ab['joint_predictive_verdict'] = 'CANDIDATE_JOINT_INCREMENTAL_SKILL_RESEARCH_ONLY'
+                ab['factor_attribution_verdict'] = (
+                    'INDIVIDUAL_POLITICAL_VS_HALVING_ATTRIBUTION_UNIDENTIFIABLE'
+                    if collinearity.get('severe_collinearity_detected')
+                    else 'JOINT_MODEL_REQUIRES_ABLATION_AUDIT'
+                )
+                ab['verdict'] = 'CANDIDATE_JOINT_INCREMENTAL_SKILL_RESEARCH_ONLY'
+                winners_joint.append(name)
+            else:
+                ab['factor_attribution_verdict'] = 'CANDIDATE_INCREMENTAL_SKILL_DETECTED_RESEARCH_ONLY'
+                ab['joint_predictive_verdict'] = 'SINGLE_FACTOR_ABLATION'
+                ab['verdict'] = 'CANDIDATE_INCREMENTAL_SKILL_DETECTED_RESEARCH_ONLY'
+                winners_factor.append(name)
         else:
+            ab['factor_attribution_verdict'] = 'NO_PREDICTIVE_INCREMENT'
+            ab['joint_predictive_verdict'] = 'NO_PREDICTIVE_INCREMENT'
             ab['verdict'] = 'NO_PREDICTIVE_INCREMENT'
 
     if data_origin == 'SYNTHETIC_TEST_ONLY':
         overall = 'SYNTHETIC_EXPERIMENT_HARNESS_VERIFIED_NO_REAL_EDGE_CLAIMED'
-    elif winners:
-        overall = 'CANDIDATE_INCREMENTAL_SIGNAL_FOR_AUDIT_ONLY'
-    elif m0['oos_count'] < min_oos_for_claim or (effective_macro_cycles_n is not None and effective_macro_cycles_n < 10):
+    elif m0['oos_count'] < min_oos_for_claim or not eff_cycles_sufficient:
         overall = 'INSUFFICIENT_EVIDENCE'
+    elif winners_factor or winners_joint:
+        overall = 'CANDIDATE_INCREMENTAL_SIGNAL_FOR_AUDIT_ONLY'
     else:
         overall = 'NO_PREDICTIVE_INCREMENT_OVER_M0_BASELINE'
 
     return dict(
         schema=SCHEMA_VERSION,
         data_origin=data_origin,
-        effective_macro_cycles_n=effective_macro_cycles_n,
+        dataset_sha256=canonical_sha256(cleaned),
+        effective_macro_cycles_n=resolved_eff_cycles,
+        effective_macro_cycles_audit=cycle_audit,
+        effective_macro_cycles_sufficient=eff_cycles_sufficient,
         high_freq_bars_not_independent_macro_n=True,
+        missing_data_audit=missing_audit,
+        purge_embargo_config=dict(
+            time_based_purge_enforced=True,
+            embargo_days=float(embargo_days),
+            hac_lag_used=hac_lag,
+        ),
         m0_baseline=dict(
+            baseline_role='M0_SIMPLE_INTERCEPT_CONTROL',
+            is_active_millenniumshield_baseline=False,
             oos_count=m0['oos_count'],
+            purged_train_pairs_total=m0['purged_train_pairs_total'],
             mse=m0['mse'],
             brier=m0['brier'],
             ece=m0['ece'],
             structural_break=m0['structural_break'],
         ),
+        active_millenniumshield_baseline=ms_baseline_summary,
         ablation_m1_m8=ablation,
         presidential_vs_btc_halving_collinearity=collinearity,
         calibrated_probability_claimed=False,

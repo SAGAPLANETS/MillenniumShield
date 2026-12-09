@@ -233,46 +233,67 @@ def evaluate_minsky_instability(
 def analyze_multi_cycle_nesting(
     cycle_series: dict[str, list[float]],
     *,
+    scale_tiers: dict[str, str] | None = None,
+    time_indices: dict[str, list[str]] | None = None,
+    effective_cycle_counts: dict[str, float] | None = None,
     filter_method: str = 'ONE_SIDED_TRAILING_MA',
     window: int = 6,
     data_origin: str = 'SYNTHETIC_TEST_ONLY',
 ) -> dict[str, Any]:
-    """Causal multi-scale cycle nesting, phase resonance/conflict, and structural break audit.
+    """Causal cycle nesting / cross-asset synchronization audit (R1 P2-3 & P2-4 hardened).
 
-    Enforces strictly one-sided causal detrending (zero two-sided HP / centered MA leakage).
+    - Strictly separates `SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION` (all series share one scale tier,
+      e.g. BTC 1D & ETH 1D) from `TRUE_MULTISCALE_CYCLE_RESONANCE` (>= 2 distinct timescale tiers).
+    - Binds explicit timescale tier, time index bounds, effective independent samples, and uncertainty.
+    - Enforces strictly one-sided causal detrending (zero two-sided HP / centered MA leakage).
     """
     assert_causal_filter_method(filter_method)
     if data_origin not in VALID_DATA_ORIGINS:
         raise ValueError(f'INVALID_DATA_ORIGIN:{data_origin}')
 
+    tiers = dict(scale_tiers or {})
+    t_maps = dict(time_indices or {})
+    eff_maps = dict(effective_cycle_counts or {})
+
     per_cycle: dict[str, dict[str, Any]] = {}
     pos_scales: list[str] = []
     neg_scales: list[str] = []
     neutral_scales: list[str] = []
+    active_scale_tiers: set[str] = set()
 
     for name, vals in sorted(cycle_series.items()):
+        tier = tiers.get(name, 'UNSPECIFIED_SINGLE_SCALE')
+        t_idx_list = t_maps.get(name)
+        eff_n = eff_maps.get(name)
         if len(vals) < max(window + 2, 8):
-            per_cycle[name] = dict(status='INSUFFICIENT_LENGTH', n=len(vals), phase_direction='UNKNOWN')
+            per_cycle[name] = dict(
+                status='INSUFFICIENT_LENGTH',
+                n=len(vals),
+                scale_tier=tier,
+                effective_independent_samples_n=eff_n,
+                phase_direction='UNKNOWN',
+                uncertainty_grade='HIGH_INSUFFICIENT_SAMPLE',
+            )
             continue
         detrended = causal_one_sided_detrend(vals, window=window, method=filter_method)
         valid_dt = [x for x in detrended if x is not None]
         latest = valid_dt[-1]
         prev = valid_dt[-2] if len(valid_dt) >= 2 else latest
         slope = latest - prev
-        # Scale-invariant tolerance relative to causal trailing dispersion
         scale_sd = math.sqrt(sum(x * x for x in valid_dt) / max(len(valid_dt), 1))
         thresh = max(0.1 * scale_sd, 1e-9)
         if latest > thresh:
             direction = 'EXPANSION'
             pos_scales.append(name)
+            active_scale_tiers.add(tier)
         elif latest < -thresh:
             direction = 'CONTRACTION'
             neg_scales.append(name)
+            active_scale_tiers.add(tier)
         else:
             direction = 'NEUTRAL'
             neutral_scales.append(name)
 
-        # Structural break audit using causal split Chow test on level vs time index
         t_idx = [[1.0, float(i)] for i in range(len(vals))]
         chow = chow_structural_break_test(vals, t_idx) if len(vals) >= 12 else dict(status='TOO_SHORT_FOR_CHOW')
         half = len(vals) // 2
@@ -280,9 +301,19 @@ def analyze_multi_cycle_nesting(
         v2 = sum((x - sum(vals[half:]) / (len(vals) - half)) ** 2 for x in vals[half:]) / max(len(vals) - half - 1, 1)
         var_ratio = round(v2 / v1, 4) if v1 > 1e-12 else None
 
+        unc_grade = (
+            'MODERATE_DESCRIPTIVE_ONLY'
+            if (eff_n is not None and eff_n >= 10.0)
+            else 'HIGH_SMALL_EFFECTIVE_CYCLE_N_OR_UNVERIFIED_SPAN'
+        )
         per_cycle[name] = dict(
             status='CAUSAL_DECOMPOSED',
-            n=len(vals),
+            scale_tier=tier,
+            n_observations=len(vals),
+            time_index_start_utc=(t_idx_list[0] if t_idx_list else None),
+            time_index_end_utc=(t_idx_list[-1] if t_idx_list else None),
+            effective_independent_samples_n=eff_n,
+            uncertainty_grade=unc_grade,
             filter_method=filter_method,
             latest_causal_deviation=round(latest, 6),
             causal_slope=round(slope, 6),
@@ -292,24 +323,42 @@ def analyze_multi_cycle_nesting(
         )
 
     active_total = len(pos_scales) + len(neg_scales)
+    distinct_tier_count = len(active_scale_tiers)
+    is_true_multiscale = distinct_tier_count >= 2
+
     if active_total < 2:
         nesting_state = 'INSUFFICIENT_ACTIVE_CYCLES'
         alignment_ratio = None
+        classification_scope = 'INSUFFICIENT_ACTIVE_SERIES'
     else:
         alignment_ratio = round(max(len(pos_scales), len(neg_scales)) / active_total, 4)
-        if alignment_ratio >= 0.75 and len(pos_scales) > len(neg_scales):
-            nesting_state = 'PHASE_RESONANCE_EXPANSION'
-        elif alignment_ratio >= 0.75 and len(neg_scales) > len(pos_scales):
-            nesting_state = 'PHASE_RESONANCE_CONTRACTION'
+        if not is_true_multiscale:
+            # P2-3: NEVER label same-scale BTC/ETH co-movement as "multiscale cycle resonance"!
+            classification_scope = 'SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION'
+            if alignment_ratio >= 0.75 and len(pos_scales) > len(neg_scales):
+                nesting_state = 'SAME_SCALE_SYNCHRONIZED_UPSWING_NOT_MULTISCALE_RESONANCE'
+            elif alignment_ratio >= 0.75 and len(neg_scales) > len(pos_scales):
+                nesting_state = 'SAME_SCALE_SYNCHRONIZED_DOWNSWING_NOT_MULTISCALE_RESONANCE'
+            else:
+                nesting_state = 'SAME_SCALE_CROSS_ASSET_DIVERGENCE'
         else:
-            nesting_state = 'CYCLE_CONFLICT'
+            classification_scope = 'TRUE_MULTISCALE_CYCLE_ANALYSIS'
+            if alignment_ratio >= 0.75 and len(pos_scales) > len(neg_scales):
+                nesting_state = 'TRUE_MULTISCALE_PHASE_RESONANCE_EXPANSION'
+            elif alignment_ratio >= 0.75 and len(neg_scales) > len(pos_scales):
+                nesting_state = 'TRUE_MULTISCALE_PHASE_RESONANCE_CONTRACTION'
+            else:
+                nesting_state = 'TRUE_MULTISCALE_CYCLE_CONFLICT'
 
     return dict(
-        schema='MCSRE_MULTI_CYCLE_NESTING_V1',
+        schema='MCSRE_MULTI_CYCLE_NESTING_V2_R1',
         data_origin=data_origin,
         epistemic_level='STATISTICAL_CORRELATION' if data_origin != 'SYNTHETIC_TEST_ONLY' else 'THEORY',
         one_sided_causal_filter_verified=True,
         filter_method=filter_method,
+        classification_scope=classification_scope,
+        is_true_multiscale=is_true_multiscale,
+        distinct_active_scale_tiers=sorted(active_scale_tiers),
         nesting_state=nesting_state,
         phase_alignment_ratio=alignment_ratio,
         expansion_scales=pos_scales,

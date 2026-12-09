@@ -30,7 +30,13 @@ from ..bus import schema as bus
 from ..collectors import step03_public_calendar as s3cal
 from ..regime import regime_math_v2 as rm2
 from . import ARCHITECTURE_V1_BINDING, MCSRE_SAFETY_GATES, MCSRE_SCHEMA_VERSION
-from .data_governance import DATA_SOURCE_CATALOG, PITObservation, PITStore, export_source_catalog_report
+from .data_governance import (
+    DATA_SOURCE_CATALOG,
+    PITObservation,
+    PITStore,
+    SyntheticPITStore,
+    export_source_catalog_report,
+)
 from .hypothesis_registry import export_hypothesis_registry_report
 from . import cycle_dynamics as cd
 from . import knowledge_libraries as klib
@@ -51,8 +57,19 @@ def ingest_local_sealed_okx_to_pit(
     step02_sqlite: Path | str,
     pit_store: PITStore,
     as_of_utc: str,
+    *,
+    require_causal: bool = False,
 ) -> dict[str, Any]:
-    """Read-only ingestion of locally sealed OKX Bus V5 bars/derivatives into PITStore."""
+    """Strictly read-only (`Bus.read()` -> `?mode=ro` + `PRAGMA query_only=ON` + SQLite authorizer)
+    ingestion of locally sealed OKX Bus V5 bars/derivatives into a REAL `PITStore`.
+
+    P2-9 boundary disclosure:
+    - `require_causal=False` (default for historical warmup continuity) still STRICTLY excludes all
+      quarantined `causal_time_records` rows, and tags rows lacking live `causal_time_records`
+      as `WARMUP_BACKFILL_UNVERIFIED_CAUSAL` while live qualified rows receive
+      `CAUSAL_QUALIFIED_LIVE_RECEIPT`.
+    - `require_causal=True` ingests ONLY rows with `causal_qualification_status == 'QUALIFIED'`.
+    """
     db_path = Path(step02_sqlite)
     if not db_path.is_file():
         return dict(loaded=False, reason=f'SQLITE_NOT_FOUND:{db_path}', bars_loaded=0, regime_v2={})
@@ -60,10 +77,12 @@ def ingest_local_sealed_okx_to_pit(
     market_bus = bus.Bus(db_path)
     cutoff = bus.stamp(as_of_utc)
     with market_bus.read() as rd:
-        bars = bus.as_of_causal(rd, 'market_bars', cutoff, closed_only=True, require_causal=False)
-        derivs = bus.as_of_causal(rd, 'derivatives', cutoff, require_causal=False)
+        bars = bus.as_of_causal(rd, 'market_bars', cutoff, closed_only=True, require_causal=require_causal)
+        derivs = bus.as_of_causal(rd, 'derivatives', cutoff, require_causal=require_causal)
 
     bars_loaded = 0
+    causal_qualified_bars = 0
+    warmup_uncausal_bars = 0
     regime_summary: dict[str, Any] = {}
     for inst in ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'):
         daily = sorted(
@@ -72,6 +91,13 @@ def ingest_local_sealed_okx_to_pit(
             key=lambda b: b['close_at'],
         )
         for b in daily:
+            is_causal_qual = (b['causal_qualification_status'] == 'QUALIFIED')
+            if is_causal_qual:
+                causal_qualified_bars += 1
+                q_status = 'CAUSAL_QUALIFIED_LIVE_RECEIPT'
+            else:
+                warmup_uncausal_bars += 1
+                q_status = 'WARMUP_BACKFILL_UNVERIFIED_CAUSAL'
             pit_store.add(PITObservation(
                 series_id=f'{inst}_1D_CLOSE',
                 value=float(b['close']),
@@ -81,7 +107,7 @@ def ingest_local_sealed_okx_to_pit(
                 vintage=f"rev-{b['revision']}",
                 ingested_at=b['system_received_at'],
                 source_id='OKX_AUTHORIZED_CRYPTO',
-                quality_status='PROVISIONAL_UNREVISED',
+                quality_status=q_status,
                 data_origin='REAL_OBSERVED_LOCAL_SEALED',
                 unit='USDT',
             ))
@@ -107,8 +133,17 @@ def ingest_local_sealed_okx_to_pit(
     return dict(
         loaded=True,
         db_path=str(db_path),
+        readonly_bus_enforced=True,
+        require_causal_flag=require_causal,
+        require_causal_boundary_note=(
+            'STRICT_CAUSAL_LIVE_ONLY'
+            if require_causal
+            else 'INCLUDES_HISTORICAL_WARMUP_ROWS_WITH_EXPLICIT_WARMUP_QUALITY_TAG_QUARANTINED_ROWS_STILL_EXCLUDED'
+        ),
         data_origin='REAL_OBSERVED_LOCAL_SEALED',
         daily_bars_loaded=bars_loaded,
+        causal_qualified_daily_bars=causal_qualified_bars,
+        warmup_uncausal_daily_bars=warmup_uncausal_bars,
         oi_observations_visible=oi_count,
         regime_v2_1h=regime_summary,
     )
@@ -144,23 +179,48 @@ def run_mcsre_research_snapshot(
     mod_minsky = cd.evaluate_minsky_instability(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
     lib_summary = klib.export_unified_libraries_report()['counts']
 
-    # Causal multi-cycle nesting on any available local BTC/ETH daily series (strictly one-sided!)
-    btc_daily = [r.value for r in pit_store.query_as_of('BTC-USDT-SWAP_1D_CLOSE', as_of_utc, allow_synthetic=allow_synthetic)]
-    eth_daily = [r.value for r in pit_store.query_as_of('ETH-USDT-SWAP_1D_CLOSE', as_of_utc, allow_synthetic=allow_synthetic)]
-    local_nesting_inputs = {}
-    if len(btc_daily) >= 14:
-        local_nesting_inputs['BTC_1D_SHORT_CAUSAL'] = btc_daily
-    if len(eth_daily) >= 14:
-        local_nesting_inputs['ETH_1D_SHORT_CAUSAL'] = eth_daily
+    # P2-3 & P2-4: Same-scale local BTC/ETH 1D synchronization (NEVER mislabeled as multiscale cycle resonance!)
+    btc_obs = pit_store.query_as_of(
+        'BTC-USDT-SWAP_1D_CLOSE', as_of_utc,
+        replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=False,
+        exclude_unverified_and_degraded=False, allow_synthetic=allow_synthetic,
+    )
+    eth_obs = pit_store.query_as_of(
+        'ETH-USDT-SWAP_1D_CLOSE', as_of_utc,
+        replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=False,
+        exclude_unverified_and_degraded=False, allow_synthetic=allow_synthetic,
+    )
+    local_nesting_inputs: dict[str, list[float]] = {}
+    local_scale_tiers: dict[str, str] = {}
+    local_time_indices: dict[str, list[str]] = {}
+    local_eff_counts: dict[str, float] = {}
+    if len(btc_obs) >= 14:
+        local_nesting_inputs['BTC_1D_7D_CAUSAL'] = [r.value for r in btc_obs]
+        local_scale_tiers['BTC_1D_7D_CAUSAL'] = 'CRYPTO_1D_7D_SHORT_SCALE'
+        local_time_indices['BTC_1D_7D_CAUSAL'] = [r.observation_time for r in btc_obs]
+        local_eff_counts['BTC_1D_7D_CAUSAL'] = round(len(btc_obs) / 365.25, 4)
+    if len(eth_obs) >= 14:
+        local_nesting_inputs['ETH_1D_7D_CAUSAL'] = [r.value for r in eth_obs]
+        local_scale_tiers['ETH_1D_7D_CAUSAL'] = 'CRYPTO_1D_7D_SHORT_SCALE'
+        local_time_indices['ETH_1D_7D_CAUSAL'] = [r.observation_time for r in eth_obs]
+        local_eff_counts['ETH_1D_7D_CAUSAL'] = round(len(eth_obs) / 365.25, 4)
     local_nesting = cd.analyze_multi_cycle_nesting(
         local_nesting_inputs,
+        scale_tiers=local_scale_tiers,
+        time_indices=local_time_indices,
+        effective_cycle_counts=local_eff_counts,
         filter_method='ONE_SIDED_TRAILING_MA',
         window=7,
         data_origin='REAL_OBSERVED_LOCAL_SEALED' if (not allow_synthetic and local_nesting_inputs) else 'SYNTHETIC_TEST_ONLY',
-    ) if local_nesting_inputs else dict(nesting_state='INSUFFICIENT_ACTIVE_CYCLES', one_sided_causal_filter_verified=True)
+    ) if local_nesting_inputs else dict(
+        classification_scope='INSUFFICIENT_ACTIVE_SERIES',
+        is_true_multiscale=False,
+        nesting_state='INSUFFICIENT_ACTIVE_CYCLES',
+        one_sided_causal_filter_verified=True,
+    )
 
     hyp_report = export_hypothesis_registry_report(
-        as_of_utc=as_of_utc, pit_store=pit_store, allow_synthetic=allow_synthetic,
+        as_of_utc=as_of_utc, pit_store=pit_store, allow_synthetic_dry_run=allow_synthetic,
     )
     origin_audit = pit_store.data_origin_summary(as_of_utc, allow_synthetic=allow_synthetic)
 
@@ -226,9 +286,12 @@ def run_mcsre_research_snapshot(
         else:
             dq_grade = 'LOCAL_SEALED_OKX_ONLY_EXTERNAL_MACRO_BLOCKED'
 
+        # P2-5: Strictly separate descriptive state snapshot (`is_forecast=False`) from actual forecast (`ABSTAIN`)!
         horizons_out[h_label] = dict(
             horizon=h_label,
             horizon_days=h_days,
+            output_type='DESCRIPTIVE_STATE_SNAPSHOT_NOT_A_FORECAST',
+            is_forecast=False,
             market_state=mkt_state,
             risk_state=mod_d['risk_regime'],
             risk_transmission_paths=list(transmission_paths),
@@ -237,6 +300,13 @@ def run_mcsre_research_snapshot(
                 level=unc_band,
                 calibrated_probability_available=False,
                 calibration_status='UNCALIBRATED_RESEARCH_ONLY',
+            ),
+            forecast_output=dict(
+                is_forecast=True,
+                status='ABSTAIN_NO_VALIDATED_MACRO_FORECAST',
+                direction='ABSTAIN',
+                calibrated_probability_available=False,
+                reason='EXTERNAL_MACRO_PIT_BLOCKED_AND_NO_AUDITED_OOS_INCREMENT',
             ),
             supporting_evidence=supporting,
             contradicting_evidence=contradicting,
