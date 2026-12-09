@@ -26,11 +26,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+import json
 import math
 from pathlib import Path
 import sqlite3
 import statistics
-from typing import Any
+from typing import Any, Mapping
 
 from ..forecast import path_scoring_v2 as ps2
 from . import MCSRE_SAFETY_GATES
@@ -46,9 +47,10 @@ from .data_governance import (
     parse_utc,
 )
 
-SCHEMA_VERSION = 'MCSRE_M0_M8_EXPERIMENT_SUITE_V3_R2'
+SCHEMA_VERSION = 'MCSRE_M0_M8_EXPERIMENT_SUITE_V4_R3'
 MIN_FORMAL_REFERENCE_CYCLE_YEARS = 4.0
 MIN_FORMAL_EFFECTIVE_MACRO_CYCLES = 10.0
+ALLOWED_ACTIVE_BASELINE_HORIZONS_SECONDS = frozenset((14400, 86400))
 
 REGISTERED_ACTIVE_MS_BASELINES = frozenset((
     'SLIM_STEP05_REGIME_V2',
@@ -81,11 +83,11 @@ EXPERIMENT_GROUPS: dict[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class RealDatasetProvenance:
-    """Verifiable provenance proof required for any non-synthetic research run (P1-04-R2 #1, #2).
+    """Row-level verifiable PIT binding required for any non-synthetic research run (R3 #2).
 
-    A caller CANNOT pass by hashing a synthetic dataset and typing `store_namespace='REAL_DATA_STORE'`.
-    Must supply an actual real `PITStore` whose records hold verified Bus V5 or signed PIT archive
-    provenance for every declared series.
+    Enforces complete row-by-row binding between dataset features/labels/decision_times (or series
+    arrays) and actual store-verified PIT observations in a REAL `PITStore`. If the underlying
+    certified PIT exports do not exist, formal real-data admission fails closed.
     """
     dataset_sha256: str
     source_ids: tuple[str, ...]
@@ -93,6 +95,9 @@ class RealDatasetProvenance:
     pit_store: PITStore
     replay_mode: str
     as_of_utc: str
+    feature_series_map: Mapping[str, str] | None = None
+    target_series_id: str | None = None
+    series_key_map: Mapping[str, str] | None = None
     provenance_note: str = ''
 
     def verify_against(self, dataset: Any) -> None:
@@ -111,7 +116,9 @@ class RealDatasetProvenance:
                 raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:UNKNOWN_SOURCE:{sid}')
         if canonical_sha256(dataset) != self.dataset_sha256:
             raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:DATASET_HASH_MISMATCH')
-        # Verify every required series actually has store-verified (non-caller-fabricated) PIT provenance!
+
+        # 1. Verify every declared required series has store-verified PIT records
+        verified_by_series: dict[str, list[Any]] = {}
         for series_id in self.required_series_ids:
             audit = self.pit_store.query_as_of_with_audit(
                 series_id,
@@ -128,15 +135,83 @@ class RealDatasetProvenance:
             for obs in audit['observations']:
                 if obs.source_id not in self.source_ids:
                     raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:SOURCE_MISMATCH:{obs.source_id}')
+            verified_by_series[series_id] = audit['observations']
+
+        # 2. Row-by-row binding for tabular M0..M8 datasets (`list[dict]`)
+        if isinstance(dataset, list):
+            if not dataset:
+                raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:EMPTY_DATASET')
+            if not self.feature_series_map or not self.target_series_id:
+                raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:ROW_LEVEL_FEATURE_AND_TARGET_MAPPING_REQUIRED')
+            if self.target_series_id not in verified_by_series:
+                raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:TARGET_SERIES_UNVERIFIED:{self.target_series_id}')
+            required_feats = EXPERIMENT_GROUPS['M8_MULTIFACTOR_JOINT']
+            for feat in required_feats:
+                mapped_sid = self.feature_series_map.get(feat)
+                if not mapped_sid or mapped_sid not in verified_by_series:
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:UNBOUND_OR_UNVERIFIED_FEATURE:{feat}')
+
+            # Pre-index verified target prices by canonical observation_time
+            tgt_by_obs = {obs.observation_time: float(obs.value) for obs in verified_by_series[self.target_series_id]}
+            for idx, row in enumerate(dataset):
+                if not isinstance(row, dict) or 'decision_time_utc' not in row:
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:MALFORMED_ROW:{idx}')
+                dec_utc = iso_utc(parse_utc(row['decision_time_utc']))
+                fav_utc = iso_utc(parse_utc(row['feature_available_at_utc']))
+                tst_utc = iso_utc(parse_utc(row['target_start_utc']))
+                tmt_utc = iso_utc(parse_utc(row['target_maturity_utc']))
+
+                for feat in required_feats:
+                    sid = self.feature_series_map[feat]
+                    vis = self.pit_store.query_as_of(
+                        sid, dec_utc, replay_mode=self.replay_mode,
+                        require_verified_pit=True, exclude_unverified_and_degraded=True, allow_synthetic=False,
+                    )
+                    if not vis:
+                        raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:ROW_FEATURE_NOT_VISIBLE:row={idx}:feat={feat}')
+                    latest = vis[-1]
+                    if parse_utc(latest.available_at) > parse_utc(fav_utc):
+                        raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:ROW_FEATURE_AVAILABLE_TIME_MISMATCH:row={idx}:feat={feat}')
+                    if not math.isclose(float(row[feat]), float(latest.value), rel_tol=0.0, abs_tol=1e-9):
+                        raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:ROW_FEATURE_VALUE_MISMATCH:row={idx}:feat={feat}')
+
+                # Exact label binding against certified target series start/maturity observations
+                if tst_utc not in tgt_by_obs or tmt_utc not in tgt_by_obs:
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:ROW_TARGET_ENDPOINTS_NOT_CERTIFIED:row={idx}')
+                p0, p1 = tgt_by_obs[tst_utc], tgt_by_obs[tmt_utc]
+                if p0 <= 0.0:
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:INVALID_TARGET_BASE_PRICE:row={idx}')
+                expected_ret = (p1 - p0) / p0
+                if not math.isclose(float(row['target_return']), expected_ret, rel_tol=0.0, abs_tol=1e-9):
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:ROW_TARGET_RETURN_MISMATCH:row={idx}')
+
+        # 3. Element-by-element binding for series-dict datasets (cycle nesting / contagion / crisis warning)
+        elif isinstance(dataset, dict):
+            if not self.series_key_map:
+                raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:SERIES_KEY_MAP_REQUIRED_FOR_DICT_DATASET')
+            for k, seq in dataset.items():
+                mapped_sid = self.series_key_map.get(k)
+                if not mapped_sid or mapped_sid not in verified_by_series:
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:UNBOUND_SERIES_KEY:{k}')
+                cert_vals = [float(o.value) for o in verified_by_series[mapped_sid]]
+                if not isinstance(seq, list) or len(seq) != len(cert_vals):
+                    raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:SERIES_LENGTH_MISMATCH:{k}')
+                for j, (v_given, v_cert) in enumerate(zip(seq, cert_vals)):
+                    if not math.isclose(float(v_given), v_cert, rel_tol=0.0, abs_tol=1e-9):
+                        raise ValueError(f'UNVERIFIED_REAL_DATA_PROVENANCE:SERIES_VALUE_MISMATCH:{k}:idx={j}')
+        else:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:UNSUPPORTED_DATASET_CONTAINER')
 
 
 @dataclass(frozen=True)
 class ActiveBaselineBenchmark:
-    """Auditable interface binding a real MillenniumShield Step 05 baseline & ShadowForwardLedger (P1-04-R2 #7, #8)."""
+    """Row-by-row auditable binding to a real MillenniumShield Step 05 ShadowForwardLedger (R3 #3)."""
     model_id: str
     model_version: str
+    expected_instrument: str
+    expected_horizon_seconds: int
     ledger_sqlite_path: str
-    predictions_by_decision_utc: dict[str, dict[str, float]]  # decision_utc -> {'y_hat': float, 'p_up': float}
+    predictions_by_decision_utc: dict[str, dict[str, Any]]  # decision_utc -> {'vintage_id', 'y_hat', 'p_up'}
     evidence_sha256: str
 
     def verify(self) -> dict[str, Any]:
@@ -144,16 +219,21 @@ class ActiveBaselineBenchmark:
             raise ValueError(f'UNKNOWN_ACTIVE_BASELINE_MODEL:{self.model_id}')
         if not isinstance(self.model_version, str) or not self.model_version.strip():
             raise ValueError('ACTIVE_BASELINE_MODEL_VERSION_REQUIRED')
+        if not isinstance(self.expected_instrument, str) or not self.expected_instrument.strip():
+            raise ValueError('ACTIVE_BASELINE_INSTRUMENT_REQUIRED')
+        if isinstance(self.expected_horizon_seconds, bool) or int(self.expected_horizon_seconds) not in ALLOWED_ACTIVE_BASELINE_HORIZONS_SECONDS:
+            raise ValueError(f'ACTIVE_BASELINE_INVALID_HORIZON_SECONDS:{self.expected_horizon_seconds}')
         if not is_hex64(self.evidence_sha256):
             raise ValueError('ACTIVE_BASELINE_INVALID_EVIDENCE_SHA256')
         if not self.predictions_by_decision_utc:
             raise ValueError('ACTIVE_BASELINE_EMPTY_PREDICTIONS')
 
-        # P1-04-R2 #8: Strictly validate finite y_hat and probability p_up in [0, 1]!
         for dt_key, pred in self.predictions_by_decision_utc.items():
             parse_utc(dt_key)
-            if not isinstance(pred, dict) or 'y_hat' not in pred or 'p_up' not in pred:
+            if not isinstance(pred, dict) or not all(k in pred for k in ('vintage_id', 'y_hat', 'p_up')):
                 raise ValueError(f'ACTIVE_BASELINE_MALFORMED_PREDICTION:{dt_key}')
+            if not isinstance(pred['vintage_id'], str) or not pred['vintage_id'].strip():
+                raise ValueError(f'ACTIVE_BASELINE_MISSING_VINTAGE_ID:{dt_key}')
             yh, pu = pred['y_hat'], pred['p_up']
             if isinstance(yh, bool) or not isinstance(yh, (int, float)) or not math.isfinite(float(yh)):
                 raise ValueError(f'ACTIVE_BASELINE_NONFINITE_YHAT:{dt_key}')
@@ -165,34 +245,72 @@ class ActiveBaselineBenchmark:
         if canonical_sha256(self.predictions_by_decision_utc) != self.evidence_sha256:
             raise ValueError('ACTIVE_BASELINE_EVIDENCE_HASH_MISMATCH')
 
-        # P1-04-R2 #7: Must bind to an actual read-only ShadowForwardLedger SQLite with issued & settled records!
         lp = Path(self.ledger_sqlite_path)
         if not lp.is_file():
             raise ValueError(f'ACTIVE_BASELINE_LEDGER_NOT_FOUND:{lp}')
         con = sqlite3.connect(f'file:{lp.as_posix()}?mode=ro', uri=True)
+        con.row_factory = sqlite3.Row
         try:
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             if 'shadow_vintages' not in tables or 'shadow_settlements' not in tables:
                 raise ValueError('ACTIVE_BASELINE_LEDGER_SCHEMA_INVALID')
-            issued_cnt = int(con.execute(
-                'SELECT COUNT(*) FROM shadow_vintages WHERE model_id=?', (self.model_id,)
-            ).fetchone()[0])
-            settled_cnt = int(con.execute(
-                'SELECT COUNT(*) FROM shadow_settlements WHERE vintage_id IN '
-                '(SELECT vintage_id FROM shadow_vintages WHERE model_id=?)',
-                (self.model_id,),
-            ).fetchone()[0])
+
+            # R3 #3: Row-by-row 1-to-1 verification against shadow_vintages JOIN shadow_settlements!
+            verified_rows = 0
+            for dt_key, pred in self.predictions_by_decision_utc.items():
+                vid = str(pred['vintage_id'])
+                row = con.execute(
+                    """
+                    SELECT v.vintage_id, v.model_id, v.instrument, v.horizon_seconds, v.issued_at,
+                           v.target_end_at, v.reference_price, v.p_up, v.q50, v.payload_json,
+                           s.settled_at, s.truth_close_at, s.realized_price, s.realized_up
+                    FROM shadow_vintages AS v
+                    JOIN shadow_settlements AS s ON s.vintage_id = v.vintage_id
+                    WHERE v.vintage_id = ?
+                    """,
+                    (vid,),
+                ).fetchone()
+                if row is None:
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_NOT_ISSUED_OR_UNSETTLED:{vid}')
+                if str(row['model_id']) != self.model_id:
+                    raise ValueError(f"ACTIVE_BASELINE_ROW_MODEL_MISMATCH:{vid}:{row['model_id']}!={self.model_id}")
+                if str(row['instrument']) != self.expected_instrument:
+                    raise ValueError(f"ACTIVE_BASELINE_ROW_INSTRUMENT_MISMATCH:{vid}:{row['instrument']}!={self.expected_instrument}")
+                if int(row['horizon_seconds']) != int(self.expected_horizon_seconds):
+                    raise ValueError(f"ACTIVE_BASELINE_ROW_HORIZON_MISMATCH:{vid}:{row['horizon_seconds']}!={self.expected_horizon_seconds}")
+                if iso_utc(parse_utc(str(row['issued_at']))) != iso_utc(parse_utc(dt_key)):
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_ISSUED_AT_MISMATCH:{vid}')
+
+                # Model version verification from immutable payload_json
+                payload = json.loads(str(row['payload_json']))
+                p_ver = payload.get('model_version') or payload.get('schema')
+                if str(p_ver) != self.model_version:
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_VERSION_MISMATCH:{vid}:{p_ver}!={self.model_version}')
+
+                # Exact prediction value & probability match
+                if not math.isclose(float(pred['p_up']), float(row['p_up']), rel_tol=0.0, abs_tol=1e-9):
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_P_UP_MISMATCH:{vid}')
+                ref_px = float(row['reference_price'])
+                expected_yhat = (float(row['q50']) - ref_px) / ref_px
+                if not math.isclose(float(pred['y_hat']), expected_yhat, rel_tol=0.0, abs_tol=1e-9):
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_YHAT_MISMATCH:{vid}')
+
+                # Verify causal settlement integrity
+                if parse_utc(str(row['truth_close_at'])) < parse_utc(str(row['target_end_at'])):
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_PREMATURE_SETTLEMENT:{vid}')
+                if float(row['realized_price']) <= 0.0:
+                    raise ValueError(f'ACTIVE_BASELINE_ROW_INVALID_REALIZED_PRICE:{vid}')
+                verified_rows += 1
         finally:
             con.close()
-        if issued_cnt == 0 or settled_cnt == 0:
-            raise ValueError(
-                f'ACTIVE_BASELINE_LEDGER_MISSING_ISSUED_OR_SETTLED_RECORDS:model={self.model_id}:issued={issued_cnt}:settled={settled_cnt}'
-            )
+
         return dict(
             verified=True,
             model_id=self.model_id,
-            ledger_issued_count=issued_cnt,
-            ledger_settled_count=settled_cnt,
+            model_version=self.model_version,
+            expected_instrument=self.expected_instrument,
+            expected_horizon_seconds=int(self.expected_horizon_seconds),
+            row_by_row_verified_count=verified_rows,
         )
 
 
@@ -282,8 +400,9 @@ def compute_auditable_effective_macro_cycles(
         return dict(
             computable=False,
             nominal_cycle_coverage_upper_bound=0.0,
-            continuously_covered_cycles=0,
-            estimated_effective_cycles=0.0,
+            continuously_covered_nominal_cycles=0,
+            statistically_independent_effective_cycles=None,
+            coverage_is_not_independence_proof=True,
             calendar_span_years=0.0,
             raw_observation_count=len(dataset),
             reference_cycle_years=float(reference_cycle_years),
@@ -315,29 +434,21 @@ def compute_auditable_effective_macro_cycles(
         if max(gaps + [head_gap, tail_gap]) <= 120.0:
             covered_buckets += 1
 
-    # Overlap-adjusted effective non-overlapping label count check
-    horizons = [
-        (parse_utc(r['target_maturity_utc']) - parse_utc(r['target_start_utc'])).total_seconds() / 86400.0
-        for r in dataset
-        if 'target_maturity_utc' in r and 'target_start_utc' in r
-    ]
-    med_h_days = statistics.median(horizons) if horizons else 30.0
-    non_overlap_obs = span_days / max(med_h_days, 1.0)
-    # Require enough non-overlapping label periods (>= 2 per cycle) to credit continuously covered cycles
-    est_effective = min(float(covered_buckets), non_overlap_obs / 4.0) if covered_buckets > 0 else 0.0
-
+    # R3: Strictly separate nominal coverage diagnostics from unproven statistical independence!
+    # Continuous coverage establishes a necessary upper bound ONLY — NEVER a proof of independent effective N.
     return dict(
         computable=True,
         nominal_cycle_coverage_upper_bound=round(nominal_upper, 4),
-        continuously_covered_cycles=covered_buckets,
-        estimated_effective_cycles=round(est_effective, 4),
+        continuously_covered_nominal_cycles=covered_buckets,
+        statistically_independent_effective_cycles=None,
+        coverage_is_not_independence_proof=True,
         max_inter_observation_gap_days=round(max_gap_overall, 2),
         calendar_span_years=round(span_years, 4),
         raw_observation_count=len(dataset),
         reference_cycle_years=float(reference_cycle_years),
         start_utc=iso_utc(start_dt),
         end_utc=iso_utc(end_dt),
-        basis='CONTINUOUS_BUCKET_COVERAGE_AND_NON_OVERLAPPING_SPAN_NEVER_TWO_ENDPOINTS_OR_BAR_COUNT',
+        basis='NOMINAL_COVERAGE_DIAGNOSTIC_ONLY_STATISTICAL_INDEPENDENCE_UNPROVEN',
     )
 
 
@@ -548,23 +659,26 @@ def run_m0_m8_controlled_experiments(
     n = len(cleaned)
     cycle_audit = compute_auditable_effective_macro_cycles(cleaned, reference_cycle_years=reference_cycle_years)
 
-    # P1-04-R2 #4, #5, #6: Claimed cycles CANNOT exceed continuous estimated_effective_cycles!
+    # R3: Claimed independent cycles CANNOT exceed continuously_covered_nominal_cycles, AND
+    # coverage alone does NOT prove statistical independence (`statistically_independent_effective_cycles` is None!)
     if effective_macro_cycles_n is not None:
         if isinstance(effective_macro_cycles_n, bool) or not math.isfinite(float(effective_macro_cycles_n)) or float(effective_macro_cycles_n) < 0.0:
             raise ValueError('INVALID_EFFECTIVE_MACRO_CYCLES_N')
-        if cycle_audit['computable'] and float(effective_macro_cycles_n) > float(cycle_audit['estimated_effective_cycles']) + 1e-6:
+        if cycle_audit['computable'] and float(effective_macro_cycles_n) > float(cycle_audit['continuously_covered_nominal_cycles']) + 1e-6:
             raise ValueError(
-                f"CLAIMED_MACRO_CYCLES_EXCEEDS_ESTIMATED_EFFECTIVE:claimed={effective_macro_cycles_n}>estimated={cycle_audit['estimated_effective_cycles']}"
+                f"CLAIMED_MACRO_CYCLES_EXCEEDS_CONTINUOUS_NOMINAL_COVERAGE:claimed={effective_macro_cycles_n}>covered={cycle_audit['continuously_covered_nominal_cycles']}"
             )
         resolved_eff_cycles: float | None = float(effective_macro_cycles_n)
     else:
         resolved_eff_cycles = None
 
+    # Formal sufficiency requires audited statistical independence (never satisfied by coverage count alone!)
+    audited_indep_n = cycle_audit.get('statistically_independent_effective_cycles')
     eff_cycles_sufficient = bool(
         resolved_eff_cycles is not None
-        and cycle_audit['computable']
+        and audited_indep_n is not None
         and resolved_eff_cycles >= float(min_effective_macro_cycles)
-        and float(cycle_audit['estimated_effective_cycles']) >= float(min_effective_macro_cycles)
+        and float(audited_indep_n) >= float(min_effective_macro_cycles)
     )
 
     if n < min_train + 6:

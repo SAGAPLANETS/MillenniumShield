@@ -125,6 +125,8 @@ def ingest_local_sealed_okx_to_pit(
                 bus_db_path=db_path,
                 raw_id=raw_id,
                 raw_sha256=raw_sha,
+                record_key=str(b['record_key']),
+                revision=int(b['revision']),
                 causal_qualified=is_causal_qual,
             )
             bars_loaded += 1
@@ -227,15 +229,20 @@ def run_mcsre_research_snapshot(
     )
     local_nesting_prov = None
     if local_nesting_origin == 'REAL_OBSERVED_LOCAL_SEALED':
-        # Check whether live causal-qualified records exist (warmup bars alone are tagged WARMUP_BACKFILL_UNVERIFIED_CAUSAL)
-        has_causal_okx = all(
-            pit_store.query_as_of_with_audit(
-                sid, as_of_utc, replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=True,
-                exclude_unverified_and_degraded=True, allow_synthetic=False,
-            )['visible_count'] > 0
-            for sid in ('BTC-USDT-SWAP_1D_CLOSE', 'ETH-USDT-SWAP_1D_CLOSE')
-        )
-        if has_causal_okx:
+        # Only bind real provenance if ALL daily series elements match certified live-causal records 1-to-1!
+        btc_cert = pit_store.query_as_of_with_audit(
+            'BTC-USDT-SWAP_1D_CLOSE', as_of_utc, replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=True,
+            exclude_unverified_and_degraded=True, allow_synthetic=False,
+        )['observations']
+        eth_cert = pit_store.query_as_of_with_audit(
+            'ETH-USDT-SWAP_1D_CLOSE', as_of_utc, replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=True,
+            exclude_unverified_and_degraded=True, allow_synthetic=False,
+        )['observations']
+        if (
+            len(btc_cert) == len(local_nesting_inputs.get('BTC_1D_7D_CAUSAL', []))
+            and len(eth_cert) == len(local_nesting_inputs.get('ETH_1D_7D_CAUSAL', []))
+            and len(btc_cert) > 0
+        ):
             local_nesting_prov = RealDatasetProvenance(
                 dataset_sha256=canonical_sha256(local_nesting_inputs),
                 source_ids=('OKX_AUTHORIZED_CRYPTO',),
@@ -243,6 +250,10 @@ def run_mcsre_research_snapshot(
                 pit_store=pit_store,
                 replay_mode='SYSTEM_RECEIPT_REPLAY',
                 as_of_utc=as_of_utc,
+                series_key_map={
+                    'BTC_1D_7D_CAUSAL': 'BTC-USDT-SWAP_1D_CLOSE',
+                    'ETH_1D_7D_CAUSAL': 'ETH-USDT-SWAP_1D_CLOSE',
+                },
             )
     local_nesting = cd.analyze_multi_cycle_nesting(
         local_nesting_inputs,

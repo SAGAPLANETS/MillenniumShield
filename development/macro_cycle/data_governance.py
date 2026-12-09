@@ -28,7 +28,7 @@ from ..bus import schema as bus_schema
 from ..collectors import release_binding
 from . import MCSRE_SAFETY_GATES
 
-SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V3_R2'
+SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V4_R3'
 _HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 _HEX128_RE = re.compile(r'^[0-9a-f]{128}$')
 
@@ -485,35 +485,98 @@ class PITStore:
         bus_db_path: Path | str,
         raw_id: int,
         raw_sha256: str,
+        record_key: str,
+        revision: int,
         causal_qualified: bool = False,
     ) -> None:
-        """Verify receipt directly against read-only local Bus V5 `raw_payloads` before granting SYSTEM_RECEIPT provenance."""
+        """Verify 1-to-1 binding against read-only local Bus V5 `market_bars` + `raw_payloads` + `causal_time_records` (R3 #1)."""
         self._check_namespace_origin(obs)
         dbp = Path(bus_db_path)
         if not dbp.is_file():
             raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:DB_NOT_FOUND:{dbp}')
         if not is_hex64(raw_sha256):
             raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:INVALID_RAW_SHA256')
+        if not isinstance(record_key, str) or not record_key.strip():
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:RECORD_KEY_REQUIRED')
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:INVALID_REVISION')
+
         with bus_schema.Bus(dbp).read() as rd:
             rows = rd.execute(
-                'SELECT id, sha256, system_received_at FROM raw_payloads WHERE id=?',
-                (int(raw_id),),
+                """
+                SELECT b.record_key, b.revision, b.raw_id, b.exchange, b.instrument, b.interval,
+                       b.price_basis, b.close_at, b.close, b.closed, b.system_received_at AS bar_received_at,
+                       r.sha256 AS raw_sha256, r.system_received_at AS raw_received_at,
+                       c.qualification_status AS causal_qualification_status
+                FROM market_bars AS b
+                JOIN raw_payloads AS r ON r.id = b.raw_id
+                LEFT JOIN causal_time_records AS c ON c.raw_id = b.raw_id AND c.record_key = b.record_key
+                WHERE b.record_key = ? AND b.revision = ?
+                """,
+                (record_key, int(revision)),
             )
         if not rows:
-            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:RAW_ID_NOT_FOUND:{raw_id}')
-        r_row = rows[0]
-        if r_row['sha256'] != raw_sha256:
-            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:RAW_SHA256_MISMATCH')
-        if iso_utc(parse_utc(r_row['system_received_at'])) != obs.ingested_at:
-            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:INGESTED_AT_MISMATCH')
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:BAR_ROW_NOT_FOUND:{record_key}:rev={revision}')
+        row = rows[0]
+
+        # 1. Raw payload binding
+        if int(row['raw_id']) != int(raw_id) or str(row['raw_sha256']) != raw_sha256:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:RAW_ID_OR_SHA256_MISMATCH')
+        if int(row['closed']) != 1 or str(row['exchange']) != 'OKX':
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:UNCLOSED_OR_UNSUPPORTED_EXCHANGE_BAR')
+        if obs.source_id != 'OKX_AUTHORIZED_CRYPTO':
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:SOURCE_ID_MISMATCH')
+
+        # 2. Asset, series_id, vintage, and unit binding
+        expected_series_id = f"{row['instrument']}_{row['interval']}_CLOSE"
+        if obs.series_id != expected_series_id:
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:SERIES_ASSET_MISMATCH:{obs.series_id}!={expected_series_id}')
+        expected_vintage = f"rev-{int(row['revision'])}"
+        if obs.vintage != expected_vintage:
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:VINTAGE_MISMATCH:{obs.vintage}!={expected_vintage}')
+        expected_unit = 'USDT' if '-USDT-' in str(row['instrument']) else ''
+        if obs.unit != expected_unit:
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:UNIT_MISMATCH:{obs.unit}!={expected_unit}')
+
+        # 3. Derived observation value binding (exact match to Bus bar close)
+        if not math.isclose(float(obs.value), float(row['close']), rel_tol=0.0, abs_tol=1e-12):
+            raise ValueError(f"BUS_RECEIPT_PROVENANCE_FAILED:VALUE_MISMATCH:{obs.value}!={row['close']}")
+
+        # 4. Exact observation / publication / receipt timestamp binding
+        bar_close_utc = iso_utc(parse_utc(str(row['close_at'])))
+        raw_recv_utc = iso_utc(parse_utc(str(row['raw_received_at'])))
+        bar_recv_utc = iso_utc(parse_utc(str(row['bar_received_at'])))
+        if obs.observation_time != bar_close_utc or obs.publication_time != bar_close_utc:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:OBSERVATION_OR_PUBLICATION_TIME_MISMATCH')
+        if obs.ingested_at != raw_recv_utc or obs.available_at != bar_recv_utc or raw_recv_utc != bar_recv_utc:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:RECEIPT_TIMESTAMP_MISMATCH')
+
+        # 5. Exact data quality & causal qualification binding (forbids forging QUALIFIED on warmup/quarantined rows!)
+        c_status = row['causal_qualification_status']
+        if c_status is not None and str(c_status) != 'QUALIFIED':
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:QUARANTINED_BUS_ROW:{c_status}')
+        actual_causal_qual = (c_status == 'QUALIFIED')
+        if bool(causal_qualified) != actual_causal_qual:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:CAUSAL_QUALIFIED_FLAG_MISMATCH')
+        expected_quality = (
+            'CAUSAL_QUALIFIED_LIVE_RECEIPT' if actual_causal_qual else 'WARMUP_BACKFILL_UNVERIFIED_CAUSAL'
+        )
+        if obs.quality_status != expected_quality:
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:QUALITY_STATUS_MISMATCH:{obs.quality_status}!={expected_quality}')
+
         self.add(obs)
         key = (obs.series_id, obs.observation_time, obs.vintage)
         self._verified_provenance[key] = MappingProxyType({
             'kind': 'VERIFIED_LOCAL_BUS_RECEIPT',
             'bus_db_path': str(dbp.resolve()),
+            'record_key': record_key,
+            'revision': int(revision),
             'raw_id': int(raw_id),
             'raw_sha256': raw_sha256,
-            'causal_qualified': bool(causal_qualified),
+            'instrument': str(row['instrument']),
+            'interval': str(row['interval']),
+            'causal_qualified': actual_causal_qual,
+            'quality_status': expected_quality,
         })
 
     def add_verified_from_signed_archive(

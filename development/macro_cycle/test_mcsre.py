@@ -4,13 +4,17 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import json
 import math
 from pathlib import Path
 import random
+import sqlite3
 import tempfile
 import unittest
 
+from ..bus import schema as bus_schema
 from ..collectors import release_binding
+from ..forecast import shadow_forward_ledger as sfl
 from . import cycle_dynamics as cd
 from . import data_governance as dg
 from . import engine as mcsre_engine
@@ -298,8 +302,9 @@ class MCSRETests(unittest.TestCase):
         ]
         c_audit = exp.compute_auditable_effective_macro_cycles(two_pt, reference_cycle_years=4.0)
         self.assertGreaterEqual(c_audit['nominal_cycle_coverage_upper_bound'], 24.9)
-        self.assertEqual(c_audit['continuously_covered_cycles'], 0)
-        self.assertEqual(c_audit['estimated_effective_cycles'], 0.0)
+        self.assertEqual(c_audit['continuously_covered_nominal_cycles'], 0)
+        self.assertIsNone(c_audit['statistically_independent_effective_cycles'])
+        self.assertTrue(c_audit['coverage_is_not_independence_proof'])
 
         # P1-04-R2 #5: Shortening reference_cycle_years or lowering sample floors MUST FAIL!
         with self.assertRaisesRegex(ValueError, 'FORMAL_MACRO_CYCLE_FLOOR_VIOLATION'):
@@ -309,21 +314,24 @@ class MCSRETests(unittest.TestCase):
 
         # EXACT CHAT R2 ATTACK C (P1-04-R2):
         # ActiveBaselineBenchmark with model_id='FAKE', p_up=2.0, or fake ledger MUST FAIL!
-        fake_preds = {dataset[0]['decision_time_utc']: {'y_hat': 0.01, 'p_up': 2.0}}
+        fake_preds = {dataset[0]['decision_time_utc']: {'vintage_id': 'V1', 'y_hat': 0.01, 'p_up': 2.0}}
         with self.assertRaisesRegex(ValueError, 'UNKNOWN_ACTIVE_BASELINE_MODEL:FAKE'):
             exp.ActiveBaselineBenchmark(
-                model_id='FAKE', model_version='1.0', ledger_sqlite_path='does_not_exist.sqlite',
+                model_id='FAKE', model_version='1.0', expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                ledger_sqlite_path='does_not_exist.sqlite',
                 predictions_by_decision_utc=fake_preds, evidence_sha256=dg.canonical_sha256(fake_preds),
             ).verify()
         with self.assertRaisesRegex(ValueError, 'INVALID_BASELINE_PROBABILITY_OUT_OF_RANGE'):
             exp.ActiveBaselineBenchmark(
-                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0', ledger_sqlite_path='does_not_exist.sqlite',
+                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0', expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                ledger_sqlite_path='does_not_exist.sqlite',
                 predictions_by_decision_utc=fake_preds, evidence_sha256=dg.canonical_sha256(fake_preds),
             ).verify()
-        ok_p = {dataset[0]['decision_time_utc']: {'y_hat': 0.01, 'p_up': 0.55}}
+        ok_p = {dataset[0]['decision_time_utc']: {'vintage_id': 'V1', 'y_hat': 0.01, 'p_up': 0.55}}
         with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_LEDGER_NOT_FOUND'):
             exp.ActiveBaselineBenchmark(
-                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0', ledger_sqlite_path='does_not_exist.sqlite',
+                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0', expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                ledger_sqlite_path='does_not_exist.sqlite',
                 predictions_by_decision_utc=ok_p, evidence_sha256=dg.canonical_sha256(ok_p),
             ).verify()
 
@@ -539,6 +547,170 @@ class MCSRETests(unittest.TestCase):
         self.assertEqual(ew_good['crises_detected'], 3)
         self.assertGreater(ew_good['oos_incremental_vs_m0']['oos_auroc'], 0.85)
         self.assertEqual(ew_good['verdict'], 'SYNTHETIC_CRISIS_HARNESS_ONLY_NO_REAL_PREDICTIVE_CLAIM')
+
+    def test_09_r3_bus_1to1_row_binding_pit_dataset_binding_and_ledger_1to1_verification(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # --- R3 #1: Build real Bus V5 SQLite and verify 1-to-1 binding blocks every spoofed field ---
+            bus_db = td_path / 'step02_r3.sqlite'
+            b = bus_schema.Bus(bus_db)
+            b.initialize()
+            body = b'{"code":"0","data":[["1765238400000","50000","51000","49500","50500","100"]]}'
+            raw_sha = sha256(body).hexdigest()
+            recv_ts = '2026-12-09T00:00:05.000000Z'
+            close_ts = '2026-12-09T00:00:00.000000Z'
+            open_ts = '2026-12-08T00:00:00.000000Z'
+            rk = 'OKX|BTC-USDT-SWAP|1D|TRADE|2026-12-08T00:00:00+00:00'
+            with b.submit() as wr:
+                rid = wr.raw(
+                    receipt_key='r3-raw-1', source_type='REAL_OBSERVED_UNVERIFIED', source='OKX',
+                    request={'path': '/api/v5/market/candles'}, http_status=200,
+                    system_received_at=recv_ts, sha256=raw_sha, body=body,
+                )
+                wr.append(
+                    'market_bars', record_key=rk, revision=1, raw_id=rid,
+                    event_time=close_ts, first_published_at=close_ts, system_received_at=recv_ts,
+                    exchange='OKX', instrument='BTC-USDT-SWAP', interval='1D', price_basis='TRADE',
+                    open_at=open_ts, close_at=close_ts, open='50000', high='51000', low='49500', close='50500',
+                    volume='100', closed=1,
+                )
+                wr.causal_time(
+                    raw_id=rid, record_key=rk, track='CANDLE_1D',
+                    exchange_event_at=close_ts, local_received_at=recv_ts, persisted_at=recv_ts,
+                    clock_epoch=1, uncertainty_seconds='0.5', effective_available_at='2026-12-09T00:00:06.000000Z',
+                    qualification_status='QUALIFIED', quarantine_reason=None, boot_session_id='boot-r3',
+                )
+
+            def _bus_obs(**kw):
+                base = dict(
+                    series_id='BTC-USDT-SWAP_1D_CLOSE', value=50500.0,
+                    observation_time=close_ts, publication_time=close_ts,
+                    available_at=recv_ts, ingested_at=recv_ts, vintage='rev-1',
+                    source_id='OKX_AUTHORIZED_CRYPTO', quality_status='CAUSAL_QUALIFIED_LIVE_RECEIPT',
+                    data_origin='REAL_OBSERVED_LOCAL_SEALED', unit='USDT',
+                    provenance_receipt_sha256=raw_sha, release_archive_ref=f'BUS_V5:{bus_db.name}:raw_id={rid}',
+                )
+                base.update(kw)
+                return dg.PITObservation(**base)
+
+            store = dg.PITStore()
+            # Spoofed close value bound to valid raw_id -> REJECTED!
+            with self.assertRaisesRegex(ValueError, 'VALUE_MISMATCH'):
+                store.add_verified_from_local_bus(_bus_obs(value=99999.0), bus_db_path=bus_db, raw_id=rid, raw_sha256=raw_sha, record_key=rk, revision=1, causal_qualified=True)
+            # Spoofed asset / series_id bound to valid raw_id -> REJECTED!
+            with self.assertRaisesRegex(ValueError, 'SERIES_ASSET_MISMATCH'):
+                store.add_verified_from_local_bus(_bus_obs(series_id='ETH-USDT-SWAP_1D_CLOSE'), bus_db_path=bus_db, raw_id=rid, raw_sha256=raw_sha, record_key=rk, revision=1, causal_qualified=True)
+            # Spoofed unit -> REJECTED!
+            with self.assertRaisesRegex(ValueError, 'UNIT_MISMATCH'):
+                store.add_verified_from_local_bus(_bus_obs(unit='USD'), bus_db_path=bus_db, raw_id=rid, raw_sha256=raw_sha, record_key=rk, revision=1, causal_qualified=True)
+            # Spoofed quality status -> REJECTED!
+            with self.assertRaisesRegex(ValueError, 'QUALITY_STATUS_MISMATCH'):
+                store.add_verified_from_local_bus(_bus_obs(quality_status='PROVISIONAL_UNREVISED'), bus_db_path=bus_db, raw_id=rid, raw_sha256=raw_sha, record_key=rk, revision=1, causal_qualified=True)
+            # Exact 1-to-1 matching Bus row -> ACCEPTED!
+            store.add_verified_from_local_bus(_bus_obs(), bus_db_path=bus_db, raw_id=rid, raw_sha256=raw_sha, record_key=rk, revision=1, causal_qualified=True)
+
+            # --- R3 #2: Row-level dataset binding rejects unbound tabular dataset & tampered dict value ---
+            ds = _make_m0_m8_dataset(n_rows=40, step_days=30, horizon_days=30, seed=7)
+            unbound_prov = exp.RealDatasetProvenance(
+                dataset_sha256=dg.canonical_sha256(ds),
+                source_ids=('OKX_AUTHORIZED_CRYPTO',),
+                required_series_ids=('BTC-USDT-SWAP_1D_CLOSE',),
+                pit_store=store,
+                replay_mode='SYSTEM_RECEIPT_REPLAY',
+                as_of_utc='2026-12-09T01:00:00Z',
+            )
+            with self.assertRaisesRegex(ValueError, 'ROW_LEVEL_FEATURE_AND_TARGET_MAPPING_REQUIRED'):
+                unbound_prov.verify_against(ds)
+
+            tampered_dict = {'BTC_SERIES': [50501.0]}  # +1.0 off from certified 50500.0!
+            dict_prov = exp.RealDatasetProvenance(
+                dataset_sha256=dg.canonical_sha256(tampered_dict),
+                source_ids=('OKX_AUTHORIZED_CRYPTO',),
+                required_series_ids=('BTC-USDT-SWAP_1D_CLOSE',),
+                pit_store=store,
+                replay_mode='SYSTEM_RECEIPT_REPLAY',
+                as_of_utc='2026-12-09T01:00:00Z',
+                series_key_map={'BTC_SERIES': 'BTC-USDT-SWAP_1D_CLOSE'},
+            )
+            with self.assertRaisesRegex(ValueError, 'SERIES_VALUE_MISMATCH'):
+                dict_prov.verify_against(tampered_dict)
+
+            # --- R3 #3: Row-by-row ActiveBaselineBenchmark 1-to-1 ledger verification ---
+            ledger_db = td_path / 'shadow_r3.sqlite'
+            con = sqlite3.connect(ledger_db)
+            for stmt in sfl._DDL:
+                con.execute(stmt)
+            issued_ts = '2026-12-08T00:00:00.000000Z'
+            target_end = '2026-12-08T04:00:00.000000Z'
+            settled_ts = '2026-12-08T04:01:00.000000Z'
+            con.execute(
+                """INSERT INTO shadow_vintages VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    'V-R3-01', 'SLIM_STEP05_FLOW_V3', 'BTC-USDT-SWAP', 14400,
+                    issued_ts, target_end, 50000.0, 0.62, 49000.0, 50500.0, 52000.0,
+                    'a' * 64, json.dumps({'model_version': '3.0'}),
+                ),
+            )
+            con.execute(
+                """INSERT INTO shadow_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    'V-R3-01', settled_ts, target_end, settled_ts, 50600.0, 1,
+                    0.1444, 0.1, 0.1, 0.1, 0.1, 1, 'b' * 64,
+                ),
+            )
+            con.commit()
+            con.close()
+
+            exact_preds = {issued_ts: {'vintage_id': 'V-R3-01', 'y_hat': 0.01, 'p_up': 0.62}}
+            ok_bench = exp.ActiveBaselineBenchmark(
+                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0',
+                expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                ledger_sqlite_path=str(ledger_db),
+                predictions_by_decision_utc=exact_preds,
+                evidence_sha256=dg.canonical_sha256(exact_preds),
+            ).verify()
+            self.assertTrue(ok_bench['verified'])
+            self.assertEqual(ok_bench['row_by_row_verified_count'], 1)
+
+            # Tampered p_up, y_hat, version, horizon, or unsettled vintage MUST ALL FAIL!
+            bad_p = {issued_ts: {'vintage_id': 'V-R3-01', 'y_hat': 0.01, 'p_up': 0.70}}
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_ROW_P_UP_MISMATCH'):
+                exp.ActiveBaselineBenchmark(
+                    model_id='SLIM_STEP05_FLOW_V3', model_version='3.0',
+                    expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                    ledger_sqlite_path=str(ledger_db), predictions_by_decision_utc=bad_p,
+                    evidence_sha256=dg.canonical_sha256(bad_p),
+                ).verify()
+            bad_y = {issued_ts: {'vintage_id': 'V-R3-01', 'y_hat': 0.05, 'p_up': 0.62}}
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_ROW_YHAT_MISMATCH'):
+                exp.ActiveBaselineBenchmark(
+                    model_id='SLIM_STEP05_FLOW_V3', model_version='3.0',
+                    expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                    ledger_sqlite_path=str(ledger_db), predictions_by_decision_utc=bad_y,
+                    evidence_sha256=dg.canonical_sha256(bad_y),
+                ).verify()
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_ROW_VERSION_MISMATCH'):
+                exp.ActiveBaselineBenchmark(
+                    model_id='SLIM_STEP05_FLOW_V3', model_version='9.9',
+                    expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                    ledger_sqlite_path=str(ledger_db), predictions_by_decision_utc=exact_preds,
+                    evidence_sha256=dg.canonical_sha256(exact_preds),
+                ).verify()
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_ROW_HORIZON_MISMATCH'):
+                exp.ActiveBaselineBenchmark(
+                    model_id='SLIM_STEP05_FLOW_V3', model_version='3.0',
+                    expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=86400,
+                    ledger_sqlite_path=str(ledger_db), predictions_by_decision_utc=exact_preds,
+                    evidence_sha256=dg.canonical_sha256(exact_preds),
+                ).verify()
+            bad_vid = {issued_ts: {'vintage_id': 'V-NONEXISTENT', 'y_hat': 0.01, 'p_up': 0.62}}
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_ROW_NOT_ISSUED_OR_UNSETTLED'):
+                exp.ActiveBaselineBenchmark(
+                    model_id='SLIM_STEP05_FLOW_V3', model_version='3.0',
+                    expected_instrument='BTC-USDT-SWAP', expected_horizon_seconds=14400,
+                    ledger_sqlite_path=str(ledger_db), predictions_by_decision_utc=bad_vid,
+                    evidence_sha256=dg.canonical_sha256(bad_vid),
+                ).verify()
 
 
 if __name__ == '__main__':
