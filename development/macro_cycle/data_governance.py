@@ -123,6 +123,19 @@ DATA_SOURCE_CATALOG: MappingProxyType[str, DataSourceSpec] = MappingProxyType({
         network_authorized=False,
         network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
     ),
+    'OFR': DataSourceSpec(
+        source_id='OFR',
+        provider='U.S. Office of Financial Research (OFR FSI / STFM / Bank Systemic Risk / Hedge Fund Monitor)',
+        domain_coverage=('OFR_FINANCIAL_STRESS_INDEX', 'SHORT_TERM_FUNDING_REPO', 'BANK_SYSTEMIC_RISK', 'HEDGE_FUND_LEVERAGE', 'NBFI_VULNERABILITY'),
+        access_method='OFR public REST API & CSV downloads (https://data.financialresearch.gov, read-only)',
+        license_and_terms='U.S. Treasury / Federal Government public statistical data (attribution recommended)',
+        update_frequency='Daily (OFR FSI, Repo STFM) / Quarterly (Bank Systemic Risk, Hedge Fund Monitor)',
+        historical_coverage='2000–present (OFR FSI daily); 2013–present (Bank Systemic Risk / Hedge Fund Monitor)',
+        revision_mechanism='FSI PCA weights recalibrate across history if re-estimated on expanding/full sample -> MUST archive daily PIT snapshots!',
+        pit_support_grade='LOCAL_DAILY_SNAPSHOT_REQUIRED_FOR_FSI_WEIGHTS',
+        network_authorized=False,
+        network_block_reason='EXTERNAL_MACRO_NETWORK_NOT_AUTHORIZED_IN_CURRENT_STAGE',
+    ),
     'FEDERAL_RESERVE': DataSourceSpec(
         source_id='FEDERAL_RESERVE',
         provider='Board of Governors of the Federal Reserve System (H.4.1 / H.8 / SLOOS / FOMC)',
@@ -371,10 +384,189 @@ def request_live_external_fetch(source_id: str) -> None:
     )
 
 
+# --- Supplemental Directive #7: Strict 5-Tier Epistemic Separation Guard ---
+EPISTEMIC_LEVELS = (
+    'THEORY',
+    'OBSERVED_FACT',
+    'STATISTICAL_CORRELATION',
+    'CAUSAL_INFERENCE',
+    'PREDICTIVE_CAPABILITY',
+)
+
+VALID_CAUSAL_IDENTIFICATION_DESIGNS = frozenset((
+    'INSTRUMENTAL_VARIABLE',
+    'DIFFERENCE_IN_DIFFERENCES',
+    'REGRESSION_DISCONTINUITY',
+    'NATURAL_EXPERIMENT',
+    'HIGH_FREQUENCY_IDENTIFICATION',
+))
+
+
+@dataclass(frozen=True)
+class EpistemicClaim:
+    """Typed scientific claim enforcing hard boundaries between theory, fact, correlation, causality, and prediction."""
+    claim_id: str
+    statement: str
+    epistemic_level: str
+    data_origin: str
+    supporting_source_ids: tuple[str, ...] = ()
+    identification_design: str | None = None
+    real_oos_verified: bool = False
+    multiple_testing_survived: bool = False
+    notes: str = ''
+
+    def __post_init__(self) -> None:
+        if self.epistemic_level not in EPISTEMIC_LEVELS:
+            raise ValueError(f'INVALID_EPISTEMIC_LEVEL:{self.epistemic_level}')
+        if self.data_origin not in VALID_DATA_ORIGINS and self.data_origin != 'LITERATURE_AND_THEORY_ONLY':
+            raise ValueError(f'INVALID_CLAIM_DATA_ORIGIN:{self.data_origin}')
+        if self.epistemic_level == 'OBSERVED_FACT' and self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:SYNTHETIC_OR_THEORY_CANNOT_BE_OBSERVED_FACT')
+        if self.epistemic_level == 'CAUSAL_INFERENCE':
+            if self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_INFERENCE_REQUIRES_REAL_DATA')
+            if self.identification_design not in VALID_CAUSAL_IDENTIFICATION_DESIGNS:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_INFERENCE_REQUIRES_VALID_IDENTIFICATION_DESIGN')
+        if self.epistemic_level == 'PREDICTIVE_CAPABILITY':
+            if self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:PREDICTIVE_CAPABILITY_CANNOT_REST_ON_SYNTHETIC_DATA')
+            if not (self.real_oos_verified and self.multiple_testing_survived):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:REQUIRES_REAL_OOS_AND_MULTIPLE_TESTING_SURVIVAL')
+
+
+# --- Supplemental Directive #8: Anti-Two-Sided-Filter / Causal One-Sided Filtering Guard ---
+FORBIDDEN_TWO_SIDED_FILTERS = frozenset((
+    'HP_TWO_SIDED',
+    'BANDPASS_BK_CENTERED',
+    'BANDPASS_CF_FULL_SAMPLE',
+    'CENTERED_MOVING_AVERAGE',
+    'FULL_SAMPLE_ZSCORE',
+    'FULL_SAMPLE_PCA',
+))
+
+APPROVED_CAUSAL_ONE_SIDED_FILTERS = frozenset((
+    'ONE_SIDED_TRAILING_MA',
+    'ONE_SIDED_EXPANDING_ZSCORE',
+    'ONE_SIDED_CAUSAL_EMA',
+    'ONE_SIDED_HAMILTON_TRAILING_REGRESSION',
+))
+
+
+def assert_causal_filter_method(method: str) -> None:
+    """Hard-block any two-sided or full-sample filter that leaks future data backwards."""
+    norm = str(method or '').strip().upper()
+    if norm in FORBIDDEN_TWO_SIDED_FILTERS:
+        raise ValueError(f'TWO_SIDED_FILTER_LEAKAGE_FORBIDDEN:{norm}')
+    if norm not in APPROVED_CAUSAL_ONE_SIDED_FILTERS:
+        raise ValueError(f'UNAPPROVED_FILTER_METHOD:{norm}')
+
+
+def causal_one_sided_detrend(
+    values: list[float],
+    window: int = 12,
+    *,
+    method: str = 'ONE_SIDED_TRAILING_MA',
+) -> list[float | None]:
+    """Strictly causal one-sided cycle extraction using ONLY indices <= t (zero lookahead)."""
+    assert_causal_filter_method(method)
+    if window < 2:
+        raise ValueError('CAUSAL_WINDOW_AT_LEAST_2')
+    n = len(values)
+    out: list[float | None] = [None] * n
+    if method == 'ONE_SIDED_TRAILING_MA':
+        for t in range(window - 1, n):
+            seg = values[t - window + 1 : t + 1]
+            out[t] = round(values[t] - (sum(seg) / window), 8)
+    elif method == 'ONE_SIDED_EXPANDING_ZSCORE':
+        for t in range(window - 1, n):
+            seg = values[: t + 1]
+            mu = sum(seg) / len(seg)
+            var = sum((x - mu) ** 2 for x in seg) / max(len(seg) - 1, 1)
+            sd = math.sqrt(var)
+            out[t] = round((values[t] - mu) / sd, 8) if sd > 1e-12 else 0.0
+    elif method == 'ONE_SIDED_CAUSAL_EMA':
+        alpha = 2.0 / (window + 1.0)
+        ema = values[0] if n > 0 else 0.0
+        for t in range(n):
+            ema = values[t] if t == 0 else (alpha * values[t] + (1.0 - alpha) * ema)
+            if t >= window - 1:
+                out[t] = round(values[t] - ema, 8)
+    elif method == 'ONE_SIDED_HAMILTON_TRAILING_REGRESSION':
+        # Hamilton (2018) strictly causal projection: regress y_t on [1, y_{t-h}, y_{t-h-1}] using ONLY data <= t
+        h = max(2, window // 2)
+        min_obs = h + 6
+        for t in range(min_obs, n):
+            # Fit OLS on historical pairs (s <= t) where target is y_s and features are [1, y_{s-h}, y_{s-h-1}]
+            xs = [[1.0, values[s - h], values[s - h - 1]] for s in range(h + 1, t + 1)]
+            ys = [values[s] for s in range(h + 1, t + 1)]
+            # 3x3 normal equations with tiny ridge 1e-8 for stability
+            xtx = [[sum(xs[i][r] * xs[i][c] for i in range(len(xs))) + (1e-8 if r == c else 0.0) for c in range(3)] for r in range(3)]
+            xty = [sum(xs[i][r] * ys[i] for i in range(len(xs))) for r in range(3)]
+            # Gaussian elimination
+            aug = [xtx[r] + [xty[r]] for r in range(3)]
+            for col in range(3):
+                piv = max(range(col, 3), key=lambda r: abs(aug[r][col]))
+                aug[col], aug[piv] = aug[piv], aug[col]
+                d = aug[col][col]
+                if abs(d) < 1e-12:
+                    continue
+                for j in range(col, 4):
+                    aug[col][j] /= d
+                for r in range(3):
+                    if r != col:
+                        f = aug[r][col]
+                        for j in range(col, 4):
+                            aug[r][j] -= f * aug[col][j]
+            beta = [aug[r][3] for r in range(3)]
+            pred = beta[0] + beta[1] * values[t - h] + beta[2] * values[t - h - 1]
+            out[t] = round(values[t] - pred, 8)
+    return out
+
+
+def audit_future_perturbation_invariance(
+    filter_fn: Any,
+    series: list[float],
+    shock_index: int,
+    shock_delta: float = 100.0,
+    tol: float = 1e-12,
+) -> dict[str, Any]:
+    """Mathematical causality audit: perturbing x[t >= shock_index] MUST NOT change output[t < shock_index]."""
+    if shock_index <= 0 or shock_index >= len(series):
+        raise ValueError('SHOCK_INDEX_OUT_OF_RANGE')
+    base = list(filter_fn(list(series)))
+    perturbed = list(series)
+    for i in range(shock_index, len(perturbed)):
+        perturbed[i] = perturbed[i] + shock_delta
+    after = list(filter_fn(perturbed))
+    leaked_indices: list[int] = []
+    max_diff = 0.0
+    for i in range(shock_index):
+        a, b = base[i], after[i]
+        if (a is None) != (b is None):
+            leaked_indices.append(i)
+            max_diff = float('inf')
+        elif a is not None and b is not None:
+            diff = abs(float(a) - float(b))
+            if diff > max_diff:
+                max_diff = diff
+            if diff > tol:
+                leaked_indices.append(i)
+    return dict(
+        causal_invariant=(len(leaked_indices) == 0),
+        shock_index=shock_index,
+        leaked_pre_shock_indices=leaked_indices,
+        max_pre_shock_abs_diff=(None if math.isinf(max_diff) else round(max_diff, 12)),
+        verdict='CAUSAL_ONE_SIDED_VERIFIED' if not leaked_indices else 'FUTURE_LEAKAGE_DETECTED_TWO_SIDED_FILTER',
+    )
+
+
 def export_source_catalog_report() -> dict[str, Any]:
     return dict(
         schema=SCHEMA_VERSION,
         source_count=len(DATA_SOURCE_CATALOG),
         sources={k: asdict(v) for k, v in DATA_SOURCE_CATALOG.items()},
+        epistemic_levels=list(EPISTEMIC_LEVELS),
+        forbidden_two_sided_filters=sorted(FORBIDDEN_TWO_SIDED_FILTERS),
+        approved_causal_filters=sorted(APPROVED_CAUSAL_ONE_SIDED_FILTERS),
         **MCSRE_SAFETY_GATES,
     )

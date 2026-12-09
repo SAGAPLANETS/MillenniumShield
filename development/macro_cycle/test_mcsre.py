@@ -7,10 +7,12 @@ from pathlib import Path
 import random
 import unittest
 
+from . import cycle_dynamics as cd
 from . import data_governance as dg
 from . import engine as mcsre_engine
 from . import experiments as exp
 from . import hypothesis_registry as hreg
+from . import knowledge_libraries as klib
 from . import theory_modules as tm
 
 
@@ -42,9 +44,9 @@ def _obs(
 
 class MCSRETests(unittest.TestCase):
     def test_01_pit_governance_blocks_lookahead_revisions_and_unauthorized_network(self):
-        # All 12 mandated data sources registered; 11 external sources network-blocked
-        self.assertEqual(len(dg.DATA_SOURCE_CATALOG), 12)
-        for sid in ('FRED_ALFRED', 'IMF', 'BIS', 'OECD', 'FEDERAL_RESERVE', 'WORLD_GOLD_COUNCIL',
+        # All 13 mandated data sources registered (incl. OFR); 12 external sources network-blocked
+        self.assertEqual(len(dg.DATA_SOURCE_CATALOG), 13)
+        for sid in ('FRED_ALFRED', 'IMF', 'BIS', 'OECD', 'OFR', 'FEDERAL_RESERVE', 'WORLD_GOLD_COUNCIL',
                     'SEC_EDGAR', 'EIA', 'GDELT', 'ACLED', 'UCDP', 'OKX_AUTHORIZED_CRYPTO'):
             self.assertIn(sid, dg.DATA_SOURCE_CATALOG)
             with self.assertRaises(PermissionError):
@@ -242,7 +244,10 @@ class MCSRETests(unittest.TestCase):
         self.assertEqual(rep['FORMAL_TRADE_PERMISSION'], 'DENY')
         self.assertEqual(rep['AUTO_TRADE'], 'PROHIBITED')
         self.assertFalse(rep['MODIFIES_LIVE_GRID'])
-        self.assertEqual(rep['blocked_external_sources_count'], 11)
+        self.assertEqual(rep['blocked_external_sources_count'], 12)
+        self.assertIn('OFR', rep['blocked_external_sources'])
+        self.assertEqual(rep['unified_libraries_counts']['theories'], 10)
+        self.assertEqual(rep['unified_libraries_counts']['historical_crisis_cases'], 10)
         self.assertEqual(set(rep['horizons'].keys()), {'1D', '7D', '30D', '90D', '180D', '365D', 'MULTI_YEAR_STRUCTURAL'})
         for h_name, h_obj in rep['horizons'].items():
             for req_key in ('market_state', 'risk_state', 'risk_transmission_paths',
@@ -254,6 +259,136 @@ class MCSRETests(unittest.TestCase):
             self.assertGreater(rep['local_okx_ingestion']['daily_bars_loaded'], 200)
             self.assertEqual(rep['data_origin_audit']['synthetic_series_count'], 0)
             self.assertGreaterEqual(rep['data_origin_audit']['real_series_count'], 2)
+            self.assertTrue(rep['local_causal_multi_cycle_nesting']['one_sided_causal_filter_verified'])
+
+    def test_06_unified_libraries_and_epistemic_hierarchy_guard(self):
+        rep = klib.export_unified_libraries_report()
+        self.assertEqual(rep['counts']['theories'], 10)
+        for tid in ('KONDRATIEV', 'PEREZ_TECH_REVOLUTION', 'BIS_FINANCIAL_CYCLE', 'JUGLAR',
+                    'KUZNETS', 'KITCHIN', 'BENNER', 'US_PRESIDENTIAL_ELECTION',
+                    'BTC_HALVING_SUPPLY', 'MINSKY_FIH'):
+            self.assertIn(tid, rep['theories'])
+            self.assertEqual(rep['theories'][tid]['epistemic_level'], 'THEORY')
+            self.assertFalse(rep['theories'][tid]['empirically_verified'])
+        self.assertEqual(rep['counts']['external_hypotheses'], 6)
+        self.assertEqual(rep['counts']['historical_crisis_cases'], 10)
+        self.assertGreaterEqual(rep['counts']['macro_indicators'], 15)
+        self.assertGreaterEqual(rep['counts']['literature_references'], 9)
+        self.assertEqual(rep['counts']['official_data_sources'], 13)
+        self.assertIn('OFR_FSI', rep['macro_indicators'])
+
+        # Epistemic guard MUST reject illegal promotions
+        with self.assertRaisesRegex(ValueError, 'EPISTEMIC_UPGRADE_FORBIDDEN'):
+            dg.EpistemicClaim('C1', 'Synthetic correlation is observed fact', 'OBSERVED_FACT', 'SYNTHETIC_TEST_ONLY')
+        with self.assertRaisesRegex(ValueError, 'EPISTEMIC_UPGRADE_FORBIDDEN'):
+            dg.EpistemicClaim('C2', 'Cycle causes crash without ID design', 'CAUSAL_INFERENCE', 'REAL_IMPORTED_OFFLINE_ARCHIVE')
+        with self.assertRaisesRegex(ValueError, 'EPISTEMIC_UPGRADE_FORBIDDEN'):
+            dg.EpistemicClaim(
+                'C3', 'Synthetic harness proves live edge', 'PREDICTIVE_CAPABILITY', 'SYNTHETIC_TEST_ONLY',
+                real_oos_verified=True, multiple_testing_survived=True,
+            )
+        # Valid theory & valid statistical correlation pass cleanly
+        ok_theory = dg.EpistemicClaim('C4', 'Minsky FIH candidate', 'THEORY', 'LITERATURE_AND_THEORY_ONLY')
+        self.assertEqual(ok_theory.epistemic_level, 'THEORY')
+
+    def test_07_causal_one_sided_filter_blocks_two_sided_leakage(self):
+        for bad in ('HP_TWO_SIDED', 'BANDPASS_BK_CENTERED', 'BANDPASS_CF_FULL_SAMPLE',
+                    'CENTERED_MOVING_AVERAGE', 'FULL_SAMPLE_ZSCORE', 'FULL_SAMPLE_PCA'):
+            with self.assertRaisesRegex(ValueError, 'TWO_SIDED_FILTER_LEAKAGE_FORBIDDEN'):
+                dg.assert_causal_filter_method(bad)
+
+        series = [100.0 + 0.5 * i + 3.0 * math.sin(i / 4.0) for i in range(40)]
+
+        # Adversarial proof: a two-sided centered MA leaks future shock at t=25 backwards into t<25!
+        def centered_ma_leaky(vals: list[float]) -> list[float | None]:
+            out: list[float | None] = [None] * len(vals)
+            for i in range(2, len(vals) - 2):
+                out[i] = vals[i] - sum(vals[i - 2 : i + 3]) / 5.0
+            return out
+
+        leaky_audit = dg.audit_future_perturbation_invariance(centered_ma_leaky, series, shock_index=25)
+        self.assertFalse(leaky_audit['causal_invariant'])
+        self.assertGreater(len(leaky_audit['leaked_pre_shock_indices']), 0)
+        self.assertEqual(leaky_audit['verdict'], 'FUTURE_LEAKAGE_DETECTED_TWO_SIDED_FILTER')
+
+        # All 4 approved one-sided causal filters MUST have bit-exact 0.0 pre-shock difference!
+        for method in sorted(dg.APPROVED_CAUSAL_ONE_SIDED_FILTERS):
+            audit = dg.audit_future_perturbation_invariance(
+                lambda s, m=method: dg.causal_one_sided_detrend(s, window=6, method=m),
+                series,
+                shock_index=25,
+            )
+            self.assertTrue(audit['causal_invariant'], f'{method} leaked future shock!')
+            self.assertEqual(audit['max_pre_shock_abs_diff'], 0.0, method)
+            self.assertEqual(audit['verdict'], 'CAUSAL_ONE_SIDED_VERIFIED')
+
+    def test_08_multi_cycle_nesting_contagion_perez_bis_minsky_and_crisis_early_warning(self):
+        store = dg.PITStore()
+        as_of = '2026-12-09T09:00:00Z'
+        store.add(_obs('AI_HYPERSCALER_CAPEX_YOY_PCT', 55.0, '2026-09-30T00:00:00Z', '2026-11-01T00:00:00Z', source_id='SEC_EDGAR'))
+        store.add(_obs('AI_FREE_CASH_FLOW_MARGIN_PCT', 3.0, '2026-09-30T00:00:00Z', '2026-11-01T00:00:00Z', source_id='SEC_EDGAR'))
+        store.add(_obs('AI_DEBT_ISSUANCE_YOY_PCT', 40.0, '2026-09-30T00:00:00Z', '2026-11-01T00:00:00Z', source_id='SEC_EDGAR'))
+        store.add(_obs('AI_CIRCULAR_FINANCING_EXPOSURE_SCORE', 0.85, '2026-09-30T00:00:00Z', '2026-11-01T00:00:00Z', source_id='SEC_EDGAR'))
+        store.add(_obs('PRIVATE_CREDIT_STRESS_INDEX', 2.4, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', source_id='OFR'))
+        store.add(_obs('OFR_FINANCIAL_STRESS_INDEX', 3.4, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', source_id='OFR'))
+        store.add(_obs('HY_OAS_BPS', 710.0, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', source_id='FRED_ALFRED'))
+        store.add(_obs('BANK_LIQUIDITY_STRESS_INDEX', 2.3, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', source_id='FEDERAL_RESERVE'))
+        store.add(_obs('BIS_CREDIT_TO_GDP_GAP', 12.5, '2026-06-30T00:00:00Z', '2026-11-15T00:00:00Z', source_id='BIS'))
+        store.add(_obs('BIS_DEBT_SERVICE_RATIO', 19.2, '2026-06-30T00:00:00Z', '2026-11-15T00:00:00Z', source_id='BIS'))
+
+        perez = cd.evaluate_perez_tech_cycle(as_of, store, allow_synthetic=True)
+        self.assertEqual(perez['phase_candidate'], 'TURNING_POINT_STRESS_CANDIDATE')
+        self.assertTrue(perez['calendar_year_analogy_prohibited'])
+
+        bis_c = cd.evaluate_bis_financial_cycle(as_of, store, allow_synthetic=True)
+        self.assertEqual(bis_c['financial_cycle_state'], 'FINANCIAL_PEAK_STRESS_CANDIDATE')
+
+        minsky = cd.evaluate_minsky_instability(as_of, store, allow_synthetic=True)
+        self.assertEqual(minsky['minsky_stage'], 'MINSKY_MOMENT_DELEVERAGING_ALERT')
+        self.assertFalse(minsky['subjective_composite_score_used'])
+
+        # Multi-cycle nesting: resonance vs conflict
+        up = [10.0 + i * 1.2 for i in range(24)]
+        down = [40.0 - i * 1.2 for i in range(24)]
+        res_aligned = cd.analyze_multi_cycle_nesting({'KITCHIN': up, 'JUGLAR': up, 'BIS_FIN': up})
+        self.assertEqual(res_aligned['nesting_state'], 'PHASE_RESONANCE_EXPANSION')
+        res_conflict = cd.analyze_multi_cycle_nesting({'KITCHIN': up, 'JUGLAR': down})
+        self.assertEqual(res_conflict['nesting_state'], 'CYCLE_CONFLICT')
+
+        # Cross-asset contagion: strictly statistical correlation, never proven causality
+        stress = [0.5 + (3.0 if i in (18, 19, 20, 35, 36, 37) else 0.0) for i in range(45)]
+        tgt_ret = [0.01 if i == 0 else (-0.06 if stress[i - 1] > 2.0 else 0.005) for i in range(45)]
+        cont = cd.analyze_cross_asset_contagion(stress, tgt_ret, source_name='OFR_FSI', target_name='BTC_RET', max_lag=2)
+        self.assertEqual(cont['epistemic_level'], 'STATISTICAL_CORRELATION')
+        self.assertFalse(cont['causal_proof_established'])
+        self.assertEqual(cont['strongest_lag'], 'lag_1')
+        self.assertLess(cont['strongest_lag_corr'], -0.5)
+
+        # Crisis retrospective early-warning: informative leading indicator vs pure noise
+        n_per = 90
+        crises = [1 if t in (30, 55, 80) else 0 for t in range(n_per)]
+        lead_ind = [0.0] * n_per
+        for t in range(n_per):
+            lead_ind[t] = 3.5 if any(0 < (c - t) <= 6 for c in (30, 55, 80)) else (0.1 * ((t * 7) % 5))
+        ew_good = cd.evaluate_crisis_early_warning(
+            lead_ind, crises, indicator_name='SYNTHETIC_CREDIT_GAP', lead_window=6,
+            data_origin='SYNTHETIC_TEST_ONLY',
+        )
+        self.assertEqual(ew_good['total_crises_evaluated'], 3)
+        self.assertEqual(ew_good['crises_detected'], 3)
+        self.assertEqual(ew_good['miss_rate_fnr'], 0.0)
+        self.assertLess(ew_good['klr_noise_to_signal_ratio'], 0.3)
+        self.assertGreater(ew_good['oos_incremental_vs_m0']['oos_auroc'], 0.85)
+        self.assertEqual(ew_good['verdict'], 'SYNTHETIC_CRISIS_HARNESS_ONLY_NO_REAL_PREDICTIVE_CLAIM')
+
+        # Pure noise indicator MUST fail early-warning increment test honestly!
+        rng = random.Random(20261210)
+        noise_ind = [rng.gauss(0.0, 1.0) for _ in range(n_per)]
+        ew_noise = cd.evaluate_crisis_early_warning(
+            noise_ind, crises, indicator_name='PURE_NOISE_CONTROL', lead_window=6,
+            data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE',
+        )
+        self.assertEqual(ew_noise['verdict'], 'NO_OOS_EARLY_WARNING_INCREMENT_OVER_M0')
 
 
 if __name__ == '__main__':

@@ -32,6 +32,8 @@ from ..regime import regime_math_v2 as rm2
 from . import ARCHITECTURE_V1_BINDING, MCSRE_SAFETY_GATES, MCSRE_SCHEMA_VERSION
 from .data_governance import DATA_SOURCE_CATALOG, PITObservation, PITStore, export_source_catalog_report
 from .hypothesis_registry import export_hypothesis_registry_report
+from . import cycle_dynamics as cd
+from . import knowledge_libraries as klib
 from . import theory_modules as tm
 
 HORIZONS: tuple[tuple[str, int], ...] = (
@@ -130,13 +132,32 @@ def run_mcsre_research_snapshot(
     # Reuse Step 03 Layer-1 calendar advisory directly (no duplication!)
     step03_cal = s3cal.evaluate_default_calendar_window(as_of_utc)
 
-    # Evaluate all 6 theory modules (A..F)
+    # Evaluate all 6 theory modules (A..F) + supplemental Perez / BIS / Minsky evaluators
     mod_a = tm.evaluate_political_economic_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
     mod_b = tm.evaluate_multiscale_economic_cycles(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
     mod_c = tm.evaluate_gold_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
     mod_d = tm.evaluate_systemic_financial_risk(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
     mod_e = tm.evaluate_ai_technology_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
     mod_f = tm.evaluate_geopolitical_events(as_of_utc, geopolitical_events or [])
+    mod_perez = cd.evaluate_perez_tech_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_bis = cd.evaluate_bis_financial_cycle(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    mod_minsky = cd.evaluate_minsky_instability(as_of_utc, pit_store, allow_synthetic=allow_synthetic)
+    lib_summary = klib.export_unified_libraries_report()['counts']
+
+    # Causal multi-cycle nesting on any available local BTC/ETH daily series (strictly one-sided!)
+    btc_daily = [r.value for r in pit_store.query_as_of('BTC-USDT-SWAP_1D_CLOSE', as_of_utc, allow_synthetic=allow_synthetic)]
+    eth_daily = [r.value for r in pit_store.query_as_of('ETH-USDT-SWAP_1D_CLOSE', as_of_utc, allow_synthetic=allow_synthetic)]
+    local_nesting_inputs = {}
+    if len(btc_daily) >= 14:
+        local_nesting_inputs['BTC_1D_SHORT_CAUSAL'] = btc_daily
+    if len(eth_daily) >= 14:
+        local_nesting_inputs['ETH_1D_SHORT_CAUSAL'] = eth_daily
+    local_nesting = cd.analyze_multi_cycle_nesting(
+        local_nesting_inputs,
+        filter_method='ONE_SIDED_TRAILING_MA',
+        window=7,
+        data_origin='REAL_OBSERVED_LOCAL_SEALED' if (not allow_synthetic and local_nesting_inputs) else 'SYNTHETIC_TEST_ONLY',
+    ) if local_nesting_inputs else dict(nesting_state='INSUFFICIENT_ACTIVE_CYCLES', one_sided_causal_filter_verified=True)
 
     hyp_report = export_hypothesis_registry_report(
         as_of_utc=as_of_utc, pit_store=pit_store, allow_synthetic=allow_synthetic,
@@ -241,7 +262,12 @@ def run_mcsre_research_snapshot(
             D_systemic_crisis=mod_d,
             E_ai_technology=mod_e,
             F_geopolitical=mod_f,
+            G_perez_tech_revolution=mod_perez,
+            H_bis_financial_cycle=mod_bis,
+            I_minsky_fih=mod_minsky,
         ),
+        unified_libraries_counts=lib_summary,
+        local_causal_multi_cycle_nesting=local_nesting,
         hypothesis_registry=hyp_report,
         horizons=horizons_out,
         future_advisory_hooks=dict(
