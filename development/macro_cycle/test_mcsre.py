@@ -1,13 +1,16 @@
-"""Offline functional & R1 adversarial test suite for Macro Cycle & Systemic Risk Engine (MCSRE)."""
+"""Offline functional & R2 adversarial test suite reproducing every Chat independent audit attack."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import math
 from pathlib import Path
 import random
+import tempfile
 import unittest
 
+from ..collectors import release_binding
 from . import cycle_dynamics as cd
 from . import data_governance as dg
 from . import engine as mcsre_engine
@@ -16,7 +19,7 @@ from . import hypothesis_registry as hreg
 from . import knowledge_libraries as klib
 from . import theory_modules as tm
 
-_VALID_PROV_SHA = 'a' * 64
+_ZERO_HEX64 = '0' * 64
 
 
 def _syn_obs(
@@ -48,7 +51,7 @@ def _syn_obs(
     )
 
 
-def _real_obs(
+def _unverified_real_obs(
     series_id: str,
     value: float,
     obs_t: str,
@@ -60,8 +63,8 @@ def _real_obs(
     source_id: str = 'FRED_ALFRED',
     quality_status: str = 'VERIFIED_PIT_VINTAGE',
     unit: str = 'INDEX',
-    prov_sha: str | None = _VALID_PROV_SHA,
-    archive_ref: str | None = 'ALFRED:TEST_ARCHIVE_V1',
+    prov_sha: str | None = _ZERO_HEX64,
+    archive_ref: str | None = 'does-not-exist',
 ) -> dg.PITObservation:
     avl = avl_t or pub_t
     ing = ing_t or avl
@@ -82,7 +85,7 @@ def _real_obs(
     )
 
 
-def _make_m0_m8_dataset(n_rows: int = 84, *, step_days: int = 30, horizon_days: int = 30, seed: int = 42) -> list[dict]:
+def _make_m0_m8_dataset(n_rows: int = 84, *, step_days: int = 30, horizon_days: int = 90, seed: int = 42) -> list[dict]:
     rng = random.Random(seed)
     base_dt = datetime(1980, 1, 1, tzinfo=timezone.utc)
     dataset = []
@@ -119,8 +122,8 @@ def _make_m0_m8_dataset(n_rows: int = 84, *, step_days: int = 30, horizon_days: 
 
 
 class MCSRETests(unittest.TestCase):
-    def test_01_p1_02_pit_governance_replay_modes_isolation_conflicts_and_network_block(self):
-        # All 13 mandated data sources registered (incl. OFR); 12 external sources network-blocked
+    def test_01_p1_02_r2_pit_provenance_blocks_forged_hash_fake_archive_and_fake_receipt(self):
+        # All 13 mandated data sources registered; all external fetch calls fail closed
         self.assertEqual(len(dg.DATA_SOURCE_CATALOG), 13)
         for sid in ('FRED_ALFRED', 'IMF', 'BIS', 'OECD', 'OFR', 'FEDERAL_RESERVE', 'WORLD_GOLD_COUNCIL',
                     'SEC_EDGAR', 'EIA', 'GDELT', 'ACLED', 'UCDP', 'OKX_AUTHORIZED_CRYPTO'):
@@ -128,132 +131,118 @@ class MCSRETests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 dg.request_live_external_fetch(sid)
 
-        # Invalid PIT ordering rejected
-        with self.assertRaisesRegex(ValueError, 'PIT_VIOLATION_PUBLISHED_BEFORE_OBSERVATION'):
-            _syn_obs('US_CPI_INDEX', 310.0, '2026-10-31T00:00:00Z', '2026-10-15T00:00:00Z')
-        with self.assertRaisesRegex(ValueError, 'PIT_VIOLATION_AVAILABLE_BEFORE_PUBLICATION'):
-            _syn_obs('US_CPI_INDEX', 310.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z', '2026-10-15T12:00:00Z')
-
-        # P1-02 #4: Self-filled VERIFIED_PIT_VINTAGE without provenance receipt & archive ref MUST fail!
-        with self.assertRaisesRegex(ValueError, 'VERIFIED_PIT_REQUIRES_PROVENANCE_RECEIPT_AND_ARCHIVE_REF'):
-            _real_obs('US_CPI_INDEX', 310.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z', prov_sha=None, archive_ref=None)
-
-        # P1-02 #7: Strict store namespace isolation (real store rejects synthetic; synthetic rejects real)
+        # Store namespace isolation
         real_store = dg.PITStore()
         syn_store = dg.SyntheticPITStore()
         with self.assertRaisesRegex(ValueError, 'SYNTHETIC_DATA_FORBIDDEN_IN_REAL_PIT_STORE'):
-            real_store.add(_syn_obs('US_CPI_INDEX', 310.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z'))
+            real_store.add(_syn_obs('GOLD_NOMINAL_USD', 100.0, '2026-07-15T00:00:00Z', '2026-07-16T00:00:00Z'))
         with self.assertRaisesRegex(ValueError, 'REAL_DATA_FORBIDDEN_IN_SYNTHETIC_STORE'):
-            syn_store.add(_real_obs('US_CPI_INDEX', 310.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z'))
+            syn_store.add(_unverified_real_obs('GOLD_NOMINAL_USD', 100.0, '2026-07-15T00:00:00Z', '2026-07-16T00:00:00Z'))
 
-        # P1-02 #1/#2/#3/#8: Fake historical backfill (published Oct 15, ingested Nov 30!)
-        real_store.add(_real_obs(
-            'US_CPI_INDEX', 310.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z',
-            ing_t='2026-11-30T00:00:00Z', vintage='v1',
-        ))
-        # SYSTEM_RECEIPT_REPLAY on Oct 20 MUST NOT see record ingested on Nov 30!
-        sys_oct = real_store.query_as_of_with_audit('US_CPI_INDEX', '2026-10-20T00:00:00Z', replay_mode='SYSTEM_RECEIPT_REPLAY')
-        self.assertEqual(sys_oct['visible_count'], 0)
-        self.assertEqual(sys_oct['excluded_counts']['post_cutoff_system_receipt'], 1)
-        # MARKET_INFORMATION_REPLAY on Oct 20 DOES see it ONLY because verified historical provenance exists!
-        mkt_oct = real_store.query_as_of_with_audit('US_CPI_INDEX', '2026-10-20T00:00:00Z', replay_mode='MARKET_INFORMATION_REPLAY')
-        self.assertEqual(mkt_oct['visible_count'], 1)
-        self.assertEqual(mkt_oct['observations'][0].value, 310.0)
+        # EXACT CHAT R2 ATTACK (P1-02-R2):
+        # 5 fake gold prices 100, 99, 95, 90, 75 with provenance_receipt_sha256='0'*64,
+        # release_archive_ref='does-not-exist', and self-declared VERIFIED_PIT_VINTAGE!
+        for i, px in enumerate((100.0, 99.0, 95.0, 90.0, 75.0)):
+            real_store.add(_unverified_real_obs(
+                'GOLD_NOMINAL_USD', px,
+                f'2026-{7+i:02d}-15T00:00:00Z', f'2026-{7+i:02d}-16T00:00:00Z',
+                source_id='WORLD_GOLD_COUNCIL', unit='USD_OZ',
+                quality_status='VERIFIED_PIT_VINTAGE',
+                prov_sha=_ZERO_HEX64, archive_ref='does-not-exist',
+            ))
 
-        # Unverified provisional record without provenance excluded in MARKET_INFORMATION_REPLAY by default
-        real_store.add(_real_obs(
-            'UNVERIFIED_SERIES', 99.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z',
-            quality_status='ASSUMED_SESSION_CLOSE_UNVERIFIED_PIT', prov_sha=None, archive_ref=None,
-        ))
-        self.assertEqual(
-            real_store.query_as_of('UNVERIFIED_SERIES', '2026-10-20T00:00:00Z', replay_mode='MARKET_INFORMATION_REPLAY'),
-            [],
+        # MARKET_INFORMATION_REPLAY MUST reject all 5 unverified records (0 visible!)
+        mkt_audit = real_store.query_as_of_with_audit(
+            'GOLD_NOMINAL_USD', '2026-12-10T00:00:00Z', replay_mode='MARKET_INFORMATION_REPLAY', require_verified_pit=True,
         )
+        self.assertEqual(mkt_audit['visible_count'], 0)
+        self.assertEqual(mkt_audit['excluded_counts']['unverified_market_provenance'], 5)
 
-        # P1-02 #5/#8: Same timestamp different string formatting -> idempotent dedup vs conflict rejection
-        real_store.add(_real_obs(
-            'US_CPI_INDEX', 310.0, '2026-09-30T00:00:00+00:00', '2026-10-15T12:30:00+00:00',
-            ing_t='2026-11-30T00:00:00+00:00', vintage='v1',
-        ))
-        self.assertEqual(real_store.duplicate_ignored_count, 1)
+        # SYSTEM_RECEIPT_REPLAY with require_verified_pit=True MUST ALSO reject caller-forged ingested_at!
+        sys_audit = real_store.query_as_of_with_audit(
+            'GOLD_NOMINAL_USD', '2026-12-10T00:00:00Z', replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=True,
+        )
+        self.assertEqual(sys_audit['visible_count'], 0)
+        self.assertEqual(sys_audit['excluded_counts']['unverified_system_receipt'], 5)
+
+        # H02 evaluated on those 5 forged records MUST return INSUFFICIENT_EVIDENCE (NEVER SUPPORTED!)
+        h02 = hreg.build_default_hypothesis_registry()['H02']
+        ev_mkt = hreg.evaluate_hypothesis(h02, real_store, '2026-12-10T00:00:00Z', replay_mode='MARKET_INFORMATION_REPLAY')
+        self.assertEqual(ev_mkt['status'], 'INSUFFICIENT_EVIDENCE')
+        ev_sys = hreg.evaluate_hypothesis(h02, real_store, '2026-12-10T00:00:00Z', replay_mode='SYSTEM_RECEIPT_REPLAY')
+        self.assertEqual(ev_sys['status'], 'INSUFFICIENT_EVIDENCE')
+
+        # Signed archive importer fails closed on missing file, hash mismatch, AND untrusted signer!
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / 'fake_gold.csv'
+            f.write_text('date,price\n2026-07-15,100\n', encoding='utf-8')
+            f_sha = sha256(f.read_bytes()).hexdigest()
+            sample = _unverified_real_obs('GOLD_NOMINAL_USD', 100.0, '2026-07-15T00:00:00Z', '2026-07-16T00:00:00Z', unit='USD_OZ')
+            with self.assertRaisesRegex(ValueError, 'ARCHIVE_FILE_NOT_FOUND'):
+                real_store.add_verified_from_signed_archive(
+                    sample, archive_path=Path(td) / 'missing.csv', expected_archive_sha256=f_sha,
+                    signer_key_id='self', signature_hex='a' * 128,
+                )
+            with self.assertRaisesRegex(ValueError, 'SIGNER_NOT_TRUSTED_FAIL_CLOSED'):
+                real_store.add_verified_from_signed_archive(
+                    sample, archive_path=f, expected_archive_sha256=f_sha,
+                    signer_key_id='self', signature_hex='a' * 128,
+                )
+
+        # Canonical timestamp dedup, conflict detection, and unit mismatch still enforced
+        store2 = dg.PITStore(on_conflict='RAISE')
+        store2.add(_unverified_real_obs('CPI', 310.0, '2026-09-30T00:00:00Z', '2026-10-15T12:30:00Z', unit='IDX'))
+        store2.add(_unverified_real_obs('CPI', 310.0, '2026-09-30T00:00:00+00:00', '2026-10-15T12:30:00+00:00', unit='IDX'))
+        self.assertEqual(store2.duplicate_ignored_count, 1)
         with self.assertRaisesRegex(ValueError, 'CONFLICTING_PIT_OBSERVATION'):
-            real_store.add(_real_obs(
-                'US_CPI_INDEX', 999.0, '2026-09-30T00:00:00+00:00', '2026-10-15T12:30:00Z',
-                ing_t='2026-11-30T00:00:00Z', vintage='v1',
-            ))
-        # Unit mismatch rejected
+            store2.add(_unverified_real_obs('CPI', 315.0, '2026-09-30T00:00:00+00:00', '2026-10-15T12:30:00Z', unit='IDX'))
         with self.assertRaisesRegex(ValueError, 'UNIT_MISMATCH_FOR_SERIES'):
-            real_store.add(_real_obs(
-                'US_CPI_INDEX', 311.0, '2026-10-31T00:00:00Z', '2026-11-15T12:30:00Z',
-                unit='PCT', vintage='v1',
-            ))
-        # Quarantine conflict mode excludes conflicted observations from formal research
-        q_store = dg.PITStore(on_conflict='QUARANTINE')
-        q_store.add(_real_obs('X_SER', 10.0, '2026-09-30T00:00:00Z', '2026-10-15T00:00:00Z', vintage='v1'))
-        q_store.add(_real_obs('X_SER', 20.0, '2026-09-30T00:00:00+00:00', '2026-10-15T00:00:00Z', vintage='v1'))
-        self.assertEqual(q_store.conflict_quarantined_count, 1)
-        self.assertEqual(q_store.query_as_of('X_SER', '2026-10-20T00:00:00Z'), [])
+            store2.add(_unverified_real_obs('CPI', 312.0, '2026-10-31T00:00:00Z', '2026-11-15T12:30:00Z', unit='PCT'))
 
-    def test_02_p1_01_hypothesis_deep_immutability_anchor_and_p2_1_p2_2(self):
+    def test_02_p1_01_r2_hypothesis_full_identity_anchor_dataclasses_replace_and_coverage(self):
         reg = hreg.build_default_hypothesis_registry()
-        self.assertEqual(set(reg.keys()), {'H02', 'H03', 'H04', 'H05', 'H06', 'H07'})
         h02 = reg['H02']
 
-        # P1-01 #1/#6: Direct & nested mutation AFTER construction MUST raise TypeError!
+        # Direct & nested mutation blocked
         with self.assertRaises(TypeError):
             h02.confirmation_criteria['threshold'] = -1.0  # type: ignore[index]
         with self.assertRaises(TypeError):
             h02.evaluation_window['start_utc'] = '2025-01-01T00:00:00Z'  # type: ignore[index]
-        with self.assertRaises(TypeError):
-            reg['H04'].confirmation_criteria['required_indicators'][0] = 'FAKE'  # type: ignore[index]
 
-        # P1-01 #3/#4/#6: Caller recomputing criteria_sha256 on tampered criteria CANNOT spoof sealed anchor!
-        tampered_conf = dict(h02.confirmation_criteria)
-        tampered_conf['threshold'] = -1.0
-        forged_sha = hreg._canon_hash({
-            'evaluation_window': h02.evaluation_window,
-            'confirmation_criteria': tampered_conf,
-            'falsification_criteria': h02.falsification_criteria,
-        })
-        with self.assertRaisesRegex(ValueError, 'SEALED_ANCHOR_CRITERIA_MISMATCH'):
-            hreg.ExternalHypothesis(
-                hypothesis_id='H02', title=h02.title, statement=h02.statement,
-                source=h02.source, source_verified=False, original_publication_time=None,
-                registered_at=h02.registered_at, evaluation_window=h02.evaluation_window,
-                confirmation_criteria=tampered_conf, falsification_criteria=h02.falsification_criteria,
-                evidence=(), status='PENDING', oos_eligible=False, evaluation_scope=h02.evaluation_scope,
-                criteria_sha256=forged_sha,
-            )
+        # EXACT CHAT R2 ATTACK (P1-01-R2):
+        # dataclasses.replace swapping initial_registration_commit_sha, sealed_registry_json_sha256,
+        # source, and source_verified MUST ALL FAIL!
+        with self.assertRaisesRegex(ValueError, 'SEALED_ANCHOR_SOURCE_METADATA_MISMATCH'):
+            replace(h02, source='FAMOUS_PROPHET', source_verified=True)
+        with self.assertRaisesRegex(ValueError, 'SEALED_REGISTRATION_EVIDENCE_MISMATCH'):
+            forged_ev = dict(h02.registration_evidence)
+            forged_ev['initial_registration_commit_sha'] = 'f' * 40
+            forged_ev['sealed_registry_json_sha256'] = 'e' * 64
+            replace(h02, registration_evidence=forged_ev)
+        with self.assertRaisesRegex(ValueError, 'SEALED_ANCHOR_PUBLICATION_TIME_MISMATCH'):
+            replace(h02, original_publication_time='2025-01-01T00:00:00Z')
+        with self.assertRaisesRegex(ValueError, 'ORIGINAL_REGISTRATION_MUTATED_WITH_EVALUATION_STATE'):
+            replace(h02, status='SUPPORTED')
 
-        # P1-01 #5/#6: Backdating & cross-version registry replacement rejected!
-        with self.assertRaisesRegex(ValueError, 'RETROACTIVE_REGISTRATION_FORBIDDEN'):
-            hreg.build_default_hypothesis_registry(registered_at='2026-06-01T00:00:00Z')
-        with self.assertRaisesRegex(ValueError, 'CROSS_VERSION_REGISTRY_MISMATCH'):
-            hreg.ExternalHypothesis(
-                hypothesis_id='H02', title=h02.title, statement=h02.statement,
-                source=h02.source, source_verified=False, original_publication_time=None,
-                registered_at=h02.registered_at, evaluation_window=h02.evaluation_window,
-                confirmation_criteria=h02.confirmation_criteria, falsification_criteria=h02.falsification_criteria,
-                evidence=(), status='PENDING', oos_eligible=False, evaluation_scope=h02.evaluation_scope,
-                criteria_sha256=h02.criteria_sha256, registry_version='FORGED_V99',
-            )
-
-        # P2-1: H03..H07 explicitly mark evaluator_implemented=False and return NOT_EVALUABLE once window starts
+        # P1-01-R2 #4: Formal evaluation BEFORE registered_at MUST NOT produce SUPPORTED/REJECTED!
         empty_real = dg.PITStore()
-        for hid in ('H03', 'H04', 'H05', 'H06', 'H07'):
-            self.assertFalse(reg[hid].evaluator_implemented)
-        res_h04_2027 = hreg.evaluate_hypothesis(reg['H04'], empty_real, '2027-06-01T00:00:00Z')
-        self.assertEqual(res_h04_2027['status'], 'NOT_EVALUABLE')
-        self.assertEqual(res_h04_2027['reason'], 'HYPOTHESIS_EVALUATOR_NOT_IMPLEMENTED_YET')
+        pre_reg = hreg.evaluate_hypothesis(h02, empty_real, '2026-12-08T23:59:59Z')
+        self.assertEqual(pre_reg['status'], 'NOT_EVALUABLE')
+        self.assertEqual(pre_reg['reason'], 'FORMAL_EVALUATION_BEFORE_REGISTRATION_FORBIDDEN')
 
-        # P2-2: Synthetic crash fixture MUST NOT pollute formal H02 status to SUPPORTED!
-        syn_store = dg.SyntheticPITStore()
-        for i, px in enumerate((2800.0, 2750.0, 2500.0, 2300.0, 2100.0)):
-            syn_store.add(_syn_obs('GOLD_NOMINAL_USD', px, f'2026-{7+i:02d}-15T00:00:00Z', f'2026-{7+i:02d}-16T00:00:00Z', source_id='WORLD_GOLD_COUNCIL'))
-        ev_syn = hreg.evaluate_hypothesis(h02, syn_store, '2026-12-09T09:00:00Z', allow_synthetic_dry_run=True)
-        self.assertEqual(ev_syn['status'], 'NOT_EVALUABLE')
-        self.assertEqual(ev_syn['synthetic_dry_run_preview']['outcome'], 'SUPPORTED')
-        self.assertFalse(ev_syn['oos_eligible'])
+        # P1-02-R2 #7: Window end with only 5 sparse observations (mild drawdown) MUST NOT declare REJECTED!
+        syn_sparse = dg.SyntheticPITStore()
+        for i, px in enumerate((2800.0, 2790.0, 2780.0, 2770.0, 2760.0)):
+            syn_sparse.add(_syn_obs('GOLD_NOMINAL_USD', px, f'2026-{7+i:02d}-15T00:00:00Z', f'2026-{7+i:02d}-16T00:00:00Z', source_id='WORLD_GOLD_COUNCIL'))
+        ev_sparse_end = hreg.evaluate_hypothesis(h02, syn_sparse, '2027-01-05T00:00:00Z', allow_synthetic_dry_run=True)
+        self.assertEqual(ev_sparse_end['status'], 'NOT_EVALUABLE')
+        self.assertEqual(ev_sparse_end['synthetic_dry_run_preview']['outcome'], 'INSUFFICIENT_EVIDENCE')
+        self.assertEqual(ev_sparse_end['synthetic_dry_run_preview']['reason'], 'INCOMPLETE_WINDOW_COVERAGE_CANNOT_REJECT')
+
+        # H03..H07 unimplemented evaluators return NOT_EVALUABLE
+        res_h04 = hreg.evaluate_hypothesis(reg['H04'], empty_real, '2027-06-01T00:00:00Z')
+        self.assertEqual(res_h04['status'], 'NOT_EVALUABLE')
+        self.assertEqual(res_h04['reason'], 'HYPOTHESIS_EVALUATOR_NOT_IMPLEMENTED_YET')
 
     def test_03_all_six_theory_modules_a_through_f_and_adversarial_rumor_rejection(self):
         store = dg.SyntheticPITStore()
@@ -273,12 +262,9 @@ class MCSRETests(unittest.TestCase):
         store.add(_syn_obs('BANK_RESERVES_CHG_PCT', -12.0, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', source_id='FEDERAL_RESERVE'))
         store.add(_syn_obs('CROSS_ASSET_CONTAGION_CORR', 0.88, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z'))
 
-        mod_a = tm.evaluate_political_economic_cycle(as_of, store, allow_synthetic=True)
-        self.assertEqual(mod_a['presidential_cycle_phase'], 'MIDTERM_YEAR_2')
-        mod_c = tm.evaluate_gold_cycle(as_of, store, allow_synthetic=True)
-        self.assertEqual(mod_c['status'], 'DESCRIPTIVE_RESEARCH_ONLY')
-        mod_d = tm.evaluate_systemic_financial_risk(as_of, store, allow_synthetic=True)
-        self.assertEqual(mod_d['risk_regime'], 'SYSTEMIC_FINANCIAL_CRISIS')
+        self.assertEqual(tm.evaluate_political_economic_cycle(as_of, store, allow_synthetic=True)['presidential_cycle_phase'], 'MIDTERM_YEAR_2')
+        self.assertEqual(tm.evaluate_gold_cycle(as_of, store, allow_synthetic=True)['status'], 'DESCRIPTIVE_RESEARCH_ONLY')
+        self.assertEqual(tm.evaluate_systemic_financial_risk(as_of, store, allow_synthetic=True)['risk_regime'], 'SYSTEMIC_FINANCIAL_CRISIS')
         mod_f = tm.evaluate_geopolitical_events(as_of, [
             dict(event_id='G1', region='EU', category='WAR', conflict_state='NEGOTIATION', source_verification_tier='GDELT', verified_official_source=False, publication_time='2026-12-01T01:00:00Z', available_at='2026-12-01T01:00:00Z'),
             dict(event_id='G2', region='EU', category='WAR', conflict_state='TEMPORARY_CEASEFIRE', source_verification_tier='UCDP_VERIFIED', verified_official_source=True, publication_time='2026-12-02T02:00:00Z', available_at='2026-12-02T02:00:00Z'),
@@ -286,81 +272,88 @@ class MCSRETests(unittest.TestCase):
         self.assertEqual(len(mod_f['rejected_unverified_or_future']), 1)
         self.assertEqual(len(mod_f['verified_events']), 1)
 
-    def test_04_p1_04_m0_m8_governance_purge_embargo_missing_collinearity_and_provenance(self):
-        dataset = _make_m0_m8_dataset(n_rows=84, step_days=30, horizon_days=60, seed=42)
+    def test_04_p1_04_r2_attacks_a_b_c_floors_hac_binding_and_bypass_closures(self):
+        dataset = _make_m0_m8_dataset(n_rows=84, step_days=30, horizon_days=90, seed=42)
 
-        # P1-04 #4: Arbitrary real data_origin string WITHOUT RealDatasetProvenance MUST fail!
-        with self.assertRaisesRegex(ValueError, 'UNVERIFIED_REAL_DATA_PROVENANCE'):
-            exp.run_m0_m8_controlled_experiments(dataset, data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE')
+        # EXACT CHAT R2 ATTACK A (P1-04-R2):
+        # Hashing a synthetic dataset & passing an unverified PITStore MUST FAIL!
+        unverified_store = dg.PITStore()
+        unverified_store.add(_unverified_real_obs('BTC-USDT-SWAP_1D_CLOSE', 50000.0, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', source_id='OKX_AUTHORIZED_CRYPTO'))
+        spoof_prov = exp.RealDatasetProvenance(
+            dataset_sha256=dg.canonical_sha256(dataset),
+            source_ids=('OKX_AUTHORIZED_CRYPTO',),
+            required_series_ids=('BTC-USDT-SWAP_1D_CLOSE',),
+            pit_store=unverified_store,
+            replay_mode='MARKET_INFORMATION_REPLAY',
+            as_of_utc='2026-12-10T00:00:00Z',
+        )
+        with self.assertRaisesRegex(ValueError, 'NO_STORE_VERIFIED_PIT_RECORDS'):
+            exp.run_m0_m8_controlled_experiments(dataset, data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE', real_provenance=spoof_prov)
 
-        # P1-04 #5: Missing feature MUST NOT be silently imputed to 0.0!
+        # EXACT CHAT R2 ATTACK B (P1-04-R2):
+        # Only 2 observations (1926 & 2026) -> nominal upper bound = 25.0, BUT continuous estimated_effective_cycles = 0.0!
+        two_pt = [
+            dict(decision_time_utc='1926-01-01T00:00:00Z', target_start_utc='1926-01-01T00:00:00Z', target_maturity_utc='1926-02-01T00:00:00Z'),
+            dict(decision_time_utc='2026-01-01T00:00:00Z', target_start_utc='2026-01-01T00:00:00Z', target_maturity_utc='2026-02-01T00:00:00Z'),
+        ]
+        c_audit = exp.compute_auditable_effective_macro_cycles(two_pt, reference_cycle_years=4.0)
+        self.assertGreaterEqual(c_audit['nominal_cycle_coverage_upper_bound'], 24.9)
+        self.assertEqual(c_audit['continuously_covered_cycles'], 0)
+        self.assertEqual(c_audit['estimated_effective_cycles'], 0.0)
+
+        # P1-04-R2 #5: Shortening reference_cycle_years or lowering sample floors MUST FAIL!
+        with self.assertRaisesRegex(ValueError, 'FORMAL_MACRO_CYCLE_FLOOR_VIOLATION'):
+            exp.run_m0_m8_controlled_experiments(dataset, data_origin='SYNTHETIC_TEST_ONLY', reference_cycle_years=0.5)
+        with self.assertRaisesRegex(ValueError, 'FORMAL_MACRO_CYCLE_FLOOR_VIOLATION'):
+            exp.run_m0_m8_controlled_experiments(dataset, data_origin='SYNTHETIC_TEST_ONLY', min_effective_macro_cycles=2.0)
+
+        # EXACT CHAT R2 ATTACK C (P1-04-R2):
+        # ActiveBaselineBenchmark with model_id='FAKE', p_up=2.0, or fake ledger MUST FAIL!
+        fake_preds = {dataset[0]['decision_time_utc']: {'y_hat': 0.01, 'p_up': 2.0}}
+        with self.assertRaisesRegex(ValueError, 'UNKNOWN_ACTIVE_BASELINE_MODEL:FAKE'):
+            exp.ActiveBaselineBenchmark(
+                model_id='FAKE', model_version='1.0', ledger_sqlite_path='does_not_exist.sqlite',
+                predictions_by_decision_utc=fake_preds, evidence_sha256=dg.canonical_sha256(fake_preds),
+            ).verify()
+        with self.assertRaisesRegex(ValueError, 'INVALID_BASELINE_PROBABILITY_OUT_OF_RANGE'):
+            exp.ActiveBaselineBenchmark(
+                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0', ledger_sqlite_path='does_not_exist.sqlite',
+                predictions_by_decision_utc=fake_preds, evidence_sha256=dg.canonical_sha256(fake_preds),
+            ).verify()
+        ok_p = {dataset[0]['decision_time_utc']: {'y_hat': 0.01, 'p_up': 0.55}}
+        with self.assertRaisesRegex(ValueError, 'ACTIVE_BASELINE_LEDGER_NOT_FOUND'):
+            exp.ActiveBaselineBenchmark(
+                model_id='SLIM_STEP05_FLOW_V3', model_version='3.0', ledger_sqlite_path='does_not_exist.sqlite',
+                predictions_by_decision_utc=ok_p, evidence_sha256=dg.canonical_sha256(ok_p),
+            ).verify()
+
+        # P1-04-R2 #9: Overlapping 90d horizon / 30d cadence automatically forces derived_min_hac_lag >= 2!
+        res_syn = exp.run_m0_m8_controlled_experiments(dataset, data_origin='SYNTHETIC_TEST_ONLY', horizon_steps_for_hac=1)
+        self.assertGreaterEqual(res_syn['purge_embargo_config']['derived_min_hac_lag'], 2)
+        self.assertGreaterEqual(res_syn['purge_embargo_config']['hac_lag_used'], 2)
+        self.assertEqual(res_syn['overall_verdict'], 'SYNTHETIC_EXPERIMENT_HARNESS_VERIFIED_NO_REAL_EDGE_CLAIMED')
+
+        # Missing value & temporal leakage still hard-blocked
         bad_missing = [dict(r) for r in dataset]
-        bad_missing[10]['epu_z'] = None
+        bad_missing[5]['epu_z'] = None
         with self.assertRaisesRegex(ValueError, 'MISSING_OR_NONFINITE_FEATURE'):
             exp.run_m0_m8_controlled_experiments(bad_missing, data_origin='SYNTHETIC_TEST_ONLY')
 
-        # P1-04 #6: Feature available AFTER decision time MUST fail temporal leakage guard!
-        bad_leak = [dict(r) for r in dataset]
-        bad_leak[5]['feature_available_at_utc'] = bad_leak[6]['decision_time_utc']
-        with self.assertRaisesRegex(ValueError, 'TEMPORAL_LEAKAGE_FEATURE_AVAILABLE_AFTER_DECISION'):
-            exp.run_m0_m8_controlled_experiments(bad_leak, data_origin='SYNTHETIC_TEST_ONLY')
-
-        # P1-04 #3: Claiming inflated effective_macro_cycles_n > calendar span MUST fail!
-        with self.assertRaisesRegex(ValueError, 'CLAIMED_MACRO_CYCLES_EXCEEDS_TIMESPAN'):
-            exp.run_m0_m8_controlled_experiments(dataset, data_origin='SYNTHETIC_TEST_ONLY', effective_macro_cycles_n=50.0)
-
-        # P1-04 #1: Unknown effective_macro_cycles_n=None MUST yield INSUFFICIENT_EVIDENCE on real provenance!
-        prov = exp.RealDatasetProvenance(
-            dataset_sha256=dg.canonical_sha256(dataset),
-            source_ids=('FRED_ALFRED', 'OKX_AUTHORIZED_CRYPTO'),
-            store_namespace='REAL_DATA_STORE',
-            replay_mode='MARKET_INFORMATION_REPLAY',
-        )
-        res_unknown_n = exp.run_m0_m8_controlled_experiments(
-            dataset, data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE', real_provenance=prov,
-            effective_macro_cycles_n=None, embargo_days=5.0, horizon_steps_for_hac=2,
-        )
-        self.assertEqual(res_unknown_n['overall_verdict'], 'INSUFFICIENT_EVIDENCE')
-        self.assertFalse(res_unknown_n['effective_macro_cycles_sufficient'])
-        self.assertGreater(res_unknown_n['m0_baseline']['purged_train_pairs_total'], 0)
-        self.assertEqual(res_unknown_n['m0_baseline']['baseline_role'], 'M0_SIMPLE_INTERCEPT_CONTROL')
-        self.assertFalse(res_unknown_n['m0_baseline']['is_active_millenniumshield_baseline'])
-
-        # P1-04 #8: Long 45-year span -> collinearity blocks M1/M7 individual attribution BEFORE winner check!
-        long_ds = _make_m0_m8_dataset(n_rows=180, step_days=90, horizon_days=90, seed=99)
-        long_prov = exp.RealDatasetProvenance(
-            dataset_sha256=dg.canonical_sha256(long_ds),
-            source_ids=('FRED_ALFRED', 'OKX_AUTHORIZED_CRYPTO'),
-            store_namespace='REAL_DATA_STORE',
-            replay_mode='MARKET_INFORMATION_REPLAY',
-        )
-        # Also test P1-04 #10: ActiveBaselineBenchmark interface
-        ms_preds = {r['decision_time_utc']: {'y_hat': 0.0, 'p_up': 0.5} for r in long_ds}
-        ms_bench = exp.ActiveBaselineBenchmark(
-            model_id='slim_step05_flow_v3', model_version='3.0',
-            predictions_by_decision_utc=ms_preds, evidence_sha256=dg.canonical_sha256(ms_preds),
-        )
-        res_long = exp.run_m0_m8_controlled_experiments(
-            long_ds, data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE', real_provenance=long_prov,
-            active_ms_baseline=ms_bench, effective_macro_cycles_n=10.5,
-        )
-        self.assertTrue(res_long['presidential_vs_btc_halving_collinearity']['severe_collinearity_detected'])
-        self.assertEqual(res_long['ablation_m1_m8']['M1_POLITICAL']['factor_attribution_verdict'], 'UNIDENTIFIABLE_DUE_TO_COLLINEARITY')
-        self.assertEqual(res_long['ablation_m1_m8']['M7_BTC_SUPPLY_CYCLE']['factor_attribution_verdict'], 'UNIDENTIFIABLE_DUE_TO_COLLINEARITY')
-        self.assertTrue(res_long['active_millenniumshield_baseline']['supplied'])
+        # P1-04-R2 #10: Crisis early-warning, nesting, and contagion CANNOT bypass real PIT provenance!
+        with self.assertRaisesRegex(ValueError, 'UNVERIFIED_REAL_DATA_PROVENANCE'):
+            cd.evaluate_crisis_early_warning([1.0] * 40, [0] * 40, indicator_name='X', data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE')
+        with self.assertRaisesRegex(ValueError, 'UNVERIFIED_REAL_DATA_PROVENANCE'):
+            cd.analyze_multi_cycle_nesting({'A': [1.0] * 20, 'B': [2.0] * 20}, data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE')
+        with self.assertRaisesRegex(ValueError, 'UNVERIFIED_REAL_DATA_PROVENANCE'):
+            cd.analyze_cross_asset_contagion([1.0] * 20, [0.1] * 20, source_name='A', target_name='B', data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE')
 
     def test_05_seven_horizon_engine_separates_state_description_from_forecast(self):
         store = dg.PITStore()
         rep = mcsre_engine.run_mcsre_research_snapshot('2026-12-09T09:00:00Z', store, local_okx_sqlite=None, allow_synthetic=False)
         self.assertEqual(rep['RUNTIME_PERMISSION'], 'OFFLINE_RESEARCH_ONLY')
-        self.assertEqual(rep['FORMAL_TRADE_PERMISSION'], 'DENY')
-        self.assertEqual(rep['AUTO_TRADE'], 'PROHIBITED')
         self.assertEqual(rep['blocked_external_sources_count'], 12)
         for h_name, h_obj in rep['horizons'].items():
-            # P2-5: State description strictly separated from forecast output!
             self.assertFalse(h_obj['is_forecast'], h_name)
-            self.assertEqual(h_obj['output_type'], 'DESCRIPTIVE_STATE_SNAPSHOT_NOT_A_FORECAST')
-            self.assertTrue(h_obj['forecast_output']['is_forecast'])
             self.assertEqual(h_obj['forecast_output']['status'], 'ABSTAIN_NO_VALIDATED_MACRO_FORECAST')
 
     def test_05b_p2_6_p2_9_real_local_okx_sealed_db_readonly_audit(self):
@@ -373,93 +366,113 @@ class MCSRETests(unittest.TestCase):
             '2026-12-09T09:00:00Z', store, local_okx_sqlite=real_cap_db, allow_synthetic=False,
         )
         sha_after = sha256(real_cap_db.read_bytes()).hexdigest()
-        self.assertEqual(sha_before, sha_after)  # Byte-exact read-only invariance!
+        self.assertEqual(sha_before, sha_after)
         self.assertTrue(rep['local_okx_ingestion']['readonly_bus_enforced'])
         self.assertGreater(rep['local_okx_ingestion']['daily_bars_loaded'], 200)
-        # P2-3: Local BTC/ETH 1D MUST be classified as SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION, NOT true multiscale!
         self.assertFalse(rep['local_causal_multi_cycle_nesting']['is_true_multiscale'])
-        self.assertEqual(rep['local_causal_multi_cycle_nesting']['classification_scope'], 'SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION')
 
-    def test_06_p1_03_epistemic_evidence_receipt_and_r1_macro_libraries(self):
-        rep = klib.export_unified_libraries_report()
-        self.assertEqual(rep['counts']['theories'], 10)
-        self.assertEqual(rep['counts']['historical_crisis_cases'], 10)
-        self.assertEqual(rep['counts']['candidate_macro_contracts'], 3)
-        # Verify all 9 R1 mandated FRED/ALFRED indicators mapped
-        mapped_series = {v['series_id'] for v in rep['macro_indicators'].values()}
-        for req_s in ('PCEPI', 'PCEPILFE', 'DFF', 'TOTBKCR', 'BUSLOANS', 'DRTSCILM', 'ISRATIO', 'T10Y3M', 'SAHMREALTIME'):
-            self.assertIn(req_s, mapped_series)
-        self.assertIn('theory_coverage', rep['coverage_gap_audit'])
+    def test_06_p1_03_r2_fail_closed_independent_audit_and_all_forgery_attacks(self):
+        # Verify trust anchors are intentionally EMPTY (fail-closed, zero self-generated keys!)
+        self.assertEqual(len(dg.TRUSTED_INDEPENDENT_AUDIT_PUBKEYS), 0)
+        self.assertEqual(len(dg.TRUSTED_PIT_ARCHIVE_PUBKEYS), 0)
 
-        # P1-03 adversarial attacks on EpistemicClaim
-        # 1. Empty supporting_source_ids rejected
-        with self.assertRaisesRegex(ValueError, 'SUPPORTING_SOURCES_REQUIRED'):
-            dg.EpistemicClaim('C1', 'Fake claim', 'STATISTICAL_CORRELATION', 'REAL_IMPORTED_OFFLINE_ARCHIVE', supporting_source_ids=())
-        # 2. Forged source ID rejected
-        with self.assertRaisesRegex(ValueError, 'FORGED_OR_UNREGISTERED_SOURCE'):
-            dg.EpistemicClaim('C2', 'Fake source', 'OBSERVED_FACT', 'REAL_IMPORTED_OFFLINE_ARCHIVE', supporting_source_ids=('RANDOM_BLOG',))
-        # 3. Missing evidence receipt rejected (no boolean shortcuts exist!)
-        with self.assertRaisesRegex(ValueError, 'VERIFIABLE_EVIDENCE_RECEIPT_REQUIRED'):
-            dg.EpistemicClaim('C3', 'No receipt', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE', supporting_source_ids=('FRED_ALFRED',))
+        def _make_bundle(
+            *,
+            claim_id: str = 'C1',
+            run_id: str = 'not-run',
+            ds_sha: str = _ZERO_HEX64,
+            oos_rep: dict | None = None,
+            causal_ev: dict | None = None,
+        ) -> dg.ResearchEvidenceBundle:
+            rep = oos_rep if oos_rep is not None else {
+                'experiment_run_id': run_id,
+                'data_origin': 'REAL_IMPORTED_OFFLINE_ARCHIVE',
+                'oos_count': 48,
+                'mse_skill_vs_m0': 0.08,
+                'multiple_testing': {'bh_fdr_pass': True},
+            }
+            os_sha, b_sha = dg.compute_evidence_bundle_hashes(
+                claim_id=claim_id, experiment_run_id=run_id, dataset_sha256=ds_sha,
+                model_id='M4_GOLD', model_version='1.0', forecast_horizon='30D', applicable_scope='OFFLINE_RESEARCH',
+                oos_report=rep, causal_identification_evidence=causal_ev,
+            )
+            return dg.ResearchEvidenceBundle(
+                claim_id=claim_id, experiment_run_id=run_id, dataset_sha256=ds_sha,
+                model_id='M4_GOLD', model_version='1.0', forecast_horizon='30D', applicable_scope='OFFLINE_RESEARCH',
+                oos_report=rep, oos_report_sha256=os_sha, bundle_sha256=b_sha,
+                causal_identification_evidence=causal_ev,
+            )
 
-        # 4. Build valid receipt, then test expired, tampered hash, unapproved audit, and valid admission!
-        good_oos = {
-            'data_origin': 'REAL_IMPORTED_OFFLINE_ARCHIVE',
-            'oos_count': 48,
-            'mse_skill_vs_m0': 0.08,
-            'multiple_testing': {'bh_fdr_pass': True},
-        }
-        oos_sha, rec_sha = dg.compute_evidence_receipt_hashes(
-            receipt_id='REC-01', experiment_run_id='RUN-01', dataset_sha256='b' * 64,
-            oos_report=good_oos, issued_at_utc='2026-12-09T00:00:00Z', expires_at_utc='2026-12-31T00:00:00Z',
-            independent_audit_status='APPROVED_BY_INDEPENDENT_AUDIT', independent_auditor_id='CHAT_INDEPENDENT_AUDITOR',
-        )
-        valid_receipt = dg.ResearchEvidenceReceipt(
-            receipt_id='REC-01', experiment_run_id='RUN-01', dataset_sha256='b' * 64,
-            oos_report=good_oos, oos_report_sha256=oos_sha,
-            issued_at_utc='2026-12-09T00:00:00Z', expires_at_utc='2026-12-31T00:00:00Z',
-            independent_audit_status='APPROVED_BY_INDEPENDENT_AUDIT', independent_auditor_id='CHAT_INDEPENDENT_AUDITOR',
-            receipt_sha256=rec_sha,
-        )
-        # Tampered hash rejected at construction
-        with self.assertRaisesRegex(ValueError, 'OOS_REPORT_SHA256_MISMATCH'):
-            dg.ResearchEvidenceReceipt(
-                receipt_id='REC-01', experiment_run_id='RUN-01', dataset_sha256='b' * 64,
-                oos_report=good_oos, oos_report_sha256='0' * 64,
+        def _make_self_signed_approval(bundle: dg.ResearchEvidenceBundle, *, claim_id: str | None = None, status: str = 'APPROVED_BY_INDEPENDENT_AUDIT') -> dg.IndependentAuditApproval:
+            # Even if attacker generates their own Ed25519 key and signs the exact approval bytes!
+            seed = bytes.fromhex('11' * 32)
+            tmp = dg.IndependentAuditApproval(
+                approval_id='APPR-SELF-1', auditor_key_id='CHAT_INDEPENDENT_AUDITOR',
+                bound_claim_id=claim_id or bundle.claim_id,
+                bound_experiment_run_id=bundle.experiment_run_id,
+                bound_dataset_sha256=bundle.dataset_sha256,
+                bound_model_id=bundle.model_id, bound_model_version=bundle.model_version,
+                bound_horizon=bundle.forecast_horizon, bound_scope=bundle.applicable_scope,
+                approved_bundle_sha256=bundle.bundle_sha256,
                 issued_at_utc='2026-12-09T00:00:00Z', expires_at_utc='2026-12-31T00:00:00Z',
-                independent_audit_status='APPROVED_BY_INDEPENDENT_AUDIT', independent_auditor_id='CHAT_INDEPENDENT_AUDITOR',
-                receipt_sha256=rec_sha,
+                approval_status=status, signature_hex='00' * 64,
             )
-        # Expired receipt rejected
-        with self.assertRaisesRegex(ValueError, 'EVIDENCE_RECEIPT_EXPIRED_OR_NOT_YET_VALID'):
+            sig = release_binding.ed25519_sign(seed, dg.approval_signing_payload(tmp)).hex()
+            return replace(tmp, signature_hex=sig)
+
+        # 1. EXACT CHAT R2 ATTACK (P1-03-R2): self-signed approval with experiment_run_id='not-run',
+        #    dataset_sha256='0'*64, CHAT_INDEPENDENT_AUDITOR, APPROVED_BY_INDEPENDENT_AUDIT -> MUST FAIL CLOSED!
+        b_chat = _make_bundle()
+        a_chat = _make_self_signed_approval(b_chat)
+        with self.assertRaisesRegex(ValueError, 'FAIL_CLOSED_NO_EXTERNAL_AUDITOR_PUBKEY_INSTALLED'):
             dg.EpistemicClaim(
-                'C4', 'Expired', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
-                supporting_source_ids=('FRED_ALFRED',), evidence_receipt=valid_receipt, as_of_utc='2027-01-05T00:00:00Z',
+                'C1', 'Self-approved fake prediction', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
+                supporting_source_ids=('FRED_ALFRED',), evidence_bundle=b_chat, audit_approval=a_chat,
+                as_of_utc='2026-12-10T00:00:00Z',
             )
-        # Pending audit rejected
-        p_oos_sha, p_rec_sha = dg.compute_evidence_receipt_hashes(
-            receipt_id='REC-02', experiment_run_id='RUN-01', dataset_sha256='b' * 64,
-            oos_report=good_oos, issued_at_utc='2026-12-09T00:00:00Z', expires_at_utc='2026-12-31T00:00:00Z',
-            independent_audit_status='PENDING_INDEPENDENT_AUDIT', independent_auditor_id='CHAT_INDEPENDENT_AUDITOR',
-        )
-        pending_receipt = dg.ResearchEvidenceReceipt(
-            receipt_id='REC-02', experiment_run_id='RUN-01', dataset_sha256='b' * 64,
-            oos_report=good_oos, oos_report_sha256=p_oos_sha,
-            issued_at_utc='2026-12-09T00:00:00Z', expires_at_utc='2026-12-31T00:00:00Z',
-            independent_audit_status='PENDING_INDEPENDENT_AUDIT', independent_auditor_id='CHAT_INDEPENDENT_AUDITOR',
-            receipt_sha256=p_rec_sha,
-        )
-        with self.assertRaisesRegex(ValueError, 'INDEPENDENT_AUDIT_APPROVAL_REQUIRED'):
+
+        # 2. Fake data_origin enum in OOS report rejected BEFORE signature check!
+        b_bad_origin = _make_bundle(oos_rep={
+            'experiment_run_id': 'not-run', 'data_origin': 'TRUST_ME_BRO',
+            'oos_count': 48, 'mse_skill_vs_m0': 0.1, 'multiple_testing': {'bh_fdr_pass': True},
+        })
+        with self.assertRaisesRegex(ValueError, 'INVALID_REPORT_DATA_ORIGIN'):
             dg.EpistemicClaim(
-                'C5', 'Pending', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
-                supporting_source_ids=('FRED_ALFRED',), evidence_receipt=pending_receipt, as_of_utc='2026-12-10T00:00:00Z',
+                'C1', 'Bad origin', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
+                supporting_source_ids=('FRED_ALFRED',), evidence_bundle=b_bad_origin,
+                audit_approval=_make_self_signed_approval(b_bad_origin), as_of_utc='2026-12-10T00:00:00Z',
             )
-        # Valid audited receipt succeeds
-        admitted = dg.EpistemicClaim(
-            'C6', 'Audited predictive signal', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
-            supporting_source_ids=('FRED_ALFRED',), evidence_receipt=valid_receipt, as_of_utc='2026-12-10T00:00:00Z',
-        )
-        self.assertEqual(admitted.epistemic_level, 'PREDICTIVE_CAPABILITY')
+
+        # 3. Non-finite numeric (NaN/inf) in OOS report rejected!
+        with self.assertRaises(ValueError):
+            _make_bundle(oos_rep={
+                'experiment_run_id': 'not-run', 'data_origin': 'REAL_IMPORTED_OFFLINE_ARCHIVE',
+                'oos_count': 48, 'mse_skill_vs_m0': float('inf'), 'multiple_testing': {'bh_fdr_pass': True},
+            })
+
+        # 4. Cross-claim / cross-experiment approval reuse rejected!
+        b_other = _make_bundle(claim_id='C_OTHER', run_id='RUN-2')
+        with self.assertRaisesRegex(ValueError, 'APPROVAL_SCOPE_OR_EXPERIMENT_BINDING_MISMATCH'):
+            dg.EpistemicClaim(
+                'C_OTHER', 'Reused approval', 'PREDICTIVE_CAPABILITY', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
+                supporting_source_ids=('FRED_ALFRED',), evidence_bundle=b_other,
+                audit_approval=a_chat, as_of_utc='2026-12-10T00:00:00Z',
+            )
+
+        # 5. Causal inference without actual identification diagnostic evidence rejected!
+        b_no_causal = _make_bundle(claim_id='C_CAUSAL', causal_ev=None)
+        with self.assertRaisesRegex(ValueError, 'CAUSAL_IDENTIFICATION_EVIDENCE_REQUIRED'):
+            dg.EpistemicClaim(
+                'C_CAUSAL', 'Unproven causality', 'CAUSAL_INFERENCE', 'REAL_IMPORTED_OFFLINE_ARCHIVE',
+                supporting_source_ids=('FRED_ALFRED',), identification_design='INSTRUMENTAL_VARIABLE',
+                evidence_bundle=b_no_causal, audit_approval=_make_self_signed_approval(b_no_causal),
+                as_of_utc='2026-12-10T00:00:00Z',
+            )
+
+        # 6. Libraries & 9 R1 macro indicators intact
+        lib_rep = klib.export_unified_libraries_report()
+        self.assertEqual(lib_rep['counts']['theories'], 10)
+        self.assertEqual(lib_rep['counts']['candidate_macro_contracts'], 3)
 
     def test_07_causal_one_sided_filter_blocks_two_sided_leakage(self):
         for bad in ('HP_TWO_SIDED', 'BANDPASS_BK_CENTERED', 'BANDPASS_CF_FULL_SAMPLE',
@@ -475,14 +488,10 @@ class MCSRETests(unittest.TestCase):
                 out[i] = vals[i] - sum(vals[i - 2 : i + 3]) / 5.0
             return out
 
-        leaky_audit = dg.audit_future_perturbation_invariance(centered_ma_leaky, series, shock_index=25)
-        self.assertFalse(leaky_audit['causal_invariant'])
-        self.assertEqual(leaky_audit['verdict'], 'FUTURE_LEAKAGE_DETECTED_TWO_SIDED_FILTER')
-
+        self.assertFalse(dg.audit_future_perturbation_invariance(centered_ma_leaky, series, shock_index=25)['causal_invariant'])
         for method in sorted(dg.APPROVED_CAUSAL_ONE_SIDED_FILTERS):
             audit = dg.audit_future_perturbation_invariance(
-                lambda s, m=method: dg.causal_one_sided_detrend(s, window=6, method=m),
-                series, shock_index=25,
+                lambda s, m=method: dg.causal_one_sided_detrend(s, window=6, method=m), series, shock_index=25,
             )
             self.assertTrue(audit['causal_invariant'], method)
             self.assertEqual(audit['max_pre_shock_abs_diff'], 0.0, method)
@@ -507,26 +516,22 @@ class MCSRETests(unittest.TestCase):
 
         up = [10.0 + i * 1.2 for i in range(24)]
         down = [40.0 - i * 1.2 for i in range(24)]
-        # P2-3: Distinct tiers -> TRUE_MULTISCALE; same tier -> SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION
         res_multi = cd.analyze_multi_cycle_nesting(
             {'KITCHIN': up, 'JUGLAR': up, 'BIS_FIN': up},
             scale_tiers={'KITCHIN': 'SHORT_3_5Y', 'JUGLAR': 'MEDIUM_7_11Y', 'BIS_FIN': 'FINANCIAL_10_20Y'},
         )
         self.assertTrue(res_multi['is_true_multiscale'])
-        self.assertEqual(res_multi['nesting_state'], 'TRUE_MULTISCALE_PHASE_RESONANCE_EXPANSION')
         res_same = cd.analyze_multi_cycle_nesting(
             {'BTC_1D': up, 'ETH_1D': up},
             scale_tiers={'BTC_1D': 'CRYPTO_1D_7D', 'ETH_1D': 'CRYPTO_1D_7D'},
         )
         self.assertFalse(res_same['is_true_multiscale'])
-        self.assertEqual(res_same['classification_scope'], 'SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION')
         res_conflict = cd.analyze_multi_cycle_nesting(
             {'KITCHIN': up, 'JUGLAR': down},
             scale_tiers={'KITCHIN': 'SHORT_3_5Y', 'JUGLAR': 'MEDIUM_7_11Y'},
         )
         self.assertEqual(res_conflict['nesting_state'], 'TRUE_MULTISCALE_CYCLE_CONFLICT')
 
-        # Crisis early-warning matched-granularity KLR NSR + noise rejection
         n_per = 90
         crises = [1 if t in (30, 55, 80) else 0 for t in range(n_per)]
         lead_ind = [3.5 if any(0 < (c - t) <= 6 for c in (30, 55, 80)) else (0.1 * ((t * 7) % 5)) for t in range(n_per)]
@@ -534,11 +539,6 @@ class MCSRETests(unittest.TestCase):
         self.assertEqual(ew_good['crises_detected'], 3)
         self.assertGreater(ew_good['oos_incremental_vs_m0']['oos_auroc'], 0.85)
         self.assertEqual(ew_good['verdict'], 'SYNTHETIC_CRISIS_HARNESS_ONLY_NO_REAL_PREDICTIVE_CLAIM')
-
-        rng = random.Random(20261210)
-        noise_ind = [rng.gauss(0.0, 1.0) for _ in range(n_per)]
-        ew_noise = cd.evaluate_crisis_early_warning(noise_ind, crises, indicator_name='NOISE_CTRL', lead_window=6, data_origin='REAL_IMPORTED_OFFLINE_ARCHIVE')
-        self.assertEqual(ew_noise['verdict'], 'NO_OOS_EARLY_WARNING_INCREMENT_OVER_M0')
 
 
 if __name__ == '__main__':

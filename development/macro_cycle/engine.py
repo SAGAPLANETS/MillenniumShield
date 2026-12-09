@@ -35,8 +35,10 @@ from .data_governance import (
     PITObservation,
     PITStore,
     SyntheticPITStore,
+    canonical_sha256,
     export_source_catalog_report,
 )
+from .experiments import RealDatasetProvenance
 from .hypothesis_registry import export_hypothesis_registry_report
 from . import cycle_dynamics as cd
 from . import knowledge_libraries as klib
@@ -79,6 +81,10 @@ def ingest_local_sealed_okx_to_pit(
     with market_bus.read() as rd:
         bars = bus.as_of_causal(rd, 'market_bars', cutoff, closed_only=True, require_causal=require_causal)
         derivs = bus.as_of_causal(rd, 'derivatives', cutoff, require_causal=require_causal)
+        raw_sha_map = {
+            int(r['id']): str(r['sha256'])
+            for r in rd.execute('SELECT id, sha256 FROM raw_payloads')
+        }
 
     bars_loaded = 0
     causal_qualified_bars = 0
@@ -98,19 +104,29 @@ def ingest_local_sealed_okx_to_pit(
             else:
                 warmup_uncausal_bars += 1
                 q_status = 'WARMUP_BACKFILL_UNVERIFIED_CAUSAL'
-            pit_store.add(PITObservation(
-                series_id=f'{inst}_1D_CLOSE',
-                value=float(b['close']),
-                observation_time=b['close_at'],
-                publication_time=b['close_at'],
-                available_at=b['system_received_at'],
-                vintage=f"rev-{b['revision']}",
-                ingested_at=b['system_received_at'],
-                source_id='OKX_AUTHORIZED_CRYPTO',
-                quality_status=q_status,
-                data_origin='REAL_OBSERVED_LOCAL_SEALED',
-                unit='USDT',
-            ))
+            raw_id = int(b['raw_id'])
+            raw_sha = raw_sha_map[raw_id]
+            pit_store.add_verified_from_local_bus(
+                PITObservation(
+                    series_id=f'{inst}_1D_CLOSE',
+                    value=float(b['close']),
+                    observation_time=b['close_at'],
+                    publication_time=b['close_at'],
+                    available_at=b['system_received_at'],
+                    vintage=f"rev-{b['revision']}",
+                    ingested_at=b['system_received_at'],
+                    source_id='OKX_AUTHORIZED_CRYPTO',
+                    quality_status=q_status,
+                    data_origin='REAL_OBSERVED_LOCAL_SEALED',
+                    unit='USDT',
+                    provenance_receipt_sha256=raw_sha,
+                    release_archive_ref=f'BUS_V5:{db_path.name}:raw_id={raw_id}',
+                ),
+                bus_db_path=db_path,
+                raw_id=raw_id,
+                raw_sha256=raw_sha,
+                causal_qualified=is_causal_qual,
+            )
             bars_loaded += 1
 
         hourly = sorted(
@@ -204,6 +220,30 @@ def run_mcsre_research_snapshot(
         local_scale_tiers['ETH_1D_7D_CAUSAL'] = 'CRYPTO_1D_7D_SHORT_SCALE'
         local_time_indices['ETH_1D_7D_CAUSAL'] = [r.observation_time for r in eth_obs]
         local_eff_counts['ETH_1D_7D_CAUSAL'] = round(len(eth_obs) / 365.25, 4)
+    local_nesting_origin = (
+        'REAL_OBSERVED_LOCAL_SEALED'
+        if (not allow_synthetic and local_nesting_inputs and not isinstance(pit_store, SyntheticPITStore))
+        else 'SYNTHETIC_TEST_ONLY'
+    )
+    local_nesting_prov = None
+    if local_nesting_origin == 'REAL_OBSERVED_LOCAL_SEALED':
+        # Check whether live causal-qualified records exist (warmup bars alone are tagged WARMUP_BACKFILL_UNVERIFIED_CAUSAL)
+        has_causal_okx = all(
+            pit_store.query_as_of_with_audit(
+                sid, as_of_utc, replay_mode='SYSTEM_RECEIPT_REPLAY', require_verified_pit=True,
+                exclude_unverified_and_degraded=True, allow_synthetic=False,
+            )['visible_count'] > 0
+            for sid in ('BTC-USDT-SWAP_1D_CLOSE', 'ETH-USDT-SWAP_1D_CLOSE')
+        )
+        if has_causal_okx:
+            local_nesting_prov = RealDatasetProvenance(
+                dataset_sha256=canonical_sha256(local_nesting_inputs),
+                source_ids=('OKX_AUTHORIZED_CRYPTO',),
+                required_series_ids=('BTC-USDT-SWAP_1D_CLOSE', 'ETH-USDT-SWAP_1D_CLOSE'),
+                pit_store=pit_store,
+                replay_mode='SYSTEM_RECEIPT_REPLAY',
+                as_of_utc=as_of_utc,
+            )
     local_nesting = cd.analyze_multi_cycle_nesting(
         local_nesting_inputs,
         scale_tiers=local_scale_tiers,
@@ -211,7 +251,8 @@ def run_mcsre_research_snapshot(
         effective_cycle_counts=local_eff_counts,
         filter_method='ONE_SIDED_TRAILING_MA',
         window=7,
-        data_origin='REAL_OBSERVED_LOCAL_SEALED' if (not allow_synthetic and local_nesting_inputs) else 'SYNTHETIC_TEST_ONLY',
+        data_origin=(local_nesting_origin if local_nesting_prov is not None else 'SYNTHETIC_TEST_ONLY'),
+        real_provenance=local_nesting_prov,
     ) if local_nesting_inputs else dict(
         classification_scope='INSUFFICIENT_ACTIVE_SERIES',
         is_true_multiscale=False,

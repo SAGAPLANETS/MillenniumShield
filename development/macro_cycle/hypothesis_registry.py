@@ -20,18 +20,23 @@ R1 Remediation (P1-01, P2-1, P2-2):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from hashlib import sha256
 import json
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
 from . import MCSRE_SAFETY_GATES
 from .data_governance import PITStore, SyntheticPITStore, parse_utc
 
-SCHEMA_VERSION = 'MCSRE_EXTERNAL_HYPOTHESIS_REGISTRY_V2_R1'
+SCHEMA_VERSION = 'MCSRE_EXTERNAL_HYPOTHESIS_REGISTRY_V3_R2'
 SEALED_REGISTRY_VERSION = 'MCSRE_HYPOTHESIS_ANCHOR_V1_20261209'
 MIN_REGISTRATION_UTC = '2026-12-09T00:00:00Z'
 DEFAULT_REGISTERED_AT_UTC = '2026-12-09T09:00:00Z'
+SEALED_HISTORICAL_REGISTRY_PATH = Path(
+    r'H:\MillenniumShield_Unified\MS_UNIFIED_P0_20261205\mcsre_audit_20261209\mcsre_hypothesis_registry.json'
+)
 
 # Trusted provenance anchor tying the initial registration to the audited Git commit & sealed artifact
 SEALED_REGISTRATION_EVIDENCE: Mapping[str, str] = MappingProxyType({
@@ -191,15 +196,48 @@ _CANONICAL_HYPOTHESIS_SPECS: Mapping[str, Mapping[str, Any]] = _deep_freeze({
     },
 })
 
-# Independent trusted hash anchors (sealed at initial registration — recomputing a hash on modified criteria CANNOT match!)
+# Independent trusted full-identity anchors (P1-01-R2: binds source, source_verified, pub_time,
+# registered_at, oos_eligible, scope, criteria, and exact registration provenance evidence!)
 SEALED_HYPOTHESIS_ANCHORS: Mapping[str, Mapping[str, Any]] = _deep_freeze({
     hid: {
         'anchor_version': SEALED_REGISTRY_VERSION,
+        'title': spec['title'],
+        'statement': spec['statement'],
+        'source': 'EXTERNAL_UNVERIFIED_UNKNOWN_AUTHOR',
+        'source_verified': False,
+        'original_publication_time': None,
         'registered_at': DEFAULT_REGISTERED_AT_UTC,
+        'oos_eligible': parse_utc(spec['evaluation_window']['start_utc']) >= parse_utc(DEFAULT_REGISTERED_AT_UTC),
+        'evaluation_scope': (
+            'PROSPECTIVE_OOS_ELIGIBLE'
+            if parse_utc(spec['evaluation_window']['start_utc']) >= parse_utc(DEFAULT_REGISTERED_AT_UTC)
+            else 'RETROSPECTIVE_RESEARCH_ONLY_NEVER_OOS_SUCCESS'
+        ),
         'criteria_sha256': _canon_hash({
             'evaluation_window': spec['evaluation_window'],
             'confirmation_criteria': spec['confirmation_criteria'],
             'falsification_criteria': spec['falsification_criteria'],
+        }),
+        'registration_evidence_sha256': _canon_hash(SEALED_REGISTRATION_EVIDENCE),
+        'registration_identity_sha256': _canon_hash({
+            'hypothesis_id': hid,
+            'title': spec['title'],
+            'statement': spec['statement'],
+            'source': 'EXTERNAL_UNVERIFIED_UNKNOWN_AUTHOR',
+            'source_verified': False,
+            'original_publication_time': None,
+            'registered_at': DEFAULT_REGISTERED_AT_UTC,
+            'oos_eligible': parse_utc(spec['evaluation_window']['start_utc']) >= parse_utc(DEFAULT_REGISTERED_AT_UTC),
+            'evaluation_scope': (
+                'PROSPECTIVE_OOS_ELIGIBLE'
+                if parse_utc(spec['evaluation_window']['start_utc']) >= parse_utc(DEFAULT_REGISTERED_AT_UTC)
+                else 'RETROSPECTIVE_RESEARCH_ONLY_NEVER_OOS_SUCCESS'
+            ),
+            'evaluation_window': spec['evaluation_window'],
+            'confirmation_criteria': spec['confirmation_criteria'],
+            'falsification_criteria': spec['falsification_criteria'],
+            'registration_evidence': SEALED_REGISTRATION_EVIDENCE,
+            'evaluator_implemented': bool(spec['evaluator_implemented']),
         }),
         'evaluator_implemented': bool(spec['evaluator_implemented']),
     }
@@ -243,8 +281,9 @@ def verify_hypothesis_integrity(
     hyp: ExternalHypothesis,
     *,
     require_sealed_anchor: bool = True,
+    verify_sealed_disk_file_if_present: bool = True,
 ) -> dict[str, Any]:
-    """Re-verify immutability, canonical hash, registration evidence, and sealed trusted anchor."""
+    """Re-verify immutability, full registration identity, exact sealed evidence, and disk archive hash."""
     if hyp.status not in VALID_STATUSES:
         raise ValueError(f'INVALID_HYPOTHESIS_STATUS:{hyp.status}')
     if not isinstance(hyp.evaluation_window, MappingProxyType):
@@ -259,12 +298,26 @@ def verify_hypothesis_integrity(
     if reg_dt < min_dt:
         raise ValueError(f'RETROACTIVE_REGISTRATION_FORBIDDEN:{hyp.registered_at}<{MIN_REGISTRATION_UTC}')
 
-    # Verify trusted registration provenance evidence
+    # Exact verification of sealed registration provenance evidence (blocks arbitrary non-empty strings!)
     ev = hyp.registration_evidence
-    if not isinstance(ev, Mapping) or not ev.get('initial_registration_commit_sha') or not ev.get('sealed_registry_json_sha256'):
+    if not isinstance(ev, Mapping):
         raise ValueError(f'MISSING_TRUSTED_REGISTRATION_EVIDENCE:{hyp.hypothesis_id}')
     if ev.get('anchor_version') != SEALED_REGISTRY_VERSION or hyp.registry_version != SEALED_REGISTRY_VERSION:
         raise ValueError(f'CROSS_VERSION_REGISTRY_MISMATCH:{hyp.hypothesis_id}:{hyp.registry_version}')
+    for req_k, pinned_v in SEALED_REGISTRATION_EVIDENCE.items():
+        if ev.get(req_k) != pinned_v:
+            raise ValueError(f'SEALED_REGISTRATION_EVIDENCE_MISMATCH:{hyp.hypothesis_id}:{req_k}')
+    if set(ev.keys()) != set(SEALED_REGISTRATION_EVIDENCE.keys()):
+        raise ValueError(f'SEALED_REGISTRATION_EVIDENCE_EXTRA_KEYS:{hyp.hypothesis_id}')
+
+    # Verify actual sealed historical registry file on disk if present (never trusting blind strings!)
+    disk_file_checked = False
+    if verify_sealed_disk_file_if_present and SEALED_HISTORICAL_REGISTRY_PATH.is_file():
+        actual_disk_sha = sha256(SEALED_HISTORICAL_REGISTRY_PATH.read_bytes()).hexdigest()
+        if actual_disk_sha != SEALED_REGISTRATION_EVIDENCE['sealed_registry_json_sha256']:
+            raise ValueError(f'SEALED_DISK_REGISTRY_FILE_TAMPERED:{actual_disk_sha}')
+        disk_file_checked = True
+
     ev_reg_dt = parse_utc(str(ev.get('registered_at_utc', '')))
     if reg_dt < ev_reg_dt:
         raise ValueError(f'REGISTRATION_BACKDATED_BEFORE_SEALED_EVIDENCE:{hyp.hypothesis_id}')
@@ -284,23 +337,54 @@ def verify_hypothesis_integrity(
     if hyp.criteria_sha256 != expected_sha:
         raise ValueError(f'CRITERIA_INTEGRITY_HASH_MISMATCH:{hyp.hypothesis_id}')
 
+    # Compute full immutable registration identity hash (P1-01-R2 #1)
+    actual_identity_sha = _canon_hash({
+        'hypothesis_id': hyp.hypothesis_id,
+        'title': hyp.title,
+        'statement': hyp.statement,
+        'source': hyp.source,
+        'source_verified': hyp.source_verified,
+        'original_publication_time': hyp.original_publication_time,
+        'registered_at': hyp.registered_at,
+        'oos_eligible': hyp.oos_eligible,
+        'evaluation_scope': hyp.evaluation_scope,
+        'evaluation_window': hyp.evaluation_window,
+        'confirmation_criteria': hyp.confirmation_criteria,
+        'falsification_criteria': hyp.falsification_criteria,
+        'registration_evidence': hyp.registration_evidence,
+        'evaluator_implemented': hyp.evaluator_implemented,
+    })
+
     if require_sealed_anchor:
         if hyp.hypothesis_id not in SEALED_HYPOTHESIS_ANCHORS:
             raise ValueError(f'UNANCHORED_HYPOTHESIS_ID:{hyp.hypothesis_id}')
         anchor = SEALED_HYPOTHESIS_ANCHORS[hyp.hypothesis_id]
         if hyp.criteria_sha256 != anchor['criteria_sha256']:
             raise ValueError(f'SEALED_ANCHOR_CRITERIA_MISMATCH:{hyp.hypothesis_id}')
+        if hyp.source != anchor['source'] or hyp.source_verified != anchor['source_verified']:
+            raise ValueError(f'SEALED_ANCHOR_SOURCE_METADATA_MISMATCH:{hyp.hypothesis_id}')
+        if hyp.original_publication_time != anchor['original_publication_time']:
+            raise ValueError(f'SEALED_ANCHOR_PUBLICATION_TIME_MISMATCH:{hyp.hypothesis_id}')
         if parse_utc(hyp.registered_at) != parse_utc(anchor['registered_at']):
             raise ValueError(f'SEALED_ANCHOR_REGISTRATION_TIME_MISMATCH:{hyp.hypothesis_id}')
+        if hyp.oos_eligible != anchor['oos_eligible'] or hyp.evaluation_scope != anchor['evaluation_scope']:
+            raise ValueError(f'SEALED_ANCHOR_SCOPE_MISMATCH:{hyp.hypothesis_id}')
         if hyp.evaluator_implemented != anchor['evaluator_implemented']:
             raise ValueError(f'SEALED_ANCHOR_EVALUATOR_FLAG_MISMATCH:{hyp.hypothesis_id}')
+        if actual_identity_sha != anchor['registration_identity_sha256']:
+            raise ValueError(f'SEALED_ANCHOR_FULL_IDENTITY_MISMATCH:{hyp.hypothesis_id}')
+        # P1-01-R2 #3: Original immutable registration record MUST keep initial unregistered status/evidence clean
+        if hyp.status != 'PENDING' or len(hyp.evidence) != 0:
+            raise ValueError(f'ORIGINAL_REGISTRATION_MUTATED_WITH_EVALUATION_STATE:{hyp.hypothesis_id}')
 
     return dict(
         verified=True,
         hypothesis_id=hyp.hypothesis_id,
         registry_version=hyp.registry_version,
         criteria_sha256=hyp.criteria_sha256,
+        registration_identity_sha256=actual_identity_sha,
         sealed_anchor_matched=(hyp.hypothesis_id in SEALED_HYPOTHESIS_ANCHORS),
+        sealed_disk_file_verified=disk_file_checked,
     )
 
 
@@ -372,8 +456,24 @@ def evaluate_hypothesis(
     """
     integrity = verify_hypothesis_integrity(hyp, require_sealed_anchor=True)
     now_dt = parse_utc(as_of_utc)
+    reg_dt = parse_utc(hyp.registered_at)
     start_dt = parse_utc(hyp.evaluation_window['start_utc'])
     end_dt = parse_utc(hyp.evaluation_window['end_utc'])
+
+    # P1-01-R2 #4: NEVER produce formal evaluation conclusions prior to official registration time!
+    if now_dt < reg_dt:
+        return dict(
+            hypothesis_id=hyp.hypothesis_id,
+            as_of_utc=as_of_utc,
+            status='NOT_EVALUABLE',
+            reason='FORMAL_EVALUATION_BEFORE_REGISTRATION_FORBIDDEN',
+            evaluator_implemented=hyp.evaluator_implemented,
+            oos_eligible=hyp.oos_eligible,
+            evaluation_scope=hyp.evaluation_scope,
+            criteria_sha256=hyp.criteria_sha256,
+            integrity_rechecked=integrity['verified'],
+            evidence_observed=[],
+        )
 
     if now_dt < start_dt:
         return dict(
@@ -453,9 +553,20 @@ def evaluate_hypothesis(
 
         origins = sorted({o.data_origin for o in in_win})
         has_synthetic = 'SYNTHETIC_TEST_ONLY' in origins
+        distinct_days = len({o.observation_time[:10] for o in in_win})
+        window_days = max(1, (end_dt - start_dt).days + 1)
+        coverage_ratio = round(distinct_days / window_days, 4)
+        last_obs_dt = parse_utc(in_win[-1].observation_time)
+        tail_gap_days = (end_dt - last_obs_dt).total_seconds() / 86400.0
+        full_window_covered = (distinct_days >= 100 and tail_gap_days <= 7.0)
+
         ev_note = dict(
             series_id='GOLD_NOMINAL_USD',
             observations_in_window=len(in_win),
+            distinct_calendar_days=distinct_days,
+            window_days=window_days,
+            window_coverage_ratio=coverage_ratio,
+            full_window_covered=full_window_covered,
             max_peak_to_trough_drawdown_pct=round(max_dd, 4),
             data_origins=origins,
             counted_as_oos_success=False,  # Permanently False for H02!
@@ -464,8 +575,13 @@ def evaluate_hypothesis(
             raw_outcome = 'SUPPORTED'
             raw_reason = 'RETROSPECTIVE_DRAWDOWN_THRESHOLD_MET_NEVER_OOS_WIN'
         elif now_dt >= end_dt and max_dd > float(hyp.falsification_criteria['threshold']):
-            raw_outcome = 'REJECTED'
-            raw_reason = 'WINDOW_COMPLETED_WITHOUT_CRASH_THRESHOLD'
+            # P1-02-R2 #7: NEVER declare REJECTED at window end when large portions of window are missing!
+            if full_window_covered:
+                raw_outcome = 'REJECTED'
+                raw_reason = 'WINDOW_COMPLETED_WITH_FULL_COVERAGE_WITHOUT_CRASH_THRESHOLD'
+            else:
+                raw_outcome = 'INSUFFICIENT_EVIDENCE'
+                raw_reason = 'INCOMPLETE_WINDOW_COVERAGE_CANNOT_REJECT'
         else:
             raw_outcome = 'PENDING'
             raw_reason = 'WINDOW_IN_PROGRESS_CRITERIA_NOT_YET_RESOLVED'

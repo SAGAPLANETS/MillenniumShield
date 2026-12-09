@@ -19,14 +19,30 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import math
+from pathlib import Path
 import re
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from ..bus import schema as bus_schema
+from ..collectors import release_binding
 from . import MCSRE_SAFETY_GATES
 
-SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V2_R1'
+SCHEMA_VERSION = 'MCSRE_DATA_GOVERNANCE_V3_R2'
 _HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
+_HEX128_RE = re.compile(r'^[0-9a-f]{128}$')
+
+# R2 Fail-Closed Trust Anchors:
+# Intentionally EMPTY — research executors MUST NEVER self-generate keys or self-approve!
+TRUSTED_PIT_ARCHIVE_PUBKEYS: Mapping[str, str] = MappingProxyType({})
+TRUSTED_INDEPENDENT_AUDIT_PUBKEYS: Mapping[str, str] = MappingProxyType({})
+PIT_ARCHIVE_AUTHORITY_STATUS = 'FAIL_CLOSED_NO_EXTERNAL_PIT_ARCHIVE_AUTHORITY_INSTALLED'
+INDEPENDENT_AUDIT_INFRASTRUCTURE_STATUS = 'FAIL_CLOSED_NO_EXTERNAL_AUDITOR_PUBKEY_INSTALLED'
+
+VALID_REAL_DATA_ORIGINS = frozenset((
+    'REAL_OBSERVED_LOCAL_SEALED',
+    'REAL_IMPORTED_OFFLINE_ARCHIVE',
+))
 
 VALID_REPLAY_MODES = frozenset((
     'MARKET_INFORMATION_REPLAY',
@@ -86,6 +102,16 @@ def canonical_sha256(obj: Any) -> str:
 
 def is_hex64(value: Any) -> bool:
     return isinstance(value, str) and bool(_HEX64_RE.match(value))
+
+
+def is_hex128(value: Any) -> bool:
+    return isinstance(value, str) and bool(_HEX128_RE.match(value))
+
+
+def _require_finite_number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f'EPISTEMIC_UPGRADE_FORBIDDEN:NON_FINITE_NUMERIC:{label}')
+    return float(value)
 
 
 def parse_utc(ts: str) -> datetime:
@@ -349,35 +375,44 @@ class PITObservation:
         if ing_dt < pub_dt:
             raise ValueError('PIT_VIOLATION_INGESTED_BEFORE_PUBLICATION')
 
-        # P1-02 #4: Self-filled timestamps/vintage strings CANNOT self-certify VERIFIED_PIT_VINTAGE!
-        if self.quality_status == 'VERIFIED_PIT_VINTAGE':
-            if self.data_origin == 'SYNTHETIC_TEST_ONLY':
-                raise ValueError('SYNTHETIC_CANNOT_CLAIM_VERIFIED_PIT_VINTAGE')
-            if not is_hex64(self.provenance_receipt_sha256) or not (
-                isinstance(self.release_archive_ref, str) and bool(self.release_archive_ref.strip())
-            ):
-                raise ValueError('VERIFIED_PIT_REQUIRES_PROVENANCE_RECEIPT_AND_ARCHIVE_REF')
+        # P1-02-R2: Self-filled 64-hex strings or non-existent archive refs NEVER confer verified status!
+        if self.quality_status == 'VERIFIED_PIT_VINTAGE' and self.data_origin == 'SYNTHETIC_TEST_ONLY':
+            raise ValueError('SYNTHETIC_CANNOT_CLAIM_VERIFIED_PIT_VINTAGE')
         if self.provenance_receipt_sha256 is not None and not is_hex64(self.provenance_receipt_sha256):
             raise ValueError('INVALID_PROVENANCE_RECEIPT_SHA256')
 
     @property
     def has_verified_historical_provenance(self) -> bool:
-        return bool(
-            self.data_origin != 'SYNTHETIC_TEST_ONLY'
-            and is_hex64(self.provenance_receipt_sha256)
-            and isinstance(self.release_archive_ref, str)
-            and bool(self.release_archive_ref.strip())
-        )
+        """Always False on raw unverified observation objects; provenance is granted ONLY by verified store importers."""
+        return False
+
+
+def _obs_provenance_binding_payload(obs: PITObservation, archive_sha256: str) -> bytes:
+    return json.dumps({
+        'schema': 'MCSRE_SIGNED_PIT_OBSERVATION_V1',
+        'archive_sha256': archive_sha256,
+        'source_id': obs.source_id,
+        'series_id': obs.series_id,
+        'unit': obs.unit,
+        'observation_time': obs.observation_time,
+        'publication_time': obs.publication_time,
+        'available_at': obs.available_at,
+        'vintage': obs.vintage,
+        'value': obs.value,
+    }, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8')
 
 
 class PITStore:
-    """Strictly isolated REAL-DATA Point-in-Time vintage store (R1 P1-02 hardened).
+    """Strictly isolated REAL-DATA Point-in-Time vintage store (R2 P1-02-R2 hardened).
 
     - Hard-rejects `SYNTHETIC_TEST_ONLY` records (use `SyntheticPITStore` for synthetic tests).
-    - Separates `MARKET_INFORMATION_REPLAY` (requires verified historical provenance) from
-      `SYSTEM_RECEIPT_REPLAY` (strictly requires `ingested_at <= cutoff`, blocking fake backfill).
-    - Enforces canonical UTC timestamps, per-series unit consistency, idempotent deduplication,
-      conflict detection/quarantine, and default exclusion of unverified/degraded records.
+    - Provenance is NEVER trusted from caller-filled `provenance_receipt_sha256`, `release_archive_ref`,
+      `data_origin`, `quality_status`, or `ingested_at` strings alone!
+    - Real `SYSTEM_RECEIPT_REPLAY` provenance requires `add_verified_from_local_bus(...)` verifying
+      actual read-only Bus V5 SQLite `raw_payloads` (id, sha256, system_received_at).
+    - Real `MARKET_INFORMATION_REPLAY` provenance requires `add_verified_from_signed_archive(...)`
+      verifying an existing file on disk + its content SHA-256 + Ed25519 signature against
+      `TRUSTED_PIT_ARCHIVE_PUBKEYS` (currently empty -> strictly FAIL-CLOSED!).
     """
 
     namespace: str = 'REAL_DATA_STORE'
@@ -390,6 +425,7 @@ class PITStore:
         self._series_units: dict[str, str] = {}
         self._seen_keys: dict[tuple[str, str, str], PITObservation] = {}
         self._conflicted_obs_keys: set[tuple[str, str]] = set()
+        self._verified_provenance: dict[tuple[str, str, str], Mapping[str, Any]] = {}
         self.duplicate_ignored_count: int = 0
         self.conflict_quarantined_count: int = 0
 
@@ -398,8 +434,8 @@ class PITStore:
             raise ValueError('SYNTHETIC_DATA_FORBIDDEN_IN_REAL_PIT_STORE')
 
     def add(self, obs: PITObservation) -> None:
+        """Ingest an observation WITHOUT granting certified provenance (fails closed under require_verified_pit=True)."""
         self._check_namespace_origin(obs)
-        # Unit consistency check per series_id
         prev_unit = self._series_units.get(obs.series_id)
         if prev_unit is None:
             self._series_units[obs.series_id] = obs.unit
@@ -424,7 +460,6 @@ class PITStore:
             self.conflict_quarantined_count += 1
             return
 
-        # Also check conflicting values at identical (series_id, observation_time, available_at) across vintages
         for prev in self._records:
             if (
                 prev.series_id == obs.series_id
@@ -443,6 +478,89 @@ class PITStore:
         self._seen_keys[key] = obs
         self._records.append(obs)
 
+    def add_verified_from_local_bus(
+        self,
+        obs: PITObservation,
+        *,
+        bus_db_path: Path | str,
+        raw_id: int,
+        raw_sha256: str,
+        causal_qualified: bool = False,
+    ) -> None:
+        """Verify receipt directly against read-only local Bus V5 `raw_payloads` before granting SYSTEM_RECEIPT provenance."""
+        self._check_namespace_origin(obs)
+        dbp = Path(bus_db_path)
+        if not dbp.is_file():
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:DB_NOT_FOUND:{dbp}')
+        if not is_hex64(raw_sha256):
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:INVALID_RAW_SHA256')
+        with bus_schema.Bus(dbp).read() as rd:
+            rows = rd.execute(
+                'SELECT id, sha256, system_received_at FROM raw_payloads WHERE id=?',
+                (int(raw_id),),
+            )
+        if not rows:
+            raise ValueError(f'BUS_RECEIPT_PROVENANCE_FAILED:RAW_ID_NOT_FOUND:{raw_id}')
+        r_row = rows[0]
+        if r_row['sha256'] != raw_sha256:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:RAW_SHA256_MISMATCH')
+        if iso_utc(parse_utc(r_row['system_received_at'])) != obs.ingested_at:
+            raise ValueError('BUS_RECEIPT_PROVENANCE_FAILED:INGESTED_AT_MISMATCH')
+        self.add(obs)
+        key = (obs.series_id, obs.observation_time, obs.vintage)
+        self._verified_provenance[key] = MappingProxyType({
+            'kind': 'VERIFIED_LOCAL_BUS_RECEIPT',
+            'bus_db_path': str(dbp.resolve()),
+            'raw_id': int(raw_id),
+            'raw_sha256': raw_sha256,
+            'causal_qualified': bool(causal_qualified),
+        })
+
+    def add_verified_from_signed_archive(
+        self,
+        obs: PITObservation,
+        *,
+        archive_path: Path | str,
+        expected_archive_sha256: str,
+        signer_key_id: str,
+        signature_hex: str,
+    ) -> None:
+        """Verify an actual on-disk historical archive + Ed25519 signature (FAIL-CLOSED when no trusted pubkey installed)."""
+        self._check_namespace_origin(obs)
+        ap = Path(archive_path)
+        if not ap.is_file():
+            raise ValueError(f'PIT_ARCHIVE_PROVENANCE_FAILED:ARCHIVE_FILE_NOT_FOUND:{ap}')
+        actual_sha = sha256(ap.read_bytes()).hexdigest()
+        if not is_hex64(expected_archive_sha256) or actual_sha != expected_archive_sha256:
+            raise ValueError('PIT_ARCHIVE_PROVENANCE_FAILED:ARCHIVE_CONTENT_SHA256_MISMATCH')
+        if signer_key_id not in TRUSTED_PIT_ARCHIVE_PUBKEYS:
+            raise ValueError(f'PIT_ARCHIVE_PROVENANCE_FAILED:SIGNER_NOT_TRUSTED_FAIL_CLOSED:{signer_key_id}')
+        if not is_hex128(signature_hex):
+            raise ValueError('PIT_ARCHIVE_PROVENANCE_FAILED:INVALID_ED25519_SIGNATURE_HEX')
+        pub = bytes.fromhex(TRUSTED_PIT_ARCHIVE_PUBKEYS[signer_key_id])
+        msg = _obs_provenance_binding_payload(obs, actual_sha)
+        if not release_binding.ed25519_verify(pub, msg, bytes.fromhex(signature_hex)):
+            raise ValueError('PIT_ARCHIVE_PROVENANCE_FAILED:ED25519_SIGNATURE_INVALID')
+        self.add(obs)
+        key = (obs.series_id, obs.observation_time, obs.vintage)
+        self._verified_provenance[key] = MappingProxyType({
+            'kind': 'SIGNED_HISTORICAL_ARCHIVE',
+            'archive_path': str(ap.resolve()),
+            'archive_sha256': actual_sha,
+            'signer_key_id': signer_key_id,
+        })
+
+    def is_observation_provenance_verified(self, obs: PITObservation, *, replay_mode: str) -> bool:
+        key = (obs.series_id, obs.observation_time, obs.vintage)
+        prov = self._verified_provenance.get(key)
+        if prov is None:
+            return False
+        if replay_mode == 'MARKET_INFORMATION_REPLAY':
+            return prov.get('kind') == 'SIGNED_HISTORICAL_ARCHIVE'
+        if replay_mode == 'SYSTEM_RECEIPT_REPLAY':
+            return prov.get('kind') in ('VERIFIED_LOCAL_BUS_RECEIPT', 'SIGNED_HISTORICAL_ARCHIVE')
+        return False
+
     def add_many(self, items: list[PITObservation]) -> None:
         for item in items:
             self.add(item)
@@ -457,7 +575,7 @@ class PITStore:
         exclude_unverified_and_degraded: bool = True,
         allow_synthetic: bool = False,
     ) -> dict[str, Any]:
-        """Return PIT-visible observations plus full exclusion/coverage audit."""
+        """Return PIT-visible observations plus full exclusion/coverage audit (R2 fail-closed provenance)."""
         if replay_mode not in VALID_REPLAY_MODES:
             raise ValueError(f'INVALID_REPLAY_MODE:{replay_mode}')
         cutoff = parse_utc(as_of_utc)
@@ -465,6 +583,7 @@ class PITStore:
         excluded = {
             'future_publication_or_available': 0,
             'post_cutoff_system_receipt': 0,
+            'unverified_system_receipt': 0,
             'unverified_market_provenance': 0,
             'degraded_or_unverified_quality': 0,
             'conflicted_quarantined': 0,
@@ -495,8 +614,11 @@ class PITStore:
                 if ing_dt > cutoff:
                     excluded['post_cutoff_system_receipt'] += 1
                     continue
+                if require_verified_pit and not self.is_observation_provenance_verified(rec, replay_mode=replay_mode):
+                    excluded['unverified_system_receipt'] += 1
+                    continue
             elif replay_mode == 'MARKET_INFORMATION_REPLAY':
-                if require_verified_pit and not rec.has_verified_historical_provenance:
+                if require_verified_pit and not self.is_observation_provenance_verified(rec, replay_mode=replay_mode):
                     excluded['unverified_market_provenance'] += 1
                     continue
 
@@ -505,7 +627,7 @@ class PITStore:
                     if not (allow_synthetic and rec.quality_status == 'SYNTHETIC_TEST_FIXTURE'):
                         excluded['degraded_or_unverified_quality'] += 1
                         continue
-                if require_verified_pit and rec.quality_status == 'PROVISIONAL_UNREVISED' and not rec.has_verified_historical_provenance:
+                if require_verified_pit and rec.quality_status == 'PROVISIONAL_UNREVISED' and not self.is_observation_provenance_verified(rec, replay_mode=replay_mode):
                     excluded['degraded_or_unverified_quality'] += 1
                     continue
 
@@ -668,90 +790,142 @@ VALID_CAUSAL_IDENTIFICATION_DESIGNS = frozenset((
 ))
 
 
-TRUSTED_INDEPENDENT_AUDITORS = frozenset((
-    'CHAT_INDEPENDENT_AUDITOR',
-))
-
-
-def compute_evidence_receipt_hashes(
+def compute_evidence_bundle_hashes(
     *,
-    receipt_id: str,
+    claim_id: str,
     experiment_run_id: str,
     dataset_sha256: str,
+    model_id: str,
+    model_version: str,
+    forecast_horizon: str,
+    applicable_scope: str,
     oos_report: Mapping[str, Any],
-    issued_at_utc: str,
-    expires_at_utc: str,
-    independent_audit_status: str,
-    independent_auditor_id: str,
+    causal_identification_evidence: Mapping[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Compute canonical `(oos_report_sha256, receipt_sha256)` for verifiable research receipts."""
+    """Compute canonical `(oos_report_sha256, bundle_sha256)` for researcher-produced evidence."""
     oos_sha = canonical_sha256(oos_report)
-    receipt_sha = canonical_sha256({
-        'receipt_id': receipt_id,
+    bundle_sha = canonical_sha256({
+        'claim_id': claim_id,
         'experiment_run_id': experiment_run_id,
         'dataset_sha256': dataset_sha256,
+        'model_id': model_id,
+        'model_version': model_version,
+        'forecast_horizon': forecast_horizon,
+        'applicable_scope': applicable_scope,
         'oos_report_sha256': oos_sha,
-        'issued_at_utc': iso_utc(parse_utc(issued_at_utc)),
-        'expires_at_utc': iso_utc(parse_utc(expires_at_utc)),
-        'independent_audit_status': independent_audit_status,
-        'independent_auditor_id': independent_auditor_id,
+        'causal_identification_evidence_sha256': (
+            canonical_sha256(causal_identification_evidence)
+            if causal_identification_evidence is not None
+            else None
+        ),
     })
-    return oos_sha, receipt_sha
+    return oos_sha, bundle_sha
+
+
+def approval_signing_payload(approval: 'IndependentAuditApproval') -> bytes:
+    """Canonical bytes signed by an external independent auditor's Ed25519 key (separate from research evidence)."""
+    return json.dumps({
+        'schema': 'MCSRE_INDEPENDENT_AUDIT_APPROVAL_V1',
+        'approval_id': approval.approval_id,
+        'auditor_key_id': approval.auditor_key_id,
+        'bound_claim_id': approval.bound_claim_id,
+        'bound_experiment_run_id': approval.bound_experiment_run_id,
+        'bound_dataset_sha256': approval.bound_dataset_sha256,
+        'bound_model_id': approval.bound_model_id,
+        'bound_model_version': approval.bound_model_version,
+        'bound_horizon': approval.bound_horizon,
+        'bound_scope': approval.bound_scope,
+        'approved_bundle_sha256': approval.approved_bundle_sha256,
+        'issued_at_utc': approval.issued_at_utc,
+        'expires_at_utc': approval.expires_at_utc,
+        'approval_status': approval.approval_status,
+    }, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8')
 
 
 @dataclass(frozen=True)
-class ResearchEvidenceReceipt:
-    """Verifiable, hash-bound research receipt required by P1-03 for CAUSAL_INFERENCE / PREDICTIVE_CAPABILITY."""
-    receipt_id: str
+class ResearchEvidenceBundle:
+    """Researcher-produced evidence payload (SEPARATE from independent audit authorization — P1-03-R2 #2)."""
+    claim_id: str
     experiment_run_id: str
     dataset_sha256: str
+    model_id: str
+    model_version: str
+    forecast_horizon: str
+    applicable_scope: str
     oos_report: Mapping[str, Any]
     oos_report_sha256: str
-    issued_at_utc: str
-    expires_at_utc: str
-    independent_audit_status: str
-    independent_auditor_id: str
-    receipt_sha256: str
+    bundle_sha256: str
+    causal_identification_evidence: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'oos_report', _freeze_val(self.oos_report))
-        if not self.receipt_id or not self.experiment_run_id:
-            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_AND_RUN_ID_REQUIRED')
+        if self.causal_identification_evidence is not None:
+            object.__setattr__(self, 'causal_identification_evidence', _freeze_val(self.causal_identification_evidence))
+        for fname in ('claim_id', 'experiment_run_id', 'model_id', 'model_version', 'forecast_horizon', 'applicable_scope'):
+            v = getattr(self, fname)
+            if not isinstance(v, str) or not v.strip():
+                raise ValueError(f'EPISTEMIC_UPGRADE_FORBIDDEN:MISSING_BUNDLE_FIELD:{fname}')
         if not is_hex64(self.dataset_sha256):
             raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_DATASET_SHA256')
+        exp_oos_sha, exp_bundle_sha = compute_evidence_bundle_hashes(
+            claim_id=self.claim_id,
+            experiment_run_id=self.experiment_run_id,
+            dataset_sha256=self.dataset_sha256,
+            model_id=self.model_id,
+            model_version=self.model_version,
+            forecast_horizon=self.forecast_horizon,
+            applicable_scope=self.applicable_scope,
+            oos_report=self.oos_report,
+            causal_identification_evidence=self.causal_identification_evidence,
+        )
+        if self.oos_report_sha256 != exp_oos_sha:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:OOS_REPORT_SHA256_MISMATCH')
+        if self.bundle_sha256 != exp_bundle_sha:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:BUNDLE_SHA256_MISMATCH')
+
+
+@dataclass(frozen=True)
+class IndependentAuditApproval:
+    """External independent auditor Ed25519 sign-off bound strictly to one claim/dataset/model/horizon/scope."""
+    approval_id: str
+    auditor_key_id: str
+    bound_claim_id: str
+    bound_experiment_run_id: str
+    bound_dataset_sha256: str
+    bound_model_id: str
+    bound_model_version: str
+    bound_horizon: str
+    bound_scope: str
+    approved_bundle_sha256: str
+    issued_at_utc: str
+    expires_at_utc: str
+    approval_status: str
+    signature_hex: str
+
+    def __post_init__(self) -> None:
+        if not self.approval_id or not self.auditor_key_id:
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:APPROVAL_METADATA_REQUIRED')
+        if not is_hex64(self.bound_dataset_sha256) or not is_hex64(self.approved_bundle_sha256):
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_APPROVAL_HASH')
         iss = parse_utc(self.issued_at_utc)
         exp = parse_utc(self.expires_at_utc)
         if exp <= iss:
-            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_RECEIPT_VALIDITY_WINDOW')
+            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_APPROVAL_WINDOW')
         object.__setattr__(self, 'issued_at_utc', iso_utc(iss))
         object.__setattr__(self, 'expires_at_utc', iso_utc(exp))
-
-        expected_oos_sha, expected_receipt_sha = compute_evidence_receipt_hashes(
-            receipt_id=self.receipt_id,
-            experiment_run_id=self.experiment_run_id,
-            dataset_sha256=self.dataset_sha256,
-            oos_report=self.oos_report,
-            issued_at_utc=self.issued_at_utc,
-            expires_at_utc=self.expires_at_utc,
-            independent_audit_status=self.independent_audit_status,
-            independent_auditor_id=self.independent_auditor_id,
-        )
-        if self.oos_report_sha256 != expected_oos_sha:
-            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:OOS_REPORT_SHA256_MISMATCH')
-        if self.receipt_sha256 != expected_receipt_sha:
-            raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_SHA256_MISMATCH')
 
 
 @dataclass(frozen=True)
 class EpistemicClaim:
-    """Typed scientific claim enforcing P1-03 evidence-backed boundaries (ZERO caller boolean trust!)."""
+    """Typed scientific claim enforcing P1-03-R2 fail-closed cryptographic audit boundaries."""
     claim_id: str
     statement: str
     epistemic_level: str
     data_origin: str
     supporting_source_ids: tuple[str, ...] = ()
     identification_design: str | None = None
-    evidence_receipt: ResearchEvidenceReceipt | None = None
+    evidence_bundle: ResearchEvidenceBundle | None = None
+    audit_approval: IndependentAuditApproval | None = None
     as_of_utc: str | None = None
     notes: str = ''
 
@@ -761,64 +935,109 @@ class EpistemicClaim:
         if self.data_origin not in VALID_DATA_ORIGINS and self.data_origin != 'LITERATURE_AND_THEORY_ONLY':
             raise ValueError(f'INVALID_CLAIM_DATA_ORIGIN:{self.data_origin}')
 
-        # Validate supporting_source_ids against registered DATA_SOURCE_CATALOG (blocks empty/forged sources!)
         for sid in self.supporting_source_ids:
             if sid not in DATA_SOURCE_CATALOG:
                 raise ValueError(f'EPISTEMIC_UPGRADE_FORBIDDEN:FORGED_OR_UNREGISTERED_SOURCE:{sid}')
         if self.epistemic_level != 'THEORY' and len(self.supporting_source_ids) == 0:
             raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:SUPPORTING_SOURCES_REQUIRED')
 
-        if self.epistemic_level == 'OBSERVED_FACT' and self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
+        if self.epistemic_level == 'OBSERVED_FACT' and self.data_origin not in VALID_REAL_DATA_ORIGINS:
             raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:SYNTHETIC_OR_THEORY_CANNOT_BE_OBSERVED_FACT')
 
         if self.epistemic_level in ('CAUSAL_INFERENCE', 'PREDICTIVE_CAPABILITY'):
-            if self.data_origin in ('SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
+            if self.data_origin not in VALID_REAL_DATA_ORIGINS:
                 raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:REAL_DATA_REQUIRED')
-            if not isinstance(self.evidence_receipt, ResearchEvidenceReceipt):
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:VERIFIABLE_EVIDENCE_RECEIPT_REQUIRED')
-            if not self.as_of_utc:
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:AS_OF_UTC_REQUIRED_FOR_RECEIPT_EXPIRY_CHECK')
-            now_dt = parse_utc(self.as_of_utc)
-            iss_dt = parse_utc(self.evidence_receipt.issued_at_utc)
-            exp_dt = parse_utc(self.evidence_receipt.expires_at_utc)
-            if now_dt < iss_dt or now_dt > exp_dt:
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:EVIDENCE_RECEIPT_EXPIRED_OR_NOT_YET_VALID')
-
-            # Re-verify receipt hash integrity on admission
-            oos_sha, rec_sha = compute_evidence_receipt_hashes(
-                receipt_id=self.evidence_receipt.receipt_id,
-                experiment_run_id=self.evidence_receipt.experiment_run_id,
-                dataset_sha256=self.evidence_receipt.dataset_sha256,
-                oos_report=self.evidence_receipt.oos_report,
-                issued_at_utc=self.evidence_receipt.issued_at_utc,
-                expires_at_utc=self.evidence_receipt.expires_at_utc,
-                independent_audit_status=self.evidence_receipt.independent_audit_status,
-                independent_auditor_id=self.evidence_receipt.independent_auditor_id,
-            )
-            if oos_sha != self.evidence_receipt.oos_report_sha256 or rec_sha != self.evidence_receipt.receipt_sha256:
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:EVIDENCE_RECEIPT_HASH_TAMPERED')
-            if self.evidence_receipt.independent_audit_status != 'APPROVED_BY_INDEPENDENT_AUDIT':
+            if not isinstance(self.evidence_bundle, ResearchEvidenceBundle):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RESEARCH_EVIDENCE_BUNDLE_REQUIRED')
+            if not isinstance(self.audit_approval, IndependentAuditApproval):
                 raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INDEPENDENT_AUDIT_APPROVAL_REQUIRED')
-            if self.evidence_receipt.independent_auditor_id not in TRUSTED_INDEPENDENT_AUDITORS:
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:UNTRUSTED_INDEPENDENT_AUDITOR')
+            if not self.as_of_utc:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:AS_OF_UTC_REQUIRED')
 
-            rep = self.evidence_receipt.oos_report
-            if rep.get('data_origin') in (None, 'SYNTHETIC_TEST_ONLY', 'LITERATURE_AND_THEORY_ONLY'):
-                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_REPORT_IS_SYNTHETIC_OR_MISSING_ORIGIN')
+            bundle = self.evidence_bundle
+            appr = self.audit_approval
+
+            # 1. Re-verify bundle hash integrity
+            exp_oos_sha, exp_bundle_sha = compute_evidence_bundle_hashes(
+                claim_id=bundle.claim_id,
+                experiment_run_id=bundle.experiment_run_id,
+                dataset_sha256=bundle.dataset_sha256,
+                model_id=bundle.model_id,
+                model_version=bundle.model_version,
+                forecast_horizon=bundle.forecast_horizon,
+                applicable_scope=bundle.applicable_scope,
+                oos_report=bundle.oos_report,
+                causal_identification_evidence=bundle.causal_identification_evidence,
+            )
+            if exp_oos_sha != bundle.oos_report_sha256 or exp_bundle_sha != bundle.bundle_sha256:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:BUNDLE_HASH_TAMPERED')
+
+            # 2. Strict scope binding (P1-03-R2 #8: blocks cross-claim & cross-experiment reuse!)
+            if (
+                bundle.claim_id != self.claim_id
+                or appr.bound_claim_id != self.claim_id
+                or appr.bound_experiment_run_id != bundle.experiment_run_id
+                or appr.bound_dataset_sha256 != bundle.dataset_sha256
+                or appr.bound_model_id != bundle.model_id
+                or appr.bound_model_version != bundle.model_version
+                or appr.bound_horizon != bundle.forecast_horizon
+                or appr.bound_scope != bundle.applicable_scope
+                or appr.approved_bundle_sha256 != bundle.bundle_sha256
+            ):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:APPROVAL_SCOPE_OR_EXPERIMENT_BINDING_MISMATCH')
+
+            # 3. Strict OOS report payload validation (P1-03-R2 #7 & #9: strict enum + finite numbers + causal evidence)
+            rep = bundle.oos_report
+            if rep.get('data_origin') not in VALID_REAL_DATA_ORIGINS:
+                raise ValueError(f"EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_REPORT_DATA_ORIGIN:{rep.get('data_origin')}")
+            if rep.get('experiment_run_id') != bundle.experiment_run_id:
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:REPORT_EXPERIMENT_RUN_ID_MISMATCH')
 
             if self.epistemic_level == 'CAUSAL_INFERENCE':
                 if self.identification_design not in VALID_CAUSAL_IDENTIFICATION_DESIGNS:
-                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_INFERENCE_REQUIRES_VALID_IDENTIFICATION_DESIGN')
-                if rep.get('identification_design') != self.identification_design:
-                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:RECEIPT_IDENTIFICATION_DESIGN_MISMATCH')
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_CAUSAL_IDENTIFICATION_DESIGN')
+                cev = bundle.causal_identification_evidence
+                if not isinstance(cev, Mapping) or cev.get('identification_design') != self.identification_design:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_IDENTIFICATION_EVIDENCE_REQUIRED')
+                if not cev.get('estimator') or cev.get('placebo_or_first_stage_passed') is not True:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:CAUSAL_DIAGNOSTIC_EVIDENCE_MISSING_OR_FAILED')
+                _require_finite_number(cev.get('effect_estimate'), 'effect_estimate')
+                ci_lo = _require_finite_number(cev.get('ci_low'), 'ci_low')
+                ci_hi = _require_finite_number(cev.get('ci_high'), 'ci_high')
+                if ci_hi <= ci_lo:
+                    raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_CAUSAL_CONFIDENCE_INTERVAL')
             elif self.epistemic_level == 'PREDICTIVE_CAPABILITY':
-                if int(rep.get('oos_count', 0)) < 30:
+                oos_n = _require_finite_number(rep.get('oos_count'), 'oos_count')
+                if oos_n < 30:
                     raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INSUFFICIENT_OOS_COUNT_IN_RECEIPT')
-                if float(rep.get('mse_skill_vs_m0', 0.0)) <= 0.0:
+                mse_skill = _require_finite_number(rep.get('mse_skill_vs_m0'), 'mse_skill_vs_m0')
+                if mse_skill <= 0.0:
                     raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:NO_POSITIVE_OOS_SKILL_IN_RECEIPT')
+                if 'brier_skill_vs_m0' in rep:
+                    _require_finite_number(rep.get('brier_skill_vs_m0'), 'brier_skill_vs_m0')
                 mtc = rep.get('multiple_testing') or {}
                 if not (isinstance(mtc, Mapping) and mtc.get('bh_fdr_pass') is True):
                     raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:MULTIPLE_TESTING_NOT_PASSED_IN_RECEIPT')
+
+            # 4. Approval validity window & status
+            now_dt = parse_utc(self.as_of_utc)
+            if now_dt < parse_utc(appr.issued_at_utc) or now_dt > parse_utc(appr.expires_at_utc):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:APPROVAL_EXPIRED_OR_NOT_YET_VALID')
+            if appr.approval_status != 'APPROVED_BY_INDEPENDENT_AUDIT':
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:APPROVAL_STATUS_NOT_APPROVED')
+
+            # 5. Cryptographic Ed25519 signature check against independent trusted pubkeys (FAIL-CLOSED when empty!)
+            if not TRUSTED_INDEPENDENT_AUDIT_PUBKEYS:
+                raise ValueError(
+                    f'EPISTEMIC_UPGRADE_FORBIDDEN:{INDEPENDENT_AUDIT_INFRASTRUCTURE_STATUS}'
+                )
+            if appr.auditor_key_id not in TRUSTED_INDEPENDENT_AUDIT_PUBKEYS:
+                raise ValueError(f'EPISTEMIC_UPGRADE_FORBIDDEN:UNTRUSTED_AUDITOR_KEY_ID:{appr.auditor_key_id}')
+            if not is_hex128(appr.signature_hex):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_ED25519_SIGNATURE_HEX')
+            pub = bytes.fromhex(TRUSTED_INDEPENDENT_AUDIT_PUBKEYS[appr.auditor_key_id])
+            if not release_binding.ed25519_verify(pub, approval_signing_payload(appr), bytes.fromhex(appr.signature_hex)):
+                raise ValueError('EPISTEMIC_UPGRADE_FORBIDDEN:INVALID_INDEPENDENT_AUDIT_ED25519_SIGNATURE')
 
 
 # --- Supplemental Directive #8: Anti-Two-Sided-Filter / Causal One-Sided Filtering Guard ---
@@ -953,6 +1172,10 @@ def export_source_catalog_report() -> dict[str, Any]:
         source_count=len(DATA_SOURCE_CATALOG),
         sources={k: asdict(v) for k, v in DATA_SOURCE_CATALOG.items()},
         epistemic_levels=list(EPISTEMIC_LEVELS),
+        pit_archive_authority_status=PIT_ARCHIVE_AUTHORITY_STATUS,
+        independent_audit_infrastructure_status=INDEPENDENT_AUDIT_INFRASTRUCTURE_STATUS,
+        trusted_pit_archive_pubkeys_count=len(TRUSTED_PIT_ARCHIVE_PUBKEYS),
+        trusted_independent_audit_pubkeys_count=len(TRUSTED_INDEPENDENT_AUDIT_PUBKEYS),
         forbidden_two_sided_filters=sorted(FORBIDDEN_TWO_SIDED_FILTERS),
         approved_causal_filters=sorted(APPROVED_CAUSAL_ONE_SIDED_FILTERS),
         **MCSRE_SAFETY_GATES,

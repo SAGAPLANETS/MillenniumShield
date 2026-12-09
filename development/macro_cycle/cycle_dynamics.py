@@ -23,7 +23,7 @@ from .data_governance import (
     assert_causal_filter_method,
     causal_one_sided_detrend,
 )
-from .experiments import chow_structural_break_test, _pearson
+from .experiments import RealDatasetProvenance, chow_structural_break_test, _pearson
 
 
 # ---------------------------------------------------------------------------
@@ -239,17 +239,16 @@ def analyze_multi_cycle_nesting(
     filter_method: str = 'ONE_SIDED_TRAILING_MA',
     window: int = 6,
     data_origin: str = 'SYNTHETIC_TEST_ONLY',
+    real_provenance: RealDatasetProvenance | None = None,
 ) -> dict[str, Any]:
-    """Causal cycle nesting / cross-asset synchronization audit (R1 P2-3 & P2-4 hardened).
-
-    - Strictly separates `SAME_SCALE_CROSS_ASSET_SYNCHRONIZATION` (all series share one scale tier,
-      e.g. BTC 1D & ETH 1D) from `TRUE_MULTISCALE_CYCLE_RESONANCE` (>= 2 distinct timescale tiers).
-    - Binds explicit timescale tier, time index bounds, effective independent samples, and uncertainty.
-    - Enforces strictly one-sided causal detrending (zero two-sided HP / centered MA leakage).
-    """
+    """Causal cycle nesting / cross-asset synchronization audit (R2 P1-04-R2 #10 bypass-hardened)."""
     assert_causal_filter_method(filter_method)
     if data_origin not in VALID_DATA_ORIGINS:
         raise ValueError(f'INVALID_DATA_ORIGIN:{data_origin}')
+    if data_origin != 'SYNTHETIC_TEST_ONLY':
+        if real_provenance is None:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:REAL_PROVENANCE_REQUIRED_FOR_CYCLE_NESTING')
+        real_provenance.verify_against(cycle_series)
 
     tiers = dict(scale_tiers or {})
     t_maps = dict(time_indices or {})
@@ -377,13 +376,15 @@ def analyze_cross_asset_contagion(
     target_name: str,
     max_lag: int = 3,
     data_origin: str = 'SYNTHETIC_TEST_ONLY',
+    real_provenance: RealDatasetProvenance | None = None,
 ) -> dict[str, Any]:
-    """Causal lead-lag cross-asset contagion & tail-stress correlation amplification audit.
-
-    Strictly reports STATISTICAL_CORRELATION (never claims causal proof without identification design).
-    """
+    """Causal lead-lag cross-asset contagion & tail-stress correlation amplification audit (R2 bypass-hardened)."""
     if data_origin not in VALID_DATA_ORIGINS:
         raise ValueError(f'INVALID_DATA_ORIGIN:{data_origin}')
+    if data_origin != 'SYNTHETIC_TEST_ONLY':
+        if real_provenance is None:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:REAL_PROVENANCE_REQUIRED_FOR_CONTAGION')
+        real_provenance.verify_against({'source_stress': source_stress, 'target_returns': target_returns})
     n = min(len(source_stress), len(target_returns))
     if n < max_lag + 8:
         return dict(
@@ -470,18 +471,15 @@ def evaluate_crisis_early_warning(
     causal_quantile: float = 0.80,
     min_warmup: int = 12,
     data_origin: str = 'SYNTHETIC_TEST_ONLY',
+    real_provenance: RealDatasetProvenance | None = None,
 ) -> dict[str, Any]:
-    """Retrospective crisis early-warning evaluation using strictly causal expanding thresholds.
-
-    Computes:
-    - Lead time (min / median / max periods before crisis onset within `lead_window`)
-    - True Positive Rate (Recall) & Miss Rate (FNR = 1 - Recall)
-    - False Alarm Rate (FPR) on non-pre-crisis tranquil periods
-    - Kaminsky-Lizondo-Reinhart Noise-to-Signal Ratio (NSR = FPR / TPR)
-    - Expanding OOS Brier improvement vs M0 causal base-rate baseline & OOS AUROC
-    """
+    """Retrospective crisis early-warning evaluation (R2 P1-04-R2 #10 bypass-hardened)."""
     if data_origin not in VALID_DATA_ORIGINS:
         raise ValueError(f'INVALID_DATA_ORIGIN:{data_origin}')
+    if data_origin != 'SYNTHETIC_TEST_ONLY':
+        if real_provenance is None:
+            raise ValueError('UNVERIFIED_REAL_DATA_PROVENANCE:REAL_PROVENANCE_REQUIRED_FOR_CRISIS_EARLY_WARNING')
+        real_provenance.verify_against({'indicator_values': indicator_values, 'crisis_onset_flags': crisis_onset_flags})
     n = len(indicator_values)
     if n != len(crisis_onset_flags):
         raise ValueError('INDICATOR_AND_CRISIS_LENGTH_MISMATCH')
