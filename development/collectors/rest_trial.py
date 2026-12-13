@@ -195,8 +195,6 @@ def worker(sequence):
             require(not (RUN/'stop.requested').is_file(), 'OPERATOR_STOP')
             require(LIVE.window(http_started,state['anchor'])>=REQUEST_WALL_SECONDS, 'DURATION_LIMIT_BEFORE_REQUEST')
             LIVE.require_sustained_send_gate()
-            def _verify_send_gate(tok):
-                LIVE.verify_send_authorization(tok.sequence, tok.target, os.getppid())
             result = read_http(
                 target,
                 body.write,
@@ -204,9 +202,10 @@ def worker(sequence):
                 host=HOST,
                 cap=scope.crypto.CAP,
                 auth_token=auth_token,
-                gate_verifier=_verify_send_gate,
             )
             status, date, retry_after, error = result.status, result.http_date, result.retry_after, result.error
+        except (PermissionError, ValueError, sqlite3.Error) as exc:
+            error = str(exc)
         except (OSError, http.client.HTTPException) as exc:
             error = type(exc).__name__
         observed_clock = rest_clock.capture()
@@ -608,46 +607,6 @@ def summarize(scope, db, transport, reason):
                 STEP06_REAL_ROUTE='WAIT', **crypto.SAFETY)
 
 
-def seal(result_summary=None):
-    # Truncate-checkpoint any live shadow/paper SQLite ledgers and verify zero unhashed WAL bytes remain
-    for ledger_name in ('shadow_forward_live.sqlite', 'step11_paper_journal_live.sqlite'):
-        lpath = RUN / ledger_name
-        if lpath.is_file():
-            con = sqlite3.connect(lpath, timeout=5)
-            try:
-                chk = con.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
-            finally:
-                con.close()
-            require(chk is not None and chk[0] == 0 and chk[1] == 0, f'LEDGER_WAL_CHECKPOINT_INCOMPLETE:{ledger_name}')
-            wal_p = Path(str(lpath) + '-wal')
-            require(not (wal_p.is_file() and wal_p.stat().st_size > 0), f'LEDGER_WAL_NOT_EMPTY:{ledger_name}')
-    files = sorted(path for path in RUN.rglob('*') if path.is_file()
-                   and path.name not in ('collector.log','supervisor.jsonl','stop.requested','SHA256SUMS.txt','SHA256SUMS.txt.tmp','SEALED.json','SEALED.json.tmp')
-                   and not path.name.endswith(('-shm','.collector-lock')))
-    tmp_manifest = RUN/'SHA256SUMS.txt.tmp'
-    final_manifest = RUN/'SHA256SUMS.txt'
-    with tmp_manifest.open('w', encoding='utf-8', newline='\n') as manifest:
-        manifest.writelines(f'{digest(path)}  {path.relative_to(RUN).as_posix()}\n' for path in files)
-        manifest.flush()
-        os.fsync(manifest.fileno())
-    os.replace(tmp_manifest, final_manifest)
-    seal_marker = {
-        'schema': 'MILLENNIUMSHIELD_CAPTURE_SEAL_V1',
-        'run_id': RUN.name,
-        'sha256sums_sha256': digest(final_manifest),
-        'result_json_sha256': digest(RUN/'result.json') if (RUN/'result.json').is_file() else None,
-        'sqlite_integrity': (result_summary or {}).get('sqlite_integrity'),
-        'stop_reason': (result_summary or {}).get('stop_reason'),
-        'file_count': len(files),
-    }
-    tmp_marker = RUN/'SEALED.json.tmp'
-    with tmp_marker.open('w', encoding='utf-8', newline='\n') as fp:
-        json.dump(seal_marker, fp, indent=2, sort_keys=True)
-        fp.flush()
-        os.fsync(fp.fileno())
-    os.replace(tmp_marker, RUN/'SEALED.json')
-
-
 def configure_live(grant_id):
     from development.collectors.rest_live_permit import Ledger, ordinary_desktop
     global RUN, PROFILE, LIVE
@@ -888,6 +847,7 @@ def main():
     from development.collectors import rest_live_permit as permits
     require(Path(rest_analysis_feed.__file__).resolve().is_relative_to(REPO), 'LIVE_PUBLISHER_OUTSIDE_WORKTREE')
     scope, _ = dependencies()
+    from development.collectors.rest_capture_seal import seal_capture
     from development.collectors.rest_step04_handoff import ensure_market_timezone, evaluate_rest_bars
 
     crypto = scope.crypto
@@ -1140,7 +1100,6 @@ def main():
             analyze('trial-ended')
         LIVE.close(reason)
         transport.log('TRIAL_FINISHED', stop_reason=reason, request_slots=LIVE.status()['spent'])
-        checkpoint = db.checkpoint()
         result = summarize(scope,db,transport,reason)
         result['polling_elapsed_seconds'] = elapsed
         result['historical_warmup'] = 'historical-warmup.json' if history is not None else None
@@ -1149,11 +1108,7 @@ def main():
         result['clock_preflight_verified'] = final_clock_preflight_ok
         result['fast_probe_policy'] = None if candles_only else LIVE.probe_policy
         result['run_scope'] = LIVE.run_scope
-        result['wal_checkpoint'] = dict(zip(('busy','log_frames','checkpointed_frames'),checkpoint))
-        tmp_result = RUN/'result.json.tmp'
-        save(tmp_result, result)
-        os.replace(tmp_result, RUN/'result.json')
-    seal(result)
+        seal_capture(RUN, result)
     print(result.get('handoff_verdict',reason),'requests',result['request_slots_consumed'],
           'confirmed sends',result['get_send_confirmations'],
           RUN/'result.json',flush=True)

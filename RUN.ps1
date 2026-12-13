@@ -62,34 +62,26 @@ function Get-AllCaptureDirs {
 
 function Get-SealedSustainedCaptures {
     if (-not (Test-Path -LiteralPath $CapturesRoot)) { return @() }
-    $list = New-Object System.Collections.Generic.List[string]
-    $legacyPreMarkerSha = @{
-        'd247935dd971430b9a9ba145ce035718' = 'e11ca0f2f9fcaacb372bce02e5ab92f0ca8ac9f47c51dfddcf4f15747d6521ef'
-        'b96c6f0f800d4025b69f09b0a9c150cc' = 'af8351acd2505af458845534badccf095980961ea8ba3ebceb6ea35075e6edfc'
-        '58f57f20e8ed4bdaa43bdf417aedb8e1' = '54b07b6e3287b29cbc9e46e486a660e16024bd617e3bc61336d088239f027208'
+    $readSealed = @'
+from pathlib import Path
+import sys
+from development.collectors.p3_slo_aggregator import inspect_sealed_capture
+
+root = Path(sys.argv[1])
+for cap in sorted((path for path in root.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime):
+    try:
+        run = inspect_sealed_capture(cap, require_checksums=True, require_seal_marker=True)
+        if run['completed_24h']:
+            print(cap)
+    except (OSError, ValueError, TypeError, KeyError):
+        continue
+'@
+    Push-Location -LiteralPath $RepoRoot
+    try {
+        & $PythonExe -B -X utf8 -c $readSealed $CapturesRoot
+    } finally {
+        Pop-Location
     }
-    Get-ChildItem -LiteralPath $CapturesRoot -Directory | Sort-Object LastWriteTime | ForEach-Object {
-        $resPath = Join-Path $_.FullName 'result.json'
-        $sumsPath = Join-Path $_.FullName 'SHA256SUMS.txt'
-        $sealPath = Join-Path $_.FullName 'SEALED.json'
-        $hasTmp = (Test-Path -LiteralPath (Join-Path $_.FullName 'result.json.tmp')) -or
-                  (Test-Path -LiteralPath (Join-Path $_.FullName 'SHA256SUMS.txt.tmp')) -or
-                  (Test-Path -LiteralPath (Join-Path $_.FullName 'SEALED.json.tmp'))
-        $markerOk = Test-Path -LiteralPath $sealPath
-        if ((-not $markerOk) -and (Test-Path -LiteralPath $sumsPath) -and $legacyPreMarkerSha.ContainsKey($_.Name)) {
-            $actualSumsSha = (Get-FileHash -LiteralPath $sumsPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            $markerOk = ($actualSumsSha -eq $legacyPreMarkerSha[$_.Name])
-        }
-        if ((-not $hasTmp) -and $markerOk -and (Test-Path -LiteralPath $resPath) -and (Test-Path -LiteralPath $sumsPath)) {
-            try {
-                $doc = Get-Content -LiteralPath $resPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($doc.run_scope -eq 'sustained' -and $doc.stop_reason -eq 'DURATION_LIMIT' -and [double]$doc.polling_elapsed_seconds -ge 82800.0) {
-                    $list.Add($_.FullName)
-                }
-            } catch { }
-        }
-    }
-    return $list.ToArray()
 }
 
 function Get-LatestFeedGrantId {
@@ -375,6 +367,7 @@ function Invoke-RegressionTests {
             development.collectors.test_rest_time_engine `
             development.collectors.test_rest_clock `
             development.collectors.test_rest_http_client `
+            development.collectors.test_rest_capture_seal `
             development.collectors.test_rest_live_permit `
             development.collectors.test_rest_sustained `
             development.macro_cycle.test_mcsre `

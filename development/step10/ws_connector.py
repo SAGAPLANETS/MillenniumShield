@@ -8,7 +8,6 @@ import ssl
 import time
 import uuid
 
-from websockets.asyncio.client import connect
 from ..bus import schema as bus
 from .ws_smoke import URL, SUBS
 
@@ -184,8 +183,12 @@ class Sink:
                 for k,v in sorted(self.latest.items())]
 
 
-class NoRedirect(connect):
-    def process_redirect(self, exc): return exc
+def _disabled_connection(*args, **kwargs):
+    raise PermissionError('DIRECT_WSS_DISABLED_REQUIRES_LIVE_PERMIT')
+
+
+# The frozen offline tests replace this stub with an in-memory connection.
+NoRedirect = _disabled_connection
 
 
 def exit_code(summary):
@@ -193,8 +196,8 @@ def exit_code(summary):
 
 
 async def run(db, *, seconds=60, max_connections=3, max_frames=100000, max_bytes=67108864, mode=REAL):
-    """Finite budgets shared by all reconnects. One socket owns subscribe and recv."""
-    if mode == REAL:
+    """Public sessions are disabled. The offline harness can supply a replay socket."""
+    if mode != 'SYNTHETIC_REPLAY' or NoRedirect is _disabled_connection:
         raise PermissionError('DIRECT_WSS_DISABLED_REQUIRES_LIVE_PERMIT')
     if not (0<seconds<=3600 and 1<=max_connections<=10 and max_frames>0 and max_bytes>0):
         raise ValueError('RUN_BUDGET')

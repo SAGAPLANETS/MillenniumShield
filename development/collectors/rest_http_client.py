@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import http.client
+import os
 from typing import Callable
 
 if __package__:
@@ -24,7 +25,7 @@ DEFAULT_TIMEOUT_SECONDS = 5
 
 @dataclass(frozen=True)
 class HttpAuthorizationToken:
-    """Proof that the caller claimed an active ledger slot before invoking HTTP I/O."""
+    """Lookup fields for the persisted grant and its single-use worker claim."""
 
     grant_id: str
     run_id: str
@@ -72,12 +73,12 @@ def validate_auth_token(token: HttpAuthorizationToken | None, *, host: str, targ
     if (
         token.slot_claimed is not True
         or not isinstance(token.grant_id, str)
-        or not token.grant_id.strip()
-        or not isinstance(token.run_id, str)
-        or not token.run_id.strip()
+        or token.run_id != token.grant_id
         or type(token.sequence) is not int
         or token.sequence < 1
+        or token.approval_record != f'LIVE:{token.grant_id}:{token.sequence:03d}'
         or token.host != host
+        or host != DEFAULT_HOST
         or token.target != target
     ):
         raise PermissionError('LIVE_HTTP_AUTHORIZATION_INVALID')
@@ -93,32 +94,15 @@ def read_http(
     cap: int = DEFAULT_CAP_BYTES,
     timeout: int | float = DEFAULT_TIMEOUT_SECONDS,
     auth_token: HttpAuthorizationToken | None = None,
-    gate_verifier: Callable[[HttpAuthorizationToken], object] | None = None,
-    connection_factory: Callable[[str, int, int | float], object] | None = None,
 ) -> HttpReadResult:
-    """Execute one explicit HTTPS GET without redirects or implicit retries.
+    """Send one HTTPS GET after consuming its persisted worker claim."""
+    from development.collectors import rest_live_permit
 
-    Real network connections (`connection_factory is None`) require BOTH a verified
-    claimed `HttpAuthorizationToken` AND an explicit live `gate_verifier` callback
-    (re-checking ledger slot claim, revocation, and clock preflight right before send),
-    refusing calls fail-closed otherwise.
-    """
-    if not isinstance(target, str) or not target.startswith('/'):
-        raise ValueError('HTTP_RELATIVE_TARGET_REQUIRED')
-    if connection_factory is None:
-        tok = validate_auth_token(auth_token, host=host, target=target)
-        if not callable(gate_verifier):
-            raise PermissionError('LIVE_HTTP_GATE_VERIFIER_REQUIRED')
-        gate_verifier(tok)
-        connection = http.client.HTTPSConnection(host, 443, timeout=timeout)
-    else:
-        if auth_token is not None:
-            tok = validate_auth_token(auth_token, host=host, target=target)
-            if callable(gate_verifier):
-                gate_verifier(tok)
-        elif callable(gate_verifier):
-            raise PermissionError('LIVE_HTTP_AUTHORIZATION_REQUIRED')
-        connection = connection_factory(host, 443, timeout)
+    token = validate_auth_token(auth_token, host=host, target=target)
+    rest_live_permit.ordinary_desktop()
+    ledger = rest_live_permit.Ledger(token.grant_id)
+    ledger.authorize_send(token.sequence, target, os.getppid())
+    connection = http.client.HTTPSConnection(host, 443, timeout=timeout)
 
     try:
         connection.request(

@@ -62,6 +62,58 @@ class _FakeConn:
 
 
 class RestHttpClientTests(unittest.TestCase):
+    def _claimed_candle(self, stack):
+        root = Path(stack.enter_context(TemporaryDirectory()))
+        stack.enter_context(patch.multiple(permits, ROOT=root, GRANTS=root / 'grants', RUNS=root / 'captures'))
+        stack.enter_context(patch.object(permits, 'ordinary_desktop'))
+        stack.enter_context(patch.object(rest_http_client.os, 'getppid', return_value=101))
+        grant = permits.issue('TEST-ATOMIC-HTTP-GATE', 60, 18, run_scope='candles-only')
+        ledger = permits.Ledger(grant['grant_id'], create=True)
+        ledger.register('supervisor', 100)
+        ledger.register('collector', 101, parent=100)
+        target = '/api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=1H'
+        seq = ledger.reserve('BARS', 'BTC-USDT-SWAP', target, 101)
+        ledger.claim(seq, target, 101)
+        token = rest_http_client.HttpAuthorizationToken(ledger.id, ledger.id, seq, target,
+                                                        approval_record=f'LIVE:{ledger.id}:{seq:03d}')
+        return ledger, target, token
+
+    def test_concurrent_dispatches_share_one_durable_slot(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ExitStack() as stack:
+            ledger, target, token = self._claimed_candle(stack)
+            conn = _FakeConn(_FakeResponse(200, b'{}', {}))
+            https = stack.enter_context(patch.object(http.client, 'HTTPSConnection', return_value=conn))
+
+            def send():
+                try:
+                    return rest_http_client.read_http(target, lambda _: None, lambda: None, auth_token=token).status
+                except ValueError as exc:
+                    return str(exc)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertCountEqual(pool.map(lambda _: send(), range(2)), [200, 'LIVE_SLOT_NOT_CLAIMED_FOR_SEND'])
+            https.assert_called_once()
+            self.assertEqual(permits.Ledger(ledger.id).status()['spent'], 1)
+
+    def test_stop_and_old_claim_refuse_before_connect(self):
+        from contextlib import closing
+
+        with ExitStack() as stack:
+            ledger, target, token = self._claimed_candle(stack)
+            https = stack.enter_context(patch.object(http.client, 'HTTPSConnection'))
+            stop = ledger.run / 'stop.requested'
+            stop.touch()
+            with self.assertRaisesRegex(ValueError, 'OPERATOR_STOP'):
+                rest_http_client.read_http(target, lambda _: None, lambda: None, auth_token=token)
+            stop.unlink()
+            with closing(ledger.db()) as db, db:
+                db.execute('DROP TABLE worker_dispatch')
+            with self.assertRaisesRegex(ValueError, 'LIVE_SLOT_NOT_CLAIMED_FOR_SEND'):
+                rest_http_client.read_http(target, lambda _: None, lambda: None, auth_token=token)
+            https.assert_not_called()
+
     def test_real_network_refused_without_valid_claimed_auth_token(self):
         chunks = []
         sent = []
@@ -117,19 +169,16 @@ class RestHttpClientTests(unittest.TestCase):
         body = b'{"code":"50011","msg":"Too Many Requests"}'
         fake_resp = _FakeResponse(429, body, {'Date': http_date, 'Retry-After': '19', 'Content-Encoding': 'identity'})
         conn = _FakeConn(fake_resp)
-        token = rest_http_client.HttpAuthorizationToken(
-            grant_id='g1', run_id='r1', sequence=1,
-            target='/api/v5/market/ticker?instId=BTC-USDT-SWAP', slot_claimed=True,
-        )
         received = bytearray()
         sent = []
-        res = rest_http_client.read_http(
-            '/api/v5/market/ticker?instId=BTC-USDT-SWAP',
-            received.extend,
-            lambda: sent.append(True),
-            auth_token=token,
-            connection_factory=lambda host, port, timeout: conn,
-        )
+        with ExitStack() as stack:
+            ledger, target, token = self._claimed_candle(stack)
+            https = stack.enter_context(patch.object(http.client, 'HTTPSConnection', return_value=conn))
+            res = rest_http_client.read_http(target, received.extend, lambda: sent.append(True), auth_token=token)
+            with self.assertRaisesRegex(ValueError, 'LIVE_SLOT_NOT_CLAIMED_FOR_SEND'):
+                rest_http_client.read_http(target, received.extend, lambda: sent.append(True), auth_token=token)
+            https.assert_called_once_with(permits.HOST, 443, timeout=5)
+            self.assertEqual(ledger.status()['spent'], 1)
         self.assertTrue(conn.closed)
         self.assertEqual(sent, [True])
         self.assertEqual(bytes(received), body)
@@ -240,16 +289,19 @@ class RestHttpClientTests(unittest.TestCase):
             self.assertGreaterEqual(dec['wait_seconds'], 23.0)
             self.assertGreater(ctrl.pending_cooldown_seconds(510.0), 10.0)
 
-    def test_wave1_p0_send_gate_blocks_without_verifier_or_preflight_and_transport_breaker_waits(self):
-        # 1. Real network call without gate_verifier fails closed even with syntactically valid token
-        tok = rest_http_client.HttpAuthorizationToken(
-            grant_id='g1', run_id='r1', sequence=1,
-            target='/api/v5/market/ticker?instId=BTC-USDT-SWAP', slot_claimed=True,
-        )
-        with self.assertRaisesRegex(PermissionError, 'LIVE_HTTP_GATE_VERIFIER_REQUIRED'):
-            rest_http_client.read_http(
-                '/api/v5/market/ticker?instId=BTC-USDT-SWAP', lambda _: None, lambda: None, auth_token=tok,
-            )
+    def test_wave1_p0_send_gate_blocks_without_ledger_or_preflight_and_transport_breaker_waits(self):
+        target = '/api/v5/market/ticker?instId=BTC-USDT-SWAP'
+        grant_id = '0' * 32
+        tok = rest_http_client.HttpAuthorizationToken(grant_id, grant_id, 1, target,
+                                                      approval_record=f'LIVE:{grant_id}:001')
+        with ExitStack() as stack:
+            root = Path(stack.enter_context(TemporaryDirectory()))
+            stack.enter_context(patch.multiple(permits, GRANTS=root / 'grants', RUNS=root / 'captures'))
+            stack.enter_context(patch.object(permits, 'ordinary_desktop'))
+            https = stack.enter_context(patch.object(http.client, 'HTTPSConnection'))
+            with self.assertRaises(FileNotFoundError):
+                rest_http_client.read_http(target, lambda _: None, lambda: None, auth_token=tok)
+            https.assert_not_called()
 
         # 2. Sustained grant without preflight cannot reserve or claim any slot (0 GETs)
         with ExitStack() as stack:

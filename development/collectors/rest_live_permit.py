@@ -362,30 +362,40 @@ class Ledger:
         need(gate.get('sustained_preflight_ok') is True, f"LIVE_SEND_GATE_BLOCKED:{gate.get('reason') or 'CLOCK_PREFLIGHT_REQUIRED'}")
         return gate
 
-    def verify_send_authorization(self, seq, target, owner, *, now=None):
-        """Read-only socket-boundary verification of claimed slot, active grant, and sustained clock preflight."""
-        with closing(self.db(readonly=True)) as db:
-            db.execute('BEGIN')
+    def authorize_send(self, seq, target, owner):
+        """Consume one worker claim durably before any network I/O, including retries."""
+        with closing(self.db()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             row = self.state(db)
             sample = rest_clock.capture()
             self.active(row, sample)
             need(row['collector'] == owner, 'LIVE_COLLECTOR_OWNER_MISMATCH')
-            slot = db.execute(
-                'SELECT seq, target, owner, claimed FROM slots WHERE seq=?',
-                (seq,),
-            ).fetchone()
-            need(
-                slot is not None
-                and slot['target'] == target
-                and slot['owner'] == owner
-                and slot['claimed'] == 1,
-                'LIVE_SLOT_NOT_CLAIMED_FOR_SEND',
+            need(not (self.run / 'stop.requested').exists(), 'OPERATOR_STOP')
+            if self.run_scope == 'candles-only':
+                need(candle_target(target), 'LIVE_CANDLES_SCOPE_ONLY')
+            if self.run_scope == 'full':
+                url = urlsplit(target)
+                need(url.path in ('/api/v5/market/ticker', '/api/v5/public/mark-price',
+                                  '/api/v5/public/open-interest', '/api/v5/market/history-candles')
+                     and (url.path != '/api/v5/market/history-candles' or candle_target(target)),
+                     'LIVE_TARGET_OUT_OF_SCOPE')
+            probe = (None, None)
+            if self.run_scope in ('full', tracks.EXPANDED) and not row['qualified']:
+                need(1 <= seq <= len(PROBE), 'LIVE_FAST_PROBE_BLOCKED')
+                probe = PROBE[seq - 1]
+            need(expanded_target(target, *probe, sustained=self.run_scope == tracks.SUSTAINED),
+                 'LIVE_TARGET_OUT_OF_SCOPE')
+            self._require_sustained_preflight_row(row)
+            need(db.execute("SELECT 1 FROM sqlite_master WHERE name='worker_dispatch' AND type='table'").fetchone()
+                 is not None, 'LIVE_SLOT_NOT_CLAIMED_FOR_SEND')
+            updated = db.execute(
+                """UPDATE worker_dispatch SET authorized_at=?
+                   WHERE seq=? AND worker=? AND authorized_at IS NULL AND clock_epoch=?
+                   AND EXISTS (SELECT 1 FROM slots
+                       WHERE seq=? AND target=? AND owner=? AND claimed=1)""",
+                (sample['utc'], seq, os.getpid(), row['clock_epoch'], seq, target, owner),
             )
-            self._require_sustained_preflight_row(row, now=now)
-            return dict(
-                clock_epoch=int(row['clock_epoch']) if 'clock_epoch' in row.keys() else 1,
-                preflight_sha256=row['preflight_sha256'] if 'preflight_sha256' in row.keys() else None,
-            )
+            need(updated.rowcount == 1, 'LIVE_SLOT_NOT_CLAIMED_FOR_SEND')
 
     def reserve(self, kind, asset, target, owner):
         with closing(self.db()) as db, db:
@@ -421,6 +431,12 @@ class Ledger:
             need(row['collector']==parent and db.execute('''UPDATE slots SET claimed=1
                  WHERE seq=? AND target=? AND owner=? AND claimed=0''',(seq,target,parent)).rowcount==1,
                  'LIVE_REQUEST_RESERVATION_NOT_CLAIMABLE')
+            # Historical claims without this row cannot be sent again after an upgrade.
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_dispatch (
+                       seq INTEGER PRIMARY KEY, worker INTEGER NOT NULL,
+                       clock_epoch INTEGER NOT NULL, authorized_at TEXT) STRICT""")
+            db.execute('INSERT INTO worker_dispatch(seq,worker,clock_epoch) VALUES(?,?,?)',
+                       (seq, os.getpid(), row['clock_epoch']))
 
     def qualify(self, owner, *, observations=()):
         need(self.run_scope!='candles-only', 'LIVE_CANDLES_CANNOT_QUALIFY_FAST_TRACKS')

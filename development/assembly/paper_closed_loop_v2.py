@@ -382,9 +382,8 @@ def run_12step_paper_closed_loop(
 ) -> dict[str, Any]:
     """Execute the full 12-step paper closed loop read-only over a sealed capture directory."""
     cap = Path(capture_dir)
+    slo_agg.require_sealed_capture(cap, require_seal_marker=True)
     db_path = cap / 'step02.sqlite'
-    if not db_path.is_file():
-        raise ValueError(f'STEP02_SQLITE_MISSING:{db_path}')
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -396,7 +395,7 @@ def run_12step_paper_closed_loop(
 
     slo_rep = slo_agg.evaluate_7d_slo([cap])
 
-    con = sqlite3.connect(f'file:{db_path.as_posix()}?mode=ro', uri=True)
+    con = sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
     con.row_factory = sqlite3.Row
     try:
         bounds = con.execute(

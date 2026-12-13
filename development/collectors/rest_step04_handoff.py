@@ -78,23 +78,22 @@ def evaluate_rest_bars(db, sidecar, asof, receipts, request_root, *, require_mac
 def replay_closed_trial(run, destination):
     """Apply the same handoff to a sealed trial in an independent output directory."""
     from shutil import copyfile
+    from .rest_capture_seal import require_sealed_capture
 
     if destination.exists() or destination.is_symlink() or destination.is_junction():
         raise ValueError('STEP04_OUTPUT_ALREADY_EXISTS')
     require(not destination.is_relative_to(run), 'STEP04_OUTPUT_INSIDE_SEALED_TRIAL')
+    require_sealed_capture(run, require_seal_marker=False)
     result = json.loads((run/'result.json').read_bytes())
     manifest = {}
     for line in (run/'SHA256SUMS.txt').read_text().splitlines():
         pin, name = line.split('  ', 1)
         manifest[name] = pin
-    require(result['wal_checkpoint']==dict(busy=0,log_frames=0,checkpointed_frames=0),
-            'COMPLETED_WAL_CHECKPOINT_REQUIRED')
-    for name in ('result.json','step02.sqlite'):
-        require(sha256((run/name).read_bytes()).hexdigest()==manifest[name], 'SEALED_TRIAL_HASH_MISMATCH:'+name)
     destination.mkdir()
     source = run/'step02.sqlite'
     copy = destination/'step02-copy.sqlite'
     copyfile(source,copy)
+    require(sha256(copy.read_bytes()).hexdigest()==manifest['step02.sqlite'],'SEALED_TRIAL_CHANGED')
     analysis = evaluate_rest_bars(step04.bus.Bus(copy),destination/'step04-states.sqlite',
                                   result['captured_as_of'],result['request_receipts'],run/'requests')
     require(sha256(source.read_bytes()).hexdigest()==manifest['step02.sqlite'],'SEALED_TRIAL_CHANGED')

@@ -15,25 +15,18 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
 from typing import Any
 
+from .rest_capture_seal import require_sealed_capture, verify_capture_checksums
 from ..bus import schema as bus
 from ..forecast import shadow_forward_ledger as sfl
 from ..forecast import slim_step05_flow_v3 as s5v3
 from ..forecast import slim_step05_v2 as s5v2
 
 SCHEMA_VERSION = 'MILLENNIUMSHIELD_P3_SLO_AGGREGATOR_V1'
-# Three independently audited pre-Wave-1 captures sealed before atomic SEALED.json marker was introduced,
-# cryptographically pinned to their exact audited SHA256SUMS.txt SHA-256 digests (never name-only!).
-LEGACY_PRE_MARKER_AUDITED_SHA256SUMS: dict[str, str] = {
-    'd247935dd971430b9a9ba145ce035718': 'e11ca0f2f9fcaacb372bce02e5ab92f0ca8ac9f47c51dfddcf4f15747d6521ef',
-    'b96c6f0f800d4025b69f09b0a9c150cc': 'af8351acd2505af458845534badccf095980961ea8ba3ebceb6ea35075e6edfc',
-    '58f57f20e8ed4bdaa43bdf417aedb8e1': '54b07b6e3287b29cbc9e46e486a660e16024bd617e3bc61336d088239f027208',
-}
 SLO_TARGETS = dict(
     min_completed_24h_runs=7,
     min_24h_elapsed_seconds=82800.0,  # >= 23h counts as full 24h window
@@ -50,62 +43,6 @@ SAFETY = dict(
     AUTO_TRADE='PROHIBITED',
     REAL_ACCOUNT_VALIDATED='NO',
 )
-
-
-def _verify_capture_checksums(cap: Path, *, require_seal_marker: bool = False) -> tuple[bool, bool, str | None]:
-    """Return (checksums_present, checksums_ok, error_reason) for SHA256SUMS.txt + atomic seal marker."""
-    # Any leftover atomic-commit .tmp artifact indicates an interrupted/half-sealed directory
-    for tmp_name in ('result.json.tmp', 'SHA256SUMS.txt.tmp', 'SEALED.json.tmp'):
-        if (cap / tmp_name).exists():
-            return True, False, f'INTERRUPTED_SEAL_TEMP_FILE:{tmp_name}'
-    sums_path = cap / 'SHA256SUMS.txt'
-    if not sums_path.is_file():
-        return False, False, 'SHA256SUMS_MISSING'
-    expected: dict[str, str] = {}
-    for line in sums_path.read_text(encoding='utf-8', errors='replace').splitlines():
-        line = line.strip()
-        if not line or '  ' not in line:
-            continue
-        digest_hex, rel = line.split('  ', 1)
-        expected[rel.strip()] = digest_hex.strip().lower()
-    for required_rel in ('result.json', 'step02.sqlite'):
-        if required_rel not in expected:
-            return True, False, f'SHA256SUMS_MISSING_ENTRY:{required_rel}'
-        target = cap / required_rel
-        if not target.is_file():
-            return True, False, f'SEALED_FILE_MISSING:{required_rel}'
-        actual = sha256(target.read_bytes()).hexdigest().lower()
-        if actual != expected[required_rel]:
-            return True, False, f'SHA256SUMS_MISMATCH:{required_rel}'
-    # Any live shadow/paper ledger present in the capture MUST also be verified against SHA256SUMS.txt
-    # AND have zero uncheckpointed WAL bytes so sidecar WAL cannot alter Step 06 reads.
-    for optional_ledger in ('shadow_forward_live.sqlite', 'step11_paper_journal_live.sqlite'):
-        lpath = cap / optional_ledger
-        if lpath.is_file():
-            wal_path = Path(str(lpath) + '-wal')
-            if wal_path.is_file() and wal_path.stat().st_size > 0:
-                return True, False, f'NONEMPTY_WAL_FORBIDDEN:{optional_ledger}-wal'
-            if optional_ledger not in expected:
-                return True, False, f'SHA256SUMS_MISSING_ENTRY:{optional_ledger}'
-            actual_l = sha256(lpath.read_bytes()).hexdigest().lower()
-            if actual_l != expected[optional_ledger]:
-                return True, False, f'SHA256SUMS_MISMATCH:{optional_ledger}'
-    # If atomic commit marker SEALED.json is present (or required for non-legacy runs), verify it matches disk hashes
-    sums_sha = sha256(sums_path.read_bytes()).hexdigest().lower()
-    seal_marker = cap / 'SEALED.json'
-    if seal_marker.is_file():
-        try:
-            sm = json.loads(seal_marker.read_text(encoding='utf-8'))
-            res_sha = sha256((cap / 'result.json').read_bytes()).hexdigest().lower()
-            if sm.get('sha256sums_sha256') != sums_sha or sm.get('result_json_sha256') != res_sha:
-                return True, False, 'SEALED_MARKER_HASH_MISMATCH'
-        except (OSError, ValueError):
-            return True, False, 'SEALED_MARKER_CORRUPT'
-    elif require_seal_marker:
-        pinned_legacy_sha = LEGACY_PRE_MARKER_AUDITED_SHA256SUMS.get(cap.name)
-        if pinned_legacy_sha is None or sums_sha != pinned_legacy_sha:
-            return True, False, 'SEALED_MARKER_MISSING'
-    return True, True, None
 
 
 def _infer_unsealed_timestamp(cap: Path) -> str | None:
@@ -208,8 +145,10 @@ def inspect_sealed_capture(
     if 'UTC_CLOCK_DISCONTINUITY' in stop_reason:
         clock_discontinuity_exit = True
 
-    cs_present, cs_ok, cs_err = _verify_capture_checksums(cap, require_seal_marker=require_seal_marker)
-    checksum_valid = cs_ok if (cs_present or require_checksums) else True
+    cs_present, cs_ok, cs_err = verify_capture_checksums(
+        cap, require_seal_marker=require_seal_marker, require_checkpoint=require_checksums,
+    )
+    checksum_valid = cs_ok if (cs_present or require_checksums or require_seal_marker) else True
     sqlite_ok = (res.get('sqlite_integrity') in (None, 'ok'))
     exit_ok = exit_code in (None, 0)
     crash_free = bool(stderr_bytes == 0 and exit_ok)
@@ -384,16 +323,15 @@ def rollup_capture_into_shadow_ledger(
 ) -> dict[str, Any]:
     """Idempotently issue live-window 4H/24H vintages from a sealed capture and settle matured ones."""
     cap = Path(capture_dir)
+    require_sealed_capture(cap, require_seal_marker=True)
     db_path = cap / 'step02.sqlite'
-    if not db_path.is_file():
-        raise ValueError(f'STEP02_SQLITE_MISSING:{db_path}')
 
     ledger = sfl.ShadowForwardLedger(ledger_path)
     ledger.initialize()
     market_bus = bus.Bus(db_path)
 
     # Determine live-window boundaries strictly from bars received AFTER initial warmup
-    con = sqlite3.connect(f'file:{db_path.as_posix()}?mode=ro', uri=True)
+    con = sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
     cur = con.cursor()
     # Warmup bars share the earliest batch system_received_at; live bars arrive across the run
     row_bounds = cur.execute(
@@ -465,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--ledger', default=None, help='Optional persistent ShadowForwardLedger SQLite path')
     args = parser.parse_args(argv)
 
-    slo = evaluate_7d_slo(args.capture)
+    slo = evaluate_7d_slo(args.capture, require_checksums=True, require_seal_marker=True)
     out: dict[str, Any] = dict(slo=slo)
     if args.ledger:
         out['rollups'] = [rollup_capture_into_shadow_ledger(c, args.ledger) for c in args.capture]

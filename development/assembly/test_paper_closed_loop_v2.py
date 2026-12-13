@@ -13,6 +13,7 @@ import unittest
 from ..bus import schema as bus
 from ..collectors import crypto_collector as crypto
 from ..collectors import step03_advisory_v2 as s3v2
+from ..collectors.rest_capture_seal import seal_capture
 from . import paper_closed_loop_v2 as pcl
 from . import verified_rest_view as vrv
 
@@ -53,11 +54,11 @@ def _build_synthetic_capture(root: Path, *, include_crash: bool = False) -> Path
                 )
                 px = px_next
 
-    (cap / 'result.json').write_text(json.dumps(dict(
+    seal_capture(cap, dict(
         run_id='cap_syn', run_scope='sustained', stop_reason='DURATION_LIMIT',
         polling_elapsed_seconds=86390.0, request_slots_consumed=8100,
         step04_analysis=[{'gate_status': 'READY'}] * 120,
-    )), encoding='utf-8')
+    ))
     return cap
 
 
