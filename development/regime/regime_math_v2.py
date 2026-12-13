@@ -115,14 +115,14 @@ def causal_ewma_variance_series(
     floor = _finite(variance_floor, positive=True)
     lam = _finite(ewma_lambda, positive=True)
 
-    # Seed variance from initial return squared (or warmup mean if available)
-    seed_var = max(floor, rets[0] * rets[0])
-    out = [seed_var]
-    cur_var = seed_var
+    # Strictly causal prior variance before observing any return (never uses future rets[0] at t=0,1)
+    prior_var = max(floor, 1e-4)
+    out = [prior_var]
+    cur_var = prior_var
     for t in range(1, n):
-        # Predict variance for step t BEFORE observing return r_{t} = y_t - y_{t-1}
+        # Predict variance for step t BEFORE observing return r_{t-1} = y_t - y_{t-1}
         if t == 1:
-            out.append(cur_var)
+            out.append(prior_var)
         else:
             prev_r = rets[t - 2]
             if t <= warmup:
@@ -391,7 +391,7 @@ def variance_ratio_lo_mackinlay(
     sigma_c2 = math.fsum((qr - q * mu) ** 2 for qr in q_rets) / m
     vr = sigma_c2 / sigma_a2
 
-    # Heteroskedasticity-robust asymptotic variance theta*(q) (Lo & MacKinlay Eq. 18)
+    # Heteroskedasticity-robust asymptotic variance theta*(q) of sqrt(nq)*(VR(q)-1) (Lo & MacKinlay Eq. 18)
     denom = math.fsum((r - mu) ** 2 for r in rets) ** 2
     theta_star = 0.0
     for j in range(1, q):
@@ -400,7 +400,8 @@ def variance_ratio_lo_mackinlay(
         w_j = 2.0 * (q - j) / q
         theta_star += (w_j ** 2) * delta_j
 
-    se_vr = math.sqrt(theta_star) if theta_star > 0 else 0.0
+    # Standard error of VR(q) itself is sqrt(theta*(q) / nq)
+    se_vr = math.sqrt(theta_star / nq) if (theta_star > 0 and nq > 0) else 0.0
     z_star = (vr - 1.0) / se_vr if se_vr > 1e-12 else 0.0
     p_two_sided = 2.0 * (1.0 - _norm_cdf(abs(z_star)))
 

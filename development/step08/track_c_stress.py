@@ -207,26 +207,31 @@ def _accumulate_adverse_position(
     *,
     direction: str,  # 'DOWN' (long exposure builds) | 'UP' (short exposure builds)
     stress_price: Decimal,
-) -> tuple[Decimal, Decimal, Decimal, int]:
-    """Return (signed_contracts, avg_entry_price, entry_fees_usdt, filled_grids)."""
+) -> tuple[Decimal, Decimal, Decimal, Decimal, int]:
+    """Return (signed_contracts, avg_entry_price, entry_fees_usdt, realized_pnl_usdt, filled_grids)."""
     signed_q = plan.existing_contracts
-    cost_basis = abs(signed_q) * (plan.existing_entry_price or Decimal('0'))
+    avg_cost = plan.existing_entry_price or plan.reference_price
+    cost_basis = abs(signed_q) * (avg_cost if signed_q != 0 else Decimal('0'))
     entry_fees = Decimal('0')
+    realized_pnl = Decimal('0')
     filled = 0
 
     if direction == 'DOWN':
         # Buy grids strictly below reference_price down to stress_price (inclusive)
-        fills = [lv for lv in levels if stress_price <= lv < plan.reference_price]
+        fills = sorted([lv for lv in levels if stress_price <= lv < plan.reference_price], reverse=True)
         for lv in fills:
             q_add = plan.contracts_per_grid
             if signed_q >= 0:
                 cost_basis += q_add * lv
                 signed_q += q_add
             else:
-                # Netting against short existing position
+                # Netting against short existing position: realize PnL on closed contracts
+                cur_entry = cost_basis / abs(signed_q)
+                closed_q = min(q_add, abs(signed_q))
+                realized_pnl += (cur_entry - lv) * (closed_q * spec.ct_val)
                 if q_add <= abs(signed_q):
                     signed_q += q_add
-                    cost_basis = abs(signed_q) * (plan.existing_entry_price or lv)
+                    cost_basis = abs(signed_q) * cur_entry
                 else:
                     rem = q_add - abs(signed_q)
                     signed_q = rem
@@ -235,16 +240,20 @@ def _accumulate_adverse_position(
             filled += 1
     else:
         # Sell grids strictly above reference_price up to stress_price (inclusive)
-        fills = [lv for lv in levels if plan.reference_price < lv <= stress_price]
+        fills = sorted([lv for lv in levels if plan.reference_price < lv <= stress_price])
         for lv in fills:
             q_add = plan.contracts_per_grid
             if signed_q <= 0:
                 cost_basis += q_add * lv
                 signed_q -= q_add
             else:
+                # Netting against long existing position: realize PnL on closed contracts
+                cur_entry = cost_basis / signed_q
+                closed_q = min(q_add, signed_q)
+                realized_pnl += (lv - cur_entry) * (closed_q * spec.ct_val)
                 if q_add <= signed_q:
                     signed_q -= q_add
-                    cost_basis = signed_q * (plan.existing_entry_price or lv)
+                    cost_basis = signed_q * cur_entry
                 else:
                     rem = q_add - signed_q
                     signed_q = -rem
@@ -253,7 +262,7 @@ def _accumulate_adverse_position(
             filled += 1
 
     avg_entry = (cost_basis / abs(signed_q)) if signed_q != 0 else plan.reference_price
-    return signed_q, avg_entry, entry_fees, filled
+    return signed_q, avg_entry, entry_fees, realized_pnl, filled
 
 
 def compute_liquidation_price(
@@ -298,12 +307,15 @@ def _evaluate_direction_scenario(
     else:
         stress_price = _round_tick(plan.reference_price * (Decimal('1') + scenario.adverse_move_pct), spec.tick_sz)
 
-    signed_q, avg_entry, entry_fees, filled = _accumulate_adverse_position(
+    signed_q, avg_entry, entry_fees, realized_pnl, filled = _accumulate_adverse_position(
         plan, spec, levels, direction=direction, stress_price=stress_price
     )
     abs_q = abs(signed_q)
     qty_coin = abs_q * spec.ct_val
+    notional_at_entry = qty_coin * avg_entry
     notional_at_stress = qty_coin * stress_price
+    initial_notional = abs(plan.existing_contracts) * spec.ct_val * (plan.existing_entry_price or plan.reference_price)
+    path_avg_notional = (initial_notional + notional_at_stress) / Decimal('2')
     tier = lookup_tier(spec, abs_q)
 
     if signed_q > 0:
@@ -313,19 +325,21 @@ def _evaluate_direction_scenario(
     else:
         unrealized_pnl = Decimal('0')
 
-    funding_cost = notional_at_stress * scenario.funding_rate_per_8h * Decimal(scenario.funding_settlements)
+    funding_cost = path_avg_notional * scenario.funding_rate_per_8h * Decimal(scenario.funding_settlements)
     close_fee = notional_at_stress * spec.taker_fee
     exit_slippage = notional_at_stress * scenario.exit_slippage_rate
-    initial_margin_req = notional_at_stress / plan.leverage if notional_at_stress > 0 else Decimal('0')
+    initial_margin_req = max(notional_at_entry, notional_at_stress) / plan.leverage if abs_q > 0 else Decimal('0')
+    available_opening_margin = plan.wallet_margin_usdt + realized_pnl - entry_fees
+    initial_margin_exceeds_wallet = bool(initial_margin_req > available_opening_margin)
     maintenance_margin = notional_at_stress * tier.mmr
     liq_threshold = maintenance_margin + close_fee
 
-    net_equity = plan.wallet_margin_usdt + unrealized_pnl - entry_fees - funding_cost
+    net_equity = plan.wallet_margin_usdt + realized_pnl + unrealized_pnl - entry_fees - funding_cost
     net_equity_if_market_exit = net_equity - close_fee - exit_slippage
     margin_ratio = (net_equity / liq_threshold) if liq_threshold > 0 else Decimal('999')
     liquidated = bool(liq_threshold > 0 and net_equity <= liq_threshold)
 
-    effective_margin = plan.wallet_margin_usdt - entry_fees - funding_cost
+    effective_margin = plan.wallet_margin_usdt + realized_pnl - entry_fees - funding_cost
     liq_price, _ = compute_liquidation_price(
         spec=spec,
         signed_contracts=signed_q,
@@ -337,7 +351,7 @@ def _evaluate_direction_scenario(
     drawdown_pct = ((plan.wallet_margin_usdt - net_equity) / plan.wallet_margin_usdt) * Decimal('100')
     breached_bound = (stress_price < plan.lower_price) if direction == 'DOWN' else (stress_price > plan.upper_price)
 
-    if liquidated or leverage_exceeds_tier:
+    if liquidated or leverage_exceeds_tier or initial_margin_exceeds_wallet:
         recommended_action = 'EXIT_NOW'
     elif margin_ratio < Decimal('1.35') or drawdown_pct >= Decimal('45'):
         recommended_action = 'EXIT_NOW'
@@ -362,11 +376,14 @@ def _evaluate_direction_scenario(
         'tier_max_leverage': str(tier.max_leverage),
         'leverage_exceeds_tier': leverage_exceeds_tier,
         'initial_margin_usdt': str(initial_margin_req.quantize(Decimal('0.01'))),
+        'initial_margin_exceeds_wallet': initial_margin_exceeds_wallet,
         'maintenance_margin_usdt': str(maintenance_margin.quantize(Decimal('0.01'))),
         'entry_fees_usdt': str(entry_fees.quantize(Decimal('0.01'))),
         'funding_cost_usdt': str(funding_cost.quantize(Decimal('0.01'))),
+        'funding_notional_basis': 'PATH_AVERAGE_NOTIONAL',
         'close_fee_usdt': str(close_fee.quantize(Decimal('0.01'))),
         'exit_slippage_usdt': str(exit_slippage.quantize(Decimal('0.01'))),
+        'realized_pnl_usdt': str(realized_pnl.quantize(Decimal('0.01'))),
         'unrealized_pnl_usdt': str(unrealized_pnl.quantize(Decimal('0.01'))),
         'net_equity_usdt': str(net_equity.quantize(Decimal('0.01'))),
         'net_equity_after_market_exit_usdt': str(net_equity_if_market_exit.quantize(Decimal('0.01'))),
@@ -386,10 +403,10 @@ def _five_action_thresholds(plan: GridPlan, spec: PerpetualContractSpec, levels:
     out = {}
     for direction in directions:
         bound_price = plan.lower_price if direction == 'DOWN' else plan.upper_price
-        signed_q, avg_entry, entry_fees, filled = _accumulate_adverse_position(
+        signed_q, avg_entry, entry_fees, realized_pnl, filled = _accumulate_adverse_position(
             plan, spec, levels, direction=direction, stress_price=bound_price
         )
-        effective_margin = plan.wallet_margin_usdt - entry_fees
+        effective_margin = plan.wallet_margin_usdt + realized_pnl - entry_fees
         liq_price, tier = compute_liquidation_price(
             spec=spec, signed_contracts=signed_q, avg_entry_price=avg_entry, effective_margin_usdt=effective_margin
         )
@@ -457,12 +474,20 @@ def evaluate_grid_stress(
 
     any_liquidated = any(r['liquidated'] for r in results)
     any_tier_violation = any(r['leverage_exceeds_tier'] for r in results)
+    any_initial_margin_violation = any(r['initial_margin_exceeds_wallet'] for r in results)
+    any_exit_now = any(r['recommended_action'] == 'EXIT_NOW' for r in results)
     worst_equity = min(Decimal(r['net_equity_usdt']) for r in results)
     worst_margin_ratio = min(Decimal(r['margin_ratio']) for r in results)
+    risk_blocked = bool(any_liquidated or any_tier_violation or any_initial_margin_violation)
 
-    verdict = 'FAIL_LIQUIDATION_RISK' if (any_liquidated or any_tier_violation) else (
-        'WARN_TIGHT_BUFFER' if worst_margin_ratio < Decimal('2.0') else 'PASS_SURVIVES_STRESS'
-    )
+    if any_liquidated or any_tier_violation:
+        verdict = 'FAIL_LIQUIDATION_RISK'
+    elif any_initial_margin_violation:
+        verdict = 'FAIL_INSUFFICIENT_INITIAL_MARGIN'
+    elif any_exit_now or worst_margin_ratio < Decimal('2.0'):
+        verdict = 'WARN_TIGHT_BUFFER'
+    else:
+        verdict = 'PASS_SURVIVES_STRESS'
 
     return {
         'schema': 'MILLENNIUMSHIELD_TRACK_C_STRESS_V1',
@@ -480,6 +505,10 @@ def evaluate_grid_stress(
             'instrument': plan.instrument,
             'side': plan.side,
             'margin_mode': plan.margin_mode,
+            'margin_mode_scope': (
+                'ISOLATED_WALLET_ONLY' if plan.margin_mode == 'ISOLATED'
+                else 'CROSS_ALLOCATED_WALLET_ONLY_NO_EXTERNAL_COLLATERAL'
+            ),
             'lower_price': str(plan.lower_price),
             'upper_price': str(plan.upper_price),
             'grid_count': plan.grid_count,
@@ -491,8 +520,11 @@ def evaluate_grid_stress(
         },
         'summary': {
             'verdict': verdict,
+            'risk_blocked': risk_blocked,
             'any_liquidated': any_liquidated,
             'any_tier_leverage_violation': any_tier_violation,
+            'any_initial_margin_violation': any_initial_margin_violation,
+            'any_exit_now': any_exit_now,
             'worst_net_equity_usdt': str(worst_equity.quantize(Decimal('0.01'))),
             'worst_margin_ratio': str(worst_margin_ratio.quantize(Decimal('0.01'))),
             'scenarios_evaluated': len(results),

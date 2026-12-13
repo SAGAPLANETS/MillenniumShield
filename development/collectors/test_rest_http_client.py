@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from development.collectors import rest_backoff, rest_http_client, rest_live_permit as permits, rest_trial
+from development.collectors import rest_backoff, rest_clock_preflight, rest_http_client, rest_live_permit as permits, rest_trial
+from hashlib import sha256
 
 
 NOW = datetime(2026, 12, 5, 2, 0, 0, tzinfo=timezone.utc)
@@ -145,6 +146,28 @@ class RestHttpClientTests(unittest.TestCase):
             grant = permits.issue('TEST-FCR1-WORKER', 1440, 20, probe_policy='per-track', run_scope='sustained')
             ledger = permits.Ledger(grant['grant_id'], create=True)
             ledger.register('supervisor', 100)
+            # Wave 1 P0-1: sustained grants require a valid clock preflight before reserve/claim/send
+            pf_root = root / 'clock-preflights'
+            pf_root.mkdir(parents=True, exist_ok=True)
+            now_pf = datetime.now(timezone.utc)
+            pf_payload = {
+                'grant_id': ledger.id,
+                'status': 'CLOCK_REFERENCE_QUORUM_OK',
+                'changed_system_clock': False,
+                'NEW_GETS': 0,
+                'clock_epoch': 1,
+                'at_utc': now_pf.isoformat(),
+                'expires_at_utc': (now_pf + timedelta(seconds=1800)).isoformat(),
+                'ttl_seconds': 1800,
+                'results': {
+                    'time.cloudflare.com': {'exit_code': 0, 'stdout': '01:00:00, +0.0050000s\n01:00:01, +0.0060000s\n01:00:02, +0.0070000s\n', 'stderr': ''},
+                    'time.nist.gov': {'exit_code': 0, 'stdout': '01:00:00, +0.0060000s\n01:00:01, +0.0070000s\n01:00:02, +0.0080000s\n', 'stderr': ''},
+                },
+            }
+            pf_path = pf_root / f'{ledger.id}-pf1.json'
+            pf_bytes = json.dumps(pf_payload).encode('utf-8')
+            pf_path.write_bytes(pf_bytes)
+            ledger.record_clock_preflight(100, path=pf_path, expected_sha=sha256(pf_bytes).hexdigest())
             ledger.register('collector', 101, parent=100)
 
             target = '/api/v5/market/ticker?instId=BTC-USDT-SWAP'
@@ -216,6 +239,73 @@ class RestHttpClientTests(unittest.TestCase):
             self.assertEqual(dec['retry_after_kind'], 'VALID')
             self.assertGreaterEqual(dec['wait_seconds'], 23.0)
             self.assertGreater(ctrl.pending_cooldown_seconds(510.0), 10.0)
+
+    def test_wave1_p0_send_gate_blocks_without_verifier_or_preflight_and_transport_breaker_waits(self):
+        # 1. Real network call without gate_verifier fails closed even with syntactically valid token
+        tok = rest_http_client.HttpAuthorizationToken(
+            grant_id='g1', run_id='r1', sequence=1,
+            target='/api/v5/market/ticker?instId=BTC-USDT-SWAP', slot_claimed=True,
+        )
+        with self.assertRaisesRegex(PermissionError, 'LIVE_HTTP_GATE_VERIFIER_REQUIRED'):
+            rest_http_client.read_http(
+                '/api/v5/market/ticker?instId=BTC-USDT-SWAP', lambda _: None, lambda: None, auth_token=tok,
+            )
+
+        # 2. Sustained grant without preflight cannot reserve or claim any slot (0 GETs)
+        with ExitStack() as stack:
+            root = Path(stack.enter_context(TemporaryDirectory()))
+            stack.enter_context(patch.multiple(permits, ROOT=root, GRANTS=root / 'grants', RUNS=root / 'captures', FEEDS=root / 'feeds'))
+            stack.enter_context(patch.object(permits, 'ordinary_desktop'))
+            grant = permits.issue('TEST-W1-P0-GATE', 1440, 20, probe_policy='per-track', run_scope='sustained')
+            ledger = permits.Ledger(grant['grant_id'], create=True)
+            ledger.register('supervisor', 200)
+            ledger.register('collector', 201, parent=200)
+            target = '/api/v5/market/ticker?instId=BTC-USDT-SWAP'
+            with self.assertRaisesRegex(ValueError, 'LIVE_SEND_GATE_BLOCKED:CLOCK_PREFLIGHT_MISSING'):
+                ledger.reserve('TRADE', 'BTC-USDT-SWAP', target, 201)
+            self.assertEqual(ledger.status()['spent'], 0)
+
+            # Quarantine -> supervisor recovery via allow_quarantined_reanchor + reanchor_clock_epoch
+            ledger.quarantine_clock_epoch('CLOCK_JUMP_SIMULATED')
+            with self.assertRaisesRegex(ValueError, 'LIVE_CLOCK_EPOCH_QUARANTINED'):
+                ledger.register('supervisor', 200)
+            ledger.register('supervisor', 200, instance_id='inst-2', allow_quarantined_reanchor=True)
+            pf_root = root / 'clock-preflights'
+            pf_root.mkdir(parents=True, exist_ok=True)
+            now_pf = datetime.now(timezone.utc)
+            pf2 = {
+                'grant_id': ledger.id, 'instance_id': 'inst-2', 'clock_epoch': 2,
+                'status': 'CLOCK_REFERENCE_QUORUM_OK', 'changed_system_clock': False, 'NEW_GETS': 0,
+                'at_utc': now_pf.isoformat(), 'expires_at_utc': (now_pf + timedelta(seconds=1800)).isoformat(),
+                'ttl_seconds': 1800,
+                'results': {
+                    'time.cloudflare.com': {'exit_code': 0, 'stdout': '01:00:00, +0.0050000s\n01:00:01, +0.0060000s\n01:00:02, +0.0070000s\n', 'stderr': ''},
+                    'time.nist.gov': {'exit_code': 0, 'stdout': '01:00:00, +0.0060000s\n01:00:01, +0.0070000s\n01:00:02, +0.0080000s\n', 'stderr': ''},
+                },
+            }
+            pf2_path = pf_root / f'{ledger.id}-pf2.json'
+            pf2_bytes = json.dumps(pf2).encode('utf-8')
+            pf2_path.write_bytes(pf2_bytes)
+            new_epoch = ledger.reanchor_clock_epoch(
+                200, instance_id='inst-2', path=pf2_path, expected_sha=sha256(pf2_bytes).hexdigest(),
+                anchor_sample=rest_trial.rest_clock.capture(),
+            )
+            self.assertEqual(new_epoch, 2)
+            self.assertTrue(ledger.live_gate_status()['ok'])
+
+        # 3. Repeated DNS/transport errors trigger bounded circuit breaker instead of burning slots blindly
+        ctrl = rest_backoff.RateLimitBackoffController()
+        for i in range(2):
+            d = ctrl.record_outcome(None, mono_now=100.0 + i, now_utc=NOW, remaining_grant_seconds=3600.0, remaining_budget=100, sustained=True)
+            self.assertEqual(d['action'], 'CONTINUE')
+        d3 = ctrl.record_outcome(None, mono_now=103.0, now_utc=NOW, remaining_grant_seconds=3600.0, remaining_budget=100, sustained=True)
+        self.assertEqual(d3['action'], 'WAIT')
+        self.assertEqual(d3['reason'], 'TRANSPORT_OUTAGE_CIRCUIT_BREAKER')
+        self.assertGreaterEqual(d3['wait_seconds'], 5.0)
+        # 200 OK resets consecutive transport error counter
+        d_ok = ctrl.record_outcome(200, mono_now=120.0, now_utc=NOW, remaining_grant_seconds=3600.0, remaining_budget=99, sustained=True)
+        self.assertEqual(d_ok['action'], 'CONTINUE')
+        self.assertEqual(ctrl.consecutive_transport_errors, 0)
 
 
 if __name__ == '__main__':

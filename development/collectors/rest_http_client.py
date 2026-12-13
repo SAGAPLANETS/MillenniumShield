@@ -93,21 +93,31 @@ def read_http(
     cap: int = DEFAULT_CAP_BYTES,
     timeout: int | float = DEFAULT_TIMEOUT_SECONDS,
     auth_token: HttpAuthorizationToken | None = None,
+    gate_verifier: Callable[[HttpAuthorizationToken], object] | None = None,
     connection_factory: Callable[[str, int, int | float], object] | None = None,
 ) -> HttpReadResult:
     """Execute one explicit HTTPS GET without redirects or implicit retries.
 
-    Real network connections (`connection_factory is None`) require a verified claimed
-    `HttpAuthorizationToken` and refuse calls fail-closed otherwise.
+    Real network connections (`connection_factory is None`) require BOTH a verified
+    claimed `HttpAuthorizationToken` AND an explicit live `gate_verifier` callback
+    (re-checking ledger slot claim, revocation, and clock preflight right before send),
+    refusing calls fail-closed otherwise.
     """
     if not isinstance(target, str) or not target.startswith('/'):
         raise ValueError('HTTP_RELATIVE_TARGET_REQUIRED')
     if connection_factory is None:
-        validate_auth_token(auth_token, host=host, target=target)
+        tok = validate_auth_token(auth_token, host=host, target=target)
+        if not callable(gate_verifier):
+            raise PermissionError('LIVE_HTTP_GATE_VERIFIER_REQUIRED')
+        gate_verifier(tok)
         connection = http.client.HTTPSConnection(host, 443, timeout=timeout)
     else:
         if auth_token is not None:
-            validate_auth_token(auth_token, host=host, target=target)
+            tok = validate_auth_token(auth_token, host=host, target=target)
+            if callable(gate_verifier):
+                gate_verifier(tok)
+        elif callable(gate_verifier):
+            raise PermissionError('LIVE_HTTP_AUTHORIZATION_REQUIRED')
         connection = connection_factory(host, 443, timeout)
 
     try:

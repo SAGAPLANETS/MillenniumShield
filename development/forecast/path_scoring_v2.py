@@ -51,18 +51,22 @@ def weighted_quantiles_linear(
     """Compute linearly interpolated weighted quantiles (strictly monotonic, no step bias)."""
     vs, ws = _check_weights(values, weights)
     paired = sorted(zip(vs, ws), key=lambda pair: pair[0])
+    # Merge identical support points BEFORE computing midpoint CDF so permutation of ties is invariant
+    merged: list[tuple[float, float]] = []
+    for val, w in paired:
+        if merged and val == merged[-1][0]:
+            merged[-1] = (val, merged[-1][1] + w)
+        else:
+            merged.append((val, w))
     # Midpoint cumulative probabilities (Hyndman & Fan type-5 style for weighted samples)
     xs: list[float] = []
     cdfs: list[float] = []
     cum = 0.0
-    for val, w in paired:
+    for val, w in merged:
         mid = cum + 0.5 * w
         cum += w
-        if xs and val == xs[-1]:
-            cdfs[-1] = mid
-        else:
-            xs.append(val)
-            cdfs.append(mid)
+        xs.append(val)
+        cdfs.append(mid)
 
     out: dict[str, float] = {}
     for q in levels:

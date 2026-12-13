@@ -26,6 +26,7 @@ from ..forecast import slim_step05_v2 as s5v2
 SCHEMA_VERSION = 'MILLENNIUMSHIELD_P3_STEP06_UNLOCK_GATE_V1'
 MIN_OOS_SETTLED_SAMPLES = 30
 MIN_DM_T_STAT = 1.96
+MIN_DM_T_STAT_BONFERRONI_4 = 2.2414  # One-sided alpha=0.05/4=0.0125 across BTC/ETH x V2/V3
 MIN_COV80 = 0.70
 MAX_COV80 = 0.90
 
@@ -51,24 +52,44 @@ def evaluate_step06_conditional_unlock(
     cand_m = ev.get('candidate_metrics') or {}
     dm_crps = ev.get('dm_crps') or {}
 
-    crps_skill = float(skills.get('crps_skill') or 0.0)
-    brier_skill = float(skills.get('brier_skill') or 0.0)
+    raw_crps = skills.get('crps_skill')
+    raw_brier = skills.get('brier_skill')
+    crps_valid = isinstance(raw_crps, (int, float)) and not isinstance(raw_crps, bool) and math.isfinite(float(raw_crps))
+    brier_valid = isinstance(raw_brier, (int, float)) and not isinstance(raw_brier, bool) and math.isfinite(float(raw_brier))
+    crps_skill = float(raw_crps) if crps_valid else float('nan')
+    brier_skill = float(raw_brier) if brier_valid else float('nan')
     dm_t = dm_crps.get('dm_t_stat')
     cov80 = cand_m.get('cov80')
 
+    # Never allow callers to weaken the sample-size threshold below MIN_OOS_SETTLED_SAMPLES
+    effective_min_samples = max(int(min_samples), MIN_OOS_SETTLED_SAMPLES)
+    # Strict allowlist: only explicitly verified LIVE_PRE_REGISTERED vintages (fail-closed if missing!)
+    issuance_provenance_ok = bool(
+        slim_eval_report.get('issuance_mode') == 'LIVE_PRE_REGISTERED'
+        and not bool(slim_eval_report.get('contains_post_hoc_backfill'))
+        and slim_eval_report.get('live_pre_registration_verified') is True
+    )
+    # Never allow callers to weaken the multiple-comparison family size below 4 (BTC/ETH x V2/V3)
+    family_size = max(4, int((slim_eval_report.get('pairing_integrity') or {}).get('multiple_comparisons_family_size') or 4))
+    effective_dm_threshold = MIN_DM_T_STAT_BONFERRONI_4
+
     g1_slo = slo_report.get('slo_status') == 'SLO_7D_PASS'
-    g2_sample = count >= int(min_samples)
+    g2_sample = count >= effective_min_samples and issuance_provenance_ok
     g3_skill = bool(
-        crps_skill > 0.0
+        crps_valid
+        and brier_valid
+        and crps_skill > 0.0
         and brier_skill > 0.0
         and dm_t is not None
         and isinstance(dm_t, (int, float))
+        and not isinstance(dm_t, bool)
         and math.isfinite(dm_t)
-        and dm_t > MIN_DM_T_STAT
+        and dm_t > effective_dm_threshold
     )
     g4_cov = bool(
         cov80 is not None
         and isinstance(cov80, (int, float))
+        and not isinstance(cov80, bool)
         and math.isfinite(cov80)
         and MIN_COV80 <= float(cov80) <= MAX_COV80
     )
@@ -82,11 +103,24 @@ def evaluate_step06_conditional_unlock(
 
     gates = dict(
         G1_SLO_7D_PASS=dict(passed=g1_slo, observed=slo_report.get('slo_status'), required='SLO_7D_PASS'),
-        G2_SAMPLE_SIZE_30=dict(passed=g2_sample, observed=count, required=int(min_samples)),
+        G2_SAMPLE_SIZE_30=dict(
+            passed=g2_sample,
+            observed=count,
+            required=effective_min_samples,
+            issuance_provenance_ok=issuance_provenance_ok,
+        ),
         G3_STATISTICAL_SKILL_VS_RW=dict(
             passed=g3_skill,
-            observed=dict(crps_skill=crps_skill, brier_skill=brier_skill, dm_crps_t_stat=dm_t),
-            required=dict(crps_skill='>0', brier_skill='>0', dm_crps_t_stat=f'>{MIN_DM_T_STAT}'),
+            observed=dict(
+                crps_skill=(crps_skill if crps_valid else None),
+                brier_skill=(brier_skill if brier_valid else None),
+                dm_crps_t_stat=(dm_t if (isinstance(dm_t, (int, float)) and math.isfinite(dm_t)) else None),
+            ),
+            required=dict(
+                crps_skill='finite >0',
+                brier_skill='finite >0',
+                dm_crps_t_stat=f'finite >{effective_dm_threshold} (Bonferroni m={family_size})',
+            ),
         ),
         G4_CALIBRATION_COVERAGE=dict(
             passed=g4_cov,

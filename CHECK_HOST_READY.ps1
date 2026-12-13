@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Read-only Windows host readiness check before 2h pilot or 24h sustained BTC/ETH collection.
 Does NOT modify system clock, power settings, or send any OKX market requests.
@@ -46,8 +46,12 @@ Write-Output ''
 Write-Output '=== 2. Windows Time Service Status (w32tm /query /status) ==='
 try {
     $w32Status = & "$env:SystemRoot\System32\w32tm.exe" /query /status 2>&1 | Out-String
+    $w32Code = $LASTEXITCODE
     Write-Output $w32Status.Trim()
-    if ($w32Status -match 'Local CMOS Clock|Free-running System Clock') {
+    if ($w32Code -ne 0) {
+        Write-Output "FAIL: w32tm /query /status exited with code $w32Code."
+        $failures.Add('W32TIME_NONZERO_EXIT')
+    } elseif ($w32Status -match 'Local CMOS Clock|Free-running System Clock|本地 CMOS 时钟|自由运行的系统时钟') {
         Write-Output 'WARN/FAIL: Windows Time is running on Local CMOS Clock (not NTP synced!).'
         $failures.Add('W32TIME_NOT_NTP_SYNCED')
     } else {
@@ -61,25 +65,42 @@ try {
 if (-not $SkipNtp) {
     Write-Output ''
     Write-Output '=== 3. Dual-Peer Read-Only NTP Stripchart (Cloudflare + NIST) ==='
+    $peerMedians = @{}
     foreach ($peer in @('time.cloudflare.com', 'time.nist.gov')) {
         $out = & "$env:SystemRoot\System32\w32tm.exe" /stripchart "/computer:$peer" /dataonly /samples:5 /period:1 2>&1 | Out-String
+        $scCode = $LASTEXITCODE
         $matches = [regex]::Matches($out, '([+-][0-9]+[.,][0-9]+)s')
         $vals = @()
         foreach ($m in $matches) {
             $vals += [double]($m.Groups[1].Value.Replace(',', '.'))
         }
-        if ($vals.Count -lt 3) {
-            Write-Output "FAIL: $peer returned fewer than 3 valid samples ($($vals.Count))."
+        if ($scCode -ne 0 -or $vals.Count -lt 3) {
+            Write-Output "FAIL: $peer returned exit=$scCode, samples=$($vals.Count) (< 3 required)."
             $failures.Add("NTP_UNQUALIFIED_$peer")
         } else {
             $sorted = $vals | Sort-Object
-            $med = $sorted[[int]([math]::Floor($sorted.Count / 2))]
+            $mid = [int]([math]::Floor($sorted.Count / 2))
+            $med = if (($sorted.Count % 2) -eq 1) { $sorted[$mid] } else { ($sorted[$mid - 1] + $sorted[$mid]) / 2.0 }
+            $spreadMs = [math]::Round(($sorted[-1] - $sorted[0]) * 1000.0, 2)
             $absMs = [math]::Round([math]::Abs($med) * 1000.0, 2)
-            $label = if ($absMs -le 100.0) { 'PASS (ideal <= 100ms)' } elseif ($absMs -le 250.0) { 'WARN (within 250ms gate, recommend <= 100ms)' } else { 'FAIL (> 250ms hard gate)' }
-            Write-Output ("$peer : samples=$($vals.Count), median=${med}s (|offset|=${absMs}ms) -> $label")
+            $peerMedians[$peer] = $med
+            $label = if ($absMs -le 100.0 -and $spreadMs -le 100.0) { 'PASS (ideal <= 100ms)' } elseif ($absMs -le 250.0 -and $spreadMs -le 100.0) { 'WARN (within 250ms gate, recommend <= 100ms)' } else { 'FAIL (> 250ms offset or > 100ms spread)' }
+            Write-Output ("$peer : samples=$($vals.Count), median=${med}s (|offset|=${absMs}ms, spread=${spreadMs}ms) -> $label")
             if ($absMs -gt 250.0) {
                 $failures.Add("NTP_EXCEEDS_250MS_$peer")
             }
+            if ($spreadMs -gt 100.0) {
+                $failures.Add("NTP_SPREAD_EXCEEDS_100MS_$peer")
+            }
+        }
+    }
+    if ($peerMedians.Count -eq 2) {
+        $diffMs = [math]::Round([math]::Abs($peerMedians['time.cloudflare.com'] - $peerMedians['time.nist.gov']) * 1000.0, 2)
+        if ($diffMs -gt 50.0) {
+            Write-Output "FAIL: Inter-peer median divergence ${diffMs}ms > 50ms hard gate."
+            $failures.Add('NTP_PEERS_DISAGREE_GT_50MS')
+        } else {
+            Write-Output "PASS: Inter-peer median divergence ${diffMs}ms <= 50ms."
         }
     }
 } else {

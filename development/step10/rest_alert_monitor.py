@@ -475,10 +475,29 @@ def read_alert_summary(
             db.execute('PRAGMA query_only=ON')
             ep_rows = db.execute('SELECT run_id, asset, condition, active FROM episodes').fetchall()
             active_eps = {(r['run_id'], r['asset'], r['condition']): bool(r['active']) for r in ep_rows}
-            alert_rows = db.execute(
-                'SELECT id, created_at, payload, delivery FROM alerts ORDER BY created_at DESC LIMIT ?',
-                (max(20, max_history * 4),),
-            ).fetchall()
+            alert_rows = list(
+                db.execute(
+                    'SELECT id, created_at, payload, delivery FROM alerts ORDER BY created_at DESC LIMIT ?',
+                    (max(20, max_history * 4),),
+                ).fetchall()
+            )
+            # Ensure active episodes for current run are NEVER evicted by global LIMIT
+            seen_ids = {r['id'] for r in alert_rows}
+            for (ep_run, ep_asset, ep_cond), is_act in active_eps.items():
+                if not is_act or ep_run != run_id:
+                    continue
+                extra = db.execute(
+                    """SELECT id, created_at, payload, delivery FROM alerts
+                       WHERE json_extract(payload, '$.run_id')=?
+                         AND json_extract(payload, '$.instrument')=?
+                         AND json_extract(payload, '$.condition')=?
+                       ORDER BY created_at DESC LIMIT 2""",
+                    (ep_run, ep_asset, ep_cond),
+                ).fetchall()
+                for er in extra:
+                    if er['id'] not in seen_ids:
+                        alert_rows.append(er)
+                        seen_ids.add(er['id'])
     except (sqlite3.Error, OSError, ValueError):
         return dict(base, alerts_status='JOURNAL_UNREADABLE')
 
@@ -502,13 +521,14 @@ def read_alert_summary(
             age_s = (cutoff - obs_dt).total_seconds()
         except ValueError:
             continue
+        ep_active = active_eps.get((p_run, inst, cond), False)
         is_current = (
             bool(live_gate_ok)
             and p_run == run_id
-            and active_eps.get((p_run, inst, cond), False)
+            and ep_active
             and bool(payload.get('active'))
             and (p_run, inst, cond) not in seen_active
-            and 0 <= age_s <= alert_ttl_seconds
+            and age_s >= 0
         )
         item = dict(
             id=row['id'],

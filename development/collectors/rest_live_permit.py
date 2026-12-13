@@ -262,7 +262,18 @@ class Ledger:
                     epoch INTEGER PRIMARY KEY, anchor TEXT NOT NULL, boot_session_id TEXT NOT NULL,
                     instance_id TEXT, preflight_path TEXT, preflight_sha256 TEXT,
                     preflight_at TEXT, preflight_expires_at TEXT,
-                    quarantined INTEGER NOT NULL DEFAULT 0, reason TEXT) STRICT;''')
+                    quarantined INTEGER NOT NULL DEFAULT 0, reason TEXT) STRICT;
+                    CREATE TABLE clock_preflight_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    epoch INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    anchor TEXT NOT NULL,
+                    instance_id TEXT,
+                    preflight_path TEXT NOT NULL,
+                    preflight_sha256 TEXT NOT NULL,
+                    preflight_at TEXT NOT NULL,
+                    preflight_expires_at TEXT NOT NULL,
+                    uncertainty_seconds REAL) STRICT;''')
                 db.execute('''INSERT INTO grant_state(id,sha,anchor,clock_epoch,boot_session_id,release_id,release_manifest_sha256)
                               VALUES(1,?,?,1,?,?,?)''',
                            (self.grant_sha, anchor_json, boot_id, rel_id, rel_sha))
@@ -298,21 +309,22 @@ class Ledger:
             need(not rule['error'], 'LIVE_GRANT_CLOCK_CHANGED:'+str(rule['error']))
         return (self.end-now).total_seconds()
 
-    def active(self, row, at):
+    def active(self, row, at, *, allow_quarantined_reanchor: bool = False):
         need(row['closed_reason'] is None, 'LIVE_GRANT_FINISHED:'+str(row['closed_reason']))
         need(not cancelled(self.id), 'SUSTAINED_OPERATOR_CANCELLED' if self.run_scope==tracks.SUSTAINED else 'LIVE_GRANT_CANCELLED')
         row_keys = set(row.keys())
         if 'boot_session_id' in row_keys and row['boot_session_id']:
             need(row['boot_session_id'] == boot_session_id(), 'LIVE_SYSTEM_REBOOT_INVALIDATES_GRANT')
-        if 'epoch_quarantined' in row_keys:
+        if 'epoch_quarantined' in row_keys and not allow_quarantined_reanchor:
             need(not row['epoch_quarantined'], 'LIVE_CLOCK_EPOCH_QUARANTINED:'+str(row['epoch_quarantine_reason'] or 'UNKNOWN'))
-        return self.window(at, row['anchor'])
+        return self.window(at, None if allow_quarantined_reanchor else row['anchor'])
 
-    def register(self, role, owner, parent=None, *, instance_id=None):
+    def register(self, role, owner, parent=None, *, instance_id=None, allow_quarantined_reanchor: bool = False):
         with closing(self.db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = self.state(db)
-            left = self.active(row,rest_clock.capture())
+            allow_q = bool(allow_quarantined_reanchor and role == 'supervisor' and self.run_scope == tracks.SUSTAINED)
+            left = self.active(row, rest_clock.capture(), allow_quarantined_reanchor=allow_q)
             if role=='supervisor':
                 if self.run_scope==tracks.SUSTAINED and row['supervisor'] is not None:
                     restart = db.execute('SELECT count(*) FROM sustained_restarts').fetchone()[0]
@@ -327,12 +339,61 @@ class Ledger:
                 db.execute('UPDATE grant_state SET collector=? WHERE id=1',(owner,))
             return left
 
+    def _require_sustained_preflight_row(self, row, *, now=None):
+        if self.run_scope != tracks.SUSTAINED:
+            return None
+        row_keys = set(row.keys())
+        p_path = row['preflight_path'] if 'preflight_path' in row_keys else None
+        p_sha = row['preflight_sha256'] if 'preflight_sha256' in row_keys else None
+        ok, err, meta = self._validate_preflight_blob(p_path, p_sha, row, now=now)
+        need(ok, f'LIVE_SEND_GATE_BLOCKED:{err}')
+        return meta
+
+    def require_sustained_send_gate(self, *, now=None):
+        """Enforce sustained clock-preflight gate; non-sustained scopes rely on active()+claim() probe rules."""
+        if self.run_scope != tracks.SUSTAINED:
+            with closing(self.db(readonly=True)) as db:
+                db.execute('BEGIN')
+                row = self.state(db)
+                self.active(row, rest_clock.capture())
+                return dict(ok=True, reason=None, qualified=bool(row['qualified']), sustained_preflight_ok=False)
+        gate = self.live_gate_status(now=now)
+        need(gate['ok'], f"LIVE_SEND_GATE_BLOCKED:{gate['reason']}")
+        need(gate.get('sustained_preflight_ok') is True, f"LIVE_SEND_GATE_BLOCKED:{gate.get('reason') or 'CLOCK_PREFLIGHT_REQUIRED'}")
+        return gate
+
+    def verify_send_authorization(self, seq, target, owner, *, now=None):
+        """Read-only socket-boundary verification of claimed slot, active grant, and sustained clock preflight."""
+        with closing(self.db(readonly=True)) as db:
+            db.execute('BEGIN')
+            row = self.state(db)
+            sample = rest_clock.capture()
+            self.active(row, sample)
+            need(row['collector'] == owner, 'LIVE_COLLECTOR_OWNER_MISMATCH')
+            slot = db.execute(
+                'SELECT seq, target, owner, claimed FROM slots WHERE seq=?',
+                (seq,),
+            ).fetchone()
+            need(
+                slot is not None
+                and slot['target'] == target
+                and slot['owner'] == owner
+                and slot['claimed'] == 1,
+                'LIVE_SLOT_NOT_CLAIMED_FOR_SEND',
+            )
+            self._require_sustained_preflight_row(row, now=now)
+            return dict(
+                clock_epoch=int(row['clock_epoch']) if 'clock_epoch' in row.keys() else 1,
+                preflight_sha256=row['preflight_sha256'] if 'preflight_sha256' in row.keys() else None,
+            )
+
     def reserve(self, kind, asset, target, owner):
         with closing(self.db()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = self.state(db)
             sample = rest_clock.capture()
             self.active(row,sample)
+            self._require_sustained_preflight_row(row)
             need(row['collector']==owner, 'LIVE_COLLECTOR_OWNER_MISMATCH')
             seq = db.execute('SELECT COALESCE(max(seq),0)+1 FROM slots').fetchone()[0]
             need(seq<=self.cap, 'REQUEST_LIMIT')
@@ -356,6 +417,7 @@ class Ledger:
             db.execute('BEGIN IMMEDIATE')
             row = self.state(db)
             self.active(row,rest_clock.capture())
+            self._require_sustained_preflight_row(row)
             need(row['collector']==parent and db.execute('''UPDATE slots SET claimed=1
                  WHERE seq=? AND target=? AND owner=? AND claimed=0''',(seq,target,parent)).rowcount==1,
                  'LIVE_REQUEST_RESERVATION_NOT_CLAIMABLE')
@@ -467,6 +529,36 @@ class Ledger:
                    SET anchor=?, instance_id=?, preflight_path=?, preflight_sha256=?, preflight_at=?, preflight_expires_at=?
                    WHERE epoch=?''',
                 (anchor_json, row['instance_id'], str(path), expected_sha, meta['at'], meta['expires_at'], row['clock_epoch']),
+            )
+            db.execute(
+                '''CREATE TABLE IF NOT EXISTS clock_preflight_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    epoch INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    anchor TEXT NOT NULL,
+                    instance_id TEXT,
+                    preflight_path TEXT NOT NULL,
+                    preflight_sha256 TEXT NOT NULL,
+                    preflight_at TEXT NOT NULL,
+                    preflight_expires_at TEXT NOT NULL,
+                    uncertainty_seconds REAL) STRICT'''
+            )
+            db.execute(
+                '''INSERT INTO clock_preflight_history(
+                    epoch, recorded_at, anchor, instance_id, preflight_path, preflight_sha256,
+                    preflight_at, preflight_expires_at, uncertainty_seconds)
+                   VALUES(?,?,?,?,?,?,?,?,?)''',
+                (
+                    row['clock_epoch'],
+                    anchor_sample['utc'],
+                    anchor_json,
+                    row['instance_id'],
+                    str(path),
+                    expected_sha,
+                    meta['at'],
+                    meta['expires_at'],
+                    meta.get('uncertainty'),
+                ),
             )
 
     def quarantine_clock_epoch(self, reason, *, expected_epoch=None):

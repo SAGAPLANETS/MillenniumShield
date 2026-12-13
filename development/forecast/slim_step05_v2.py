@@ -126,6 +126,8 @@ def issue_slim_step05_from_bus(
     horizon_seconds: int = 14400,
     bar_interval: str = '1H',
     require_causal: bool = False,
+    issuance_mode: str = 'UNSPECIFIED',
+    reference_bar_close_at: str | None = None,
     cfg: rm2.RegimeV2Config = rm2.RegimeV2Config(),
 ) -> dict[str, Any]:
     """Issue a strictly causal SLIM_STEP05_REGIME_V2 vintage from Bus V5 into ShadowForwardLedger."""
@@ -150,6 +152,8 @@ def issue_slim_step05_from_bus(
     if len(closes) < max(cfg.vol_warmup + 4, cfg.ou_min_pairs + 2):
         raise ValueError(f'INSUFFICIENT_CAUSAL_BARS:{len(closes)}')
 
+    if reference_bar_close_at is not None and bus.stamp(reference_bar_close_at) != bars[-1]['close_at']:
+        raise ValueError('REFERENCE_BAR_CLOSE_MISMATCH')
     input_sha = sha256(
         json.dumps([(r['record_key'], r['revision'], r['close_at'], r['close']) for r in bars], separators=(',', ':')).encode('utf-8')
     ).hexdigest()
@@ -159,6 +163,7 @@ def issue_slim_step05_from_bus(
         model_id=MODEL_ID,
         instrument=instrument,
         issued_at=cutoff_iso,
+        reference_bar_close_at=reference_bar_close_at,
         horizon_seconds=horizon_seconds,
         reference_price=fc['reference_price'],
         p_up=fc['prob_up'],
@@ -166,6 +171,10 @@ def issue_slim_step05_from_bus(
         q50=fc['p50_price'],
         q90=fc['p90_price'],
         input_bars_sha256=input_sha,
+        issuance_mode=issuance_mode,
+        exchange='OKX',
+        bar_interval=bar_interval,
+        price_basis='TRADE',
     )
     return dict(vintage=vintage, forecast=fc)
 
@@ -177,31 +186,72 @@ def evaluate_slim_vs_random_walk(
     horizon_seconds: int,
     candidate_model: str = MODEL_ID,
     min_samples: int = 30,
-    hac_lag: int = 0,
+    hac_lag: int | None = None,
+    allowed_issuance_modes: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    """Run MR-04 proper-scoring comparison of a slim candidate model vs BASELINE_RANDOM_WALK_V1."""
+    """Run MR-04 proper-scoring comparison of a slim candidate model vs BASELINE_RANDOM_WALK_V1.
+
+    Pairs strictly on matching (issued_at, target_end_at, reference_price, truth_bar_sha256)
+    and tracks issuance_mode provenance (LIVE_PRE_REGISTERED vs POST_HOC_BACKFILL).
+    """
     if horizon_seconds not in SLIM_HORIZONS_SECONDS:
         raise ValueError(f'SLIM_HORIZON_ONLY_4H_OR_24H:{horizon_seconds}')
 
     import sqlite3
     from contextlib import closing
 
+    effective_hac_lag = max(1, horizon_seconds // 14400) if hac_lag is None else int(hac_lag)
+
     with closing(sqlite3.connect(f'file:{ledger.path.as_posix()}?mode=ro', uri=True)) as con:
         con.row_factory = sqlite3.Row
-        rows = con.execute(
-            """SELECT v.model_id, v.issued_at, v.reference_price, v.p_up,
-                      v.q10, v.q50, v.q90,
-                      s.realized_price, s.realized_up
-               FROM shadow_vintages v
-               JOIN shadow_settlements s ON s.vintage_id = v.vintage_id
-               WHERE v.instrument=? AND v.horizon_seconds=?
-                 AND v.model_id IN (?, 'BASELINE_RANDOM_WALK_V1')
-               ORDER BY v.issued_at ASC""",
-            (instrument, horizon_seconds, candidate_model),
-        ).fetchall()
+        has_prov = bool(
+            con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shadow_vintage_provenance'"
+            ).fetchone()
+        )
+        if has_prov:
+            rows = con.execute(
+                """SELECT v.vintage_id, v.model_id, v.issued_at, v.target_end_at, v.reference_price,
+                          v.p_up, v.q10, v.q50, v.q90, v.payload_json,
+                          p.recorded_at_utc, p.issuance_mode AS prov_issuance_mode,
+                          s.realized_price, s.realized_up, s.truth_bar_sha256
+                   FROM shadow_vintages v
+                   LEFT JOIN shadow_vintage_provenance p ON p.vintage_id = v.vintage_id
+                   JOIN shadow_settlements s ON s.vintage_id = v.vintage_id
+                   WHERE v.instrument=? AND v.horizon_seconds=?
+                     AND v.model_id IN (?, 'BASELINE_RANDOM_WALK_V1')
+                   ORDER BY v.target_end_at ASC, v.issued_at ASC""",
+                (instrument, horizon_seconds, candidate_model),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                """SELECT v.vintage_id, v.model_id, v.issued_at, v.target_end_at, v.reference_price,
+                          v.p_up, v.q10, v.q50, v.q90, v.payload_json,
+                          NULL AS recorded_at_utc, NULL AS prov_issuance_mode,
+                          s.realized_price, s.realized_up, s.truth_bar_sha256
+                   FROM shadow_vintages v
+                   JOIN shadow_settlements s ON s.vintage_id = v.vintage_id
+                   WHERE v.instrument=? AND v.horizon_seconds=?
+                     AND v.model_id IN (?, 'BASELINE_RANDOM_WALK_V1')
+                   ORDER BY v.target_end_at ASC, v.issued_at ASC""",
+                (instrument, horizon_seconds, candidate_model),
+            ).fetchall()
 
-    by_ts: dict[str, dict[str, dict[str, Any]]] = {}
+    by_key: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
+    late_live_registrations = 0
     for r in rows:
+        payload = {}
+        try:
+            payload = json.loads(r['payload_json']) if r['payload_json'] else {}
+        except (TypeError, ValueError):
+            payload = {}
+        imode = str(r['prov_issuance_mode'] or payload.get('issuance_mode') or 'UNSPECIFIED')
+        rec_at = r['recorded_at_utc']
+        live_timing_ok = bool(rec_at is not None and str(rec_at) < str(r['target_end_at']))
+        if imode == 'LIVE_PRE_REGISTERED' and not live_timing_ok:
+            late_live_registrations += 1
+        if allowed_issuance_modes is not None and imode not in allowed_issuance_modes:
+            continue
         ref = float(r['reference_price'])
         realized_ret = (float(r['realized_price']) - ref) / ref
         p10 = (float(r['q10']) - ref) / ref
@@ -209,6 +259,14 @@ def evaluate_slim_vs_random_walk(
         p90 = (float(r['q90']) - ref) / ref
         est_std = max(1e-6, (p90 - p10) / (2.0 * Z_80))
         rec = dict(
+            vintage_id=r['vintage_id'],
+            issued_at=r['issued_at'],
+            target_end_at=r['target_end_at'],
+            recorded_at_utc=rec_at,
+            live_timing_ok=live_timing_ok,
+            reference_price=ref,
+            truth_bar_sha256=r['truth_bar_sha256'],
+            issuance_mode=imode,
             prob_up=float(r['p_up']),
             p10=p10,
             p50=p50,
@@ -218,23 +276,209 @@ def evaluate_slim_vs_random_walk(
             realized_return=realized_ret,
             realized_up=int(r['realized_up']),
         )
-        by_ts.setdefault(r['issued_at'], {})[r['model_id']] = rec
+        pair_key = (r['target_end_at'], r['issued_at'])
+        by_key.setdefault(pair_key, {}).setdefault(r['model_id'], []).append(rec)
 
     cand_recs: list[dict[str, Any]] = []
     base_recs: list[dict[str, Any]] = []
-    for ts in sorted(by_ts.keys()):
-        pair = by_ts[ts]
-        if candidate_model in pair and 'BASELINE_RANDOM_WALK_V1' in pair:
-            cand_recs.append(pair[candidate_model])
-            base_recs.append(pair['BASELINE_RANDOM_WALK_V1'])
+    mismatched_pairs = 0
+    duplicate_conflicts = 0
+    modes_seen: set[str] = set()
+    all_live_timing_verified = True
 
-    report = ps2.evaluate_vs_baseline(cand_recs, base_recs, min_samples=min_samples, hac_lag=hac_lag)
+    for pk in sorted(by_key.keys()):
+        bucket = by_key[pk]
+        c_list = bucket.get(candidate_model, [])
+        b_list = bucket.get('BASELINE_RANDOM_WALK_V1', [])
+        if not c_list or not b_list:
+            continue
+        if len(c_list) > 1 or len(b_list) > 1:
+            duplicate_conflicts += 1
+            continue
+        c_rec, b_rec = c_list[0], b_list[0]
+        if (
+            abs(c_rec['reference_price'] - b_rec['reference_price']) > 1e-9
+            or c_rec['truth_bar_sha256'] != b_rec['truth_bar_sha256']
+        ):
+            mismatched_pairs += 1
+            continue
+        modes_seen.add(c_rec['issuance_mode'])
+        modes_seen.add(b_rec['issuance_mode'])
+        if not (c_rec['live_timing_ok'] and b_rec['live_timing_ok']):
+            all_live_timing_verified = False
+        cand_recs.append(c_rec)
+        base_recs.append(b_rec)
+
+    report = ps2.evaluate_vs_baseline(cand_recs, base_recs, min_samples=min_samples, hac_lag=effective_hac_lag)
+    contains_backfill = 'POST_HOC_BACKFILL' in modes_seen
+    strict_live_verified = bool(
+        cand_recs
+        and modes_seen == {'LIVE_PRE_REGISTERED'}
+        and all_live_timing_verified
+        and late_live_registrations == 0
+    )
     return dict(
         schema=SCHEMA_VERSION,
         instrument=instrument,
         horizon_seconds=horizon_seconds,
         candidate_model=candidate_model,
         baseline_model='BASELINE_RANDOM_WALK_V1',
+        hac_lag_used=effective_hac_lag,
+        issuance_modes_observed=sorted(modes_seen),
+        contains_post_hoc_backfill=contains_backfill,
+        live_pre_registration_verified=strict_live_verified,
+        late_live_registrations_detected=late_live_registrations,
+        issuance_mode=(
+            'LIVE_PRE_REGISTERED' if strict_live_verified else (
+                'POST_HOC_BACKFILL' if contains_backfill else (
+                    sorted(modes_seen)[0] if len(modes_seen) == 1 else 'MIXED_OR_EMPTY'
+                )
+            )
+        ),
+        pairing_integrity=dict(
+            valid_pairs=len(cand_recs),
+            mismatched_pairs_excluded=mismatched_pairs,
+            duplicate_conflicts_excluded=duplicate_conflicts,
+            multiple_comparisons_family_size=4,
+        ),
+        evaluation=report,
+        **SAFETY,
+    )
+
+
+def evaluate_live_ledgers_vs_random_walk(
+    ledger_paths: list[Path | str],
+    *,
+    instrument: str,
+    horizon_seconds: int,
+    candidate_model: str = MODEL_ID,
+    min_samples: int = 30,
+    hac_lag: int | None = None,
+) -> dict[str, Any]:
+    """Strictly read-only aggregation across multiple per-capture `shadow_forward_live.sqlite` files."""
+    if horizon_seconds not in SLIM_HORIZONS_SECONDS:
+        raise ValueError(f'SLIM_HORIZON_ONLY_4H_OR_24H:{horizon_seconds}')
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path as _Path
+
+    effective_hac_lag = max(1, horizon_seconds // 14400) if hac_lag is None else int(hac_lag)
+    # Pair STRICTLY within the same ledger file (never cross-pair candidate from ledger A with baseline from ledger B)
+    # and never silently overwrite duplicate keys!
+    by_ledger_key: dict[tuple[str, str, str], dict[str, list[dict[str, Any]]]] = {}
+    modes_seen: set[str] = set()
+    all_live_timing_verified = True
+    late_live = 0
+    duplicate_conflicts = 0
+    mismatched_pairs = 0
+    ledgers_read = 0
+
+    for lp in ledger_paths:
+        p = _Path(lp)
+        if not p.is_file():
+            continue
+        wal_p = _Path(str(p) + '-wal')
+        if wal_p.is_file() and wal_p.stat().st_size > 0:
+            raise ValueError(f'UNCHECKPOINTED_LIVE_LEDGER_WAL_FORBIDDEN:{wal_p}')
+        ledgers_read += 1
+        lp_id = str(p.resolve())
+        with closing(sqlite3.connect(f'file:{p.as_posix()}?mode=ro', uri=True)) as con:
+            con.row_factory = sqlite3.Row
+            has_prov = bool(
+                con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shadow_vintage_provenance'").fetchone()
+            )
+            q = (
+                """SELECT v.vintage_id, v.model_id, v.issued_at, v.target_end_at, v.reference_price,
+                          v.p_up, v.q10, v.q50, v.q90, v.payload_json,
+                          p.recorded_at_utc, p.issuance_mode AS prov_issuance_mode,
+                          s.realized_price, s.realized_up, s.truth_bar_sha256
+                   FROM shadow_vintages v
+                   LEFT JOIN shadow_vintage_provenance p ON p.vintage_id = v.vintage_id
+                   JOIN shadow_settlements s ON s.vintage_id = v.vintage_id
+                   WHERE v.instrument=? AND v.horizon_seconds=?
+                     AND v.model_id IN (?, 'BASELINE_RANDOM_WALK_V1')"""
+                if has_prov else
+                """SELECT v.vintage_id, v.model_id, v.issued_at, v.target_end_at, v.reference_price,
+                          v.p_up, v.q10, v.q50, v.q90, v.payload_json,
+                          NULL AS recorded_at_utc, NULL AS prov_issuance_mode,
+                          s.realized_price, s.realized_up, s.truth_bar_sha256
+                   FROM shadow_vintages v
+                   JOIN shadow_settlements s ON s.vintage_id = v.vintage_id
+                   WHERE v.instrument=? AND v.horizon_seconds=?
+                     AND v.model_id IN (?, 'BASELINE_RANDOM_WALK_V1')"""
+            )
+            for r in con.execute(q, (instrument, horizon_seconds, candidate_model)).fetchall():
+                payload = json.loads(r['payload_json']) if r['payload_json'] else {}
+                imode = str(r['prov_issuance_mode'] or payload.get('issuance_mode') or 'UNSPECIFIED')
+                rec_at = r['recorded_at_utc']
+                live_ok = bool(rec_at is not None and str(rec_at) < str(r['target_end_at']))
+                if imode == 'LIVE_PRE_REGISTERED' and not live_ok:
+                    late_live += 1
+                ref = float(r['reference_price'])
+                p10 = (float(r['q10']) - ref) / ref
+                p50 = (float(r['q50']) - ref) / ref
+                p90 = (float(r['q90']) - ref) / ref
+                rec = dict(
+                    reference_price=ref,
+                    truth_bar_sha256=r['truth_bar_sha256'],
+                    issuance_mode=imode,
+                    live_timing_ok=live_ok,
+                    prob_up=float(r['p_up']),
+                    p10=p10, p50=p50, p90=p90,
+                    mean_return=p50,
+                    std_return=max(1e-6, (p90 - p10) / (2.0 * Z_80)),
+                    realized_return=(float(r['realized_price']) - ref) / ref,
+                    realized_up=int(r['realized_up']),
+                )
+                by_ledger_key.setdefault((lp_id, r['target_end_at'], r['issued_at']), {}).setdefault(r['model_id'], []).append(rec)
+
+    # Deduplicate across ledgers only when identical (target_end_at, issued_at) doesn't conflict across ledgers
+    seen_time_keys: set[tuple[str, str]] = set()
+    cand_recs: list[dict[str, Any]] = []
+    base_recs: list[dict[str, Any]] = []
+    for lp_id, t_end, t_iss in sorted(by_ledger_key.keys(), key=lambda x: (x[1], x[2], x[0])):
+        bucket = by_ledger_key[(lp_id, t_end, t_iss)]
+        c_list = bucket.get(candidate_model, [])
+        b_list = bucket.get('BASELINE_RANDOM_WALK_V1', [])
+        if not c_list or not b_list:
+            continue
+        if len(c_list) > 1 or len(b_list) > 1 or (t_end, t_iss) in seen_time_keys:
+            duplicate_conflicts += 1
+            continue
+        c_rec, b_rec = c_list[0], b_list[0]
+        if abs(c_rec['reference_price'] - b_rec['reference_price']) > 1e-9 or c_rec['truth_bar_sha256'] != b_rec['truth_bar_sha256']:
+            mismatched_pairs += 1
+            continue
+        seen_time_keys.add((t_end, t_iss))
+        modes_seen.add(c_rec['issuance_mode'])
+        modes_seen.add(b_rec['issuance_mode'])
+        if not (c_rec['live_timing_ok'] and b_rec['live_timing_ok']):
+            all_live_timing_verified = False
+        cand_recs.append(c_rec)
+        base_recs.append(b_rec)
+
+    report = ps2.evaluate_vs_baseline(cand_recs, base_recs, min_samples=min_samples, hac_lag=effective_hac_lag)
+    contains_backfill = 'POST_HOC_BACKFILL' in modes_seen
+    strict_live_verified = bool(cand_recs and modes_seen == {'LIVE_PRE_REGISTERED'} and all_live_timing_verified and late_live == 0)
+    return dict(
+        schema=SCHEMA_VERSION,
+        ledgers_read=ledgers_read,
+        instrument=instrument,
+        horizon_seconds=horizon_seconds,
+        candidate_model=candidate_model,
+        baseline_model='BASELINE_RANDOM_WALK_V1',
+        hac_lag_used=effective_hac_lag,
+        issuance_modes_observed=sorted(modes_seen),
+        contains_post_hoc_backfill=contains_backfill,
+        live_pre_registration_verified=strict_live_verified,
+        late_live_registrations_detected=late_live,
+        issuance_mode=('LIVE_PRE_REGISTERED' if strict_live_verified else ('POST_HOC_BACKFILL' if contains_backfill else 'UNVERIFIED_OR_LEGACY')),
+        pairing_integrity=dict(
+            valid_pairs=len(cand_recs),
+            mismatched_pairs_excluded=mismatched_pairs,
+            duplicate_conflicts_excluded=duplicate_conflicts,
+            multiple_comparisons_family_size=4,
+        ),
         evaluation=report,
         **SAFETY,
     )

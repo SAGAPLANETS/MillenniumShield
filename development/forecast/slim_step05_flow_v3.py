@@ -214,9 +214,15 @@ def issue_flow_v3_from_bus(
     horizon_seconds: int = 14400,
     bar_interval: str = '1H',
     require_causal: bool = False,
+    issuance_mode: str = 'UNSPECIFIED',
+    reference_bar_close_at: str | None = None,
+    max_oi_age_seconds: float = 3600.0,
+    max_predicted_funding_age_seconds: float = 3600.0,
+    max_settled_funding_age_seconds: float = 28800.0,
     cfg: rm2.RegimeV2Config = rm2.RegimeV2Config(),
 ) -> dict[str, Any]:
     """Issue a strictly causal SLIM_STEP05_FLOW_V3 vintage from Bus V5 into ShadowForwardLedger."""
+    from datetime import datetime
     if horizon_seconds not in SLIM_HORIZONS_SECONDS:
         raise ValueError(f'SLIM_HORIZON_ONLY_4H_OR_24H:{horizon_seconds}')
     bar_sec = sfl.BAR_SECONDS.get(bar_interval)
@@ -224,6 +230,7 @@ def issue_flow_v3_from_bus(
         raise ValueError('INCOMPATIBLE_BAR_INTERVAL_AND_HORIZON')
     horizon_steps = horizon_seconds // bar_sec
     cutoff_iso = bus.stamp(issued_at)
+    cutoff_dt = datetime.fromisoformat(cutoff_iso)
 
     with bus_db.read() as rd:
         bar_rows = bus.as_of_causal(rd, 'market_bars', cutoff_iso, closed_only=True, require_causal=require_causal)
@@ -238,33 +245,51 @@ def issue_flow_v3_from_bus(
     volumes = [float(r['volume']) for r in bars]
     if len(closes) < max(cfg.vol_warmup + 4, cfg.ou_min_pairs + 2):
         raise ValueError(f'INSUFFICIENT_CAUSAL_BARS:{len(closes)}')
+    if reference_bar_close_at is not None and bus.stamp(reference_bar_close_at) != bars[-1]['close_at']:
+        raise ValueError('REFERENCE_BAR_CLOSE_MISMATCH')
+
+    def _age_sec(ev_iso: str) -> float:
+        return (cutoff_dt - datetime.fromisoformat(ev_iso)).total_seconds()
 
     oi_rows = sorted(
         [r for r in deriv_rows if r['exchange'] == 'OKX' and r['instrument'] == instrument
          and r['kind'] == 'OI' and r['event_time'] <= cutoff_iso],
         key=lambda r: r['event_time'],
     )
-    oi_values = [float(r['value']) for r in oi_rows[-48:]]
+    # Enforce freshness on latest OI observation; drop stale series rather than feeding outdated leverage
+    if oi_rows and _age_sec(oi_rows[-1]['event_time']) > max_oi_age_seconds:
+        oi_used = []
+    else:
+        oi_used = oi_rows[-48:]
+    oi_values = [float(r['value']) for r in oi_used]
 
-    pf_rows = sorted(
+    pf_candidates = sorted(
         [r for r in deriv_rows if r['exchange'] == 'OKX' and r['instrument'] == instrument
          and r['kind'] == 'PREDICTED_FUNDING' and r['event_time'] <= cutoff_iso],
         key=lambda r: r['event_time'],
     )
-    if not pf_rows:
-        pf_rows = sorted(
-            [r for r in deriv_rows if r['exchange'] == 'OKX' and r['instrument'] == instrument
-             and r['kind'] == 'SETTLED_FUNDING' and r['event_time'] <= cutoff_iso],
-            key=lambda r: r['event_time'],
-        )
-    funding_values = [float(r['value']) for r in pf_rows[-16:]]
+    sf_candidates = sorted(
+        [r for r in deriv_rows if r['exchange'] == 'OKX' and r['instrument'] == instrument
+         and r['kind'] == 'SETTLED_FUNDING' and r['event_time'] <= cutoff_iso],
+        key=lambda r: r['event_time'],
+    )
+    pf_fresh = bool(pf_candidates) and _age_sec(pf_candidates[-1]['event_time']) <= max_predicted_funding_age_seconds
+    sf_fresh = bool(sf_candidates) and _age_sec(sf_candidates[-1]['event_time']) <= max_settled_funding_age_seconds
+    if pf_fresh and (not sf_fresh or pf_candidates[-1]['event_time'] >= sf_candidates[-1]['event_time']):
+        funding_used = pf_candidates[-16:]
+    elif sf_fresh:
+        funding_used = sf_candidates[-16:]
+    else:
+        funding_used = []
+    funding_values = [float(r['value']) for r in funding_used]
 
+    # Hash the EXACT slices actually consumed by compute_flow_v3_forecast (bars + full oi_used + full funding_used)
     input_sha = sha256(
         json.dumps(
             dict(
                 bars=[(r['record_key'], r['revision'], r['close_at'], r['close'], r['volume']) for r in bars],
-                oi=[(r['record_key'], r['event_time'], r['value']) for r in oi_rows[-12:]],
-                funding=[(r['record_key'], r['event_time'], r['value']) for r in pf_rows[-4:]],
+                oi=[(r['record_key'], r['revision'], r['event_time'], r['value']) for r in oi_used],
+                funding=[(r['record_key'], r['revision'], r['kind'], r['event_time'], r['value']) for r in funding_used],
             ),
             sort_keys=True,
             separators=(',', ':'),
@@ -276,6 +301,7 @@ def issue_flow_v3_from_bus(
         model_id=MODEL_ID,
         instrument=instrument,
         issued_at=cutoff_iso,
+        reference_bar_close_at=reference_bar_close_at,
         horizon_seconds=horizon_seconds,
         reference_price=fc['reference_price'],
         p_up=fc['prob_up'],
@@ -283,5 +309,9 @@ def issue_flow_v3_from_bus(
         q50=fc['p50_price'],
         q90=fc['p90_price'],
         input_bars_sha256=input_sha,
+        issuance_mode=issuance_mode,
+        exchange='OKX',
+        bar_interval=bar_interval,
+        price_basis='TRADE',
     )
     return dict(vintage=vintage, forecast=fc)

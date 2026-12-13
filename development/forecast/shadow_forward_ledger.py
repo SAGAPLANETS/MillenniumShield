@@ -64,6 +64,16 @@ _DDL = (
         interval_80_covered INTEGER NOT NULL CHECK(interval_80_covered IN (0, 1)),
         truth_bar_sha256 TEXT NOT NULL
     ) STRICT""",
+    """CREATE TABLE IF NOT EXISTS shadow_vintage_provenance (
+        vintage_id TEXT PRIMARY KEY REFERENCES shadow_vintages(vintage_id),
+        recorded_at_utc TEXT NOT NULL,
+        issuance_mode TEXT NOT NULL,
+        reference_bar_close_at TEXT NOT NULL,
+        exchange TEXT NOT NULL,
+        bar_interval TEXT NOT NULL,
+        price_basis TEXT NOT NULL,
+        revision_policy TEXT NOT NULL
+    ) STRICT""",
     """CREATE TRIGGER IF NOT EXISTS shadow_vintages_no_update BEFORE UPDATE ON shadow_vintages
        BEGIN SELECT RAISE(ABORT, 'APPEND_ONLY'); END""",
     """CREATE TRIGGER IF NOT EXISTS shadow_vintages_no_delete BEFORE DELETE ON shadow_vintages
@@ -210,12 +220,20 @@ class ShadowForwardLedger:
         q50: float,
         q90: float,
         input_bars_sha256: str,
+        reference_bar_close_at: str | None = None,
+        issuance_mode: str = 'UNSPECIFIED',
+        exchange: str = 'OKX',
+        bar_interval: str = '1H',
+        price_basis: str = 'TRADE',
+        revision_policy: str = 'LATEST_VISIBLE_AT_SETTLEMENT',
     ) -> dict:
         _need(isinstance(model_id, str) and bool(model_id.strip()), 'MODEL_ID_REQUIRED')
         _need(isinstance(instrument, str) and bool(instrument.strip()), 'INSTRUMENT_REQUIRED')
         _need(type(horizon_seconds) is int and horizon_seconds in ALLOWED_HORIZONS, 'UNSUPPORTED_HORIZON')
         issued_iso = bus.stamp(issued_at)
-        target_end_iso = bus.stamp((datetime.fromisoformat(issued_iso) + timedelta(seconds=horizon_seconds)).isoformat())
+        ref_close_iso = bus.stamp(reference_bar_close_at) if reference_bar_close_at is not None else issued_iso
+        _need(ref_close_iso <= issued_iso, 'REFERENCE_BAR_AFTER_ISSUANCE')
+        target_end_iso = bus.stamp((datetime.fromisoformat(ref_close_iso) + timedelta(seconds=horizon_seconds)).isoformat())
         ref = _finite_pos(reference_price, 'reference_price')
         p = float(p_up)
         _need(math.isfinite(p) and 0.0 <= p <= 1.0, 'INVALID_PROBABILITY')
@@ -229,6 +247,7 @@ class ShadowForwardLedger:
             'instrument': instrument,
             'horizon_seconds': horizon_seconds,
             'issued_at': issued_iso,
+            'reference_bar_close_at': ref_close_iso,
             'target_end_at': target_end_iso,
             'reference_price': ref,
             'p_up': p,
@@ -236,21 +255,50 @@ class ShadowForwardLedger:
             'q50': v50,
             'q90': v90,
             'input_bars_sha256': input_bars_sha256,
+            'issuance_mode': issuance_mode,
+            'exchange': exchange,
+            'bar_interval': bar_interval,
+            'price_basis': price_basis,
+            'revision_policy': revision_policy,
             **SAFETY,
         }
         payload_json = _canonical(doc)
         vintage_id = sha256(payload_json.encode('utf-8')).hexdigest()
+        recorded_now = bus.stamp(datetime.now(timezone.utc).isoformat())
+        if issuance_mode == 'LIVE_PRE_REGISTERED':
+            _need(recorded_now < target_end_iso, 'LIVE_PRE_REGISTRATION_AFTER_MATURITY_FORBIDDEN')
 
         with closing(self._connect()) as con:
             con.execute('BEGIN IMMEDIATE')
             try:
+                con.execute(
+                    """CREATE TABLE IF NOT EXISTS shadow_vintage_provenance (
+                        vintage_id TEXT PRIMARY KEY REFERENCES shadow_vintages(vintage_id),
+                        recorded_at_utc TEXT NOT NULL,
+                        issuance_mode TEXT NOT NULL,
+                        reference_bar_close_at TEXT NOT NULL,
+                        exchange TEXT NOT NULL,
+                        bar_interval TEXT NOT NULL,
+                        price_basis TEXT NOT NULL,
+                        revision_policy TEXT NOT NULL
+                    ) STRICT"""
+                )
                 existing = con.execute(
                     'SELECT payload_json FROM shadow_vintages WHERE vintage_id=?', (vintage_id,)
                 ).fetchone()
                 if existing is not None:
                     _need(existing['payload_json'] == payload_json, 'VINTAGE_IDEMPOTENCY_CONFLICT')
+                    prov = con.execute(
+                        'SELECT recorded_at_utc FROM shadow_vintage_provenance WHERE vintage_id=?',
+                        (vintage_id,),
+                    ).fetchone()
                     con.commit()
-                    return dict(doc, vintage_id=vintage_id, inserted=False)
+                    return dict(
+                        doc,
+                        vintage_id=vintage_id,
+                        recorded_at_utc=(prov['recorded_at_utc'] if prov else None),
+                        inserted=False,
+                    )
                 con.execute(
                     """INSERT INTO shadow_vintages
                        (vintage_id, model_id, instrument, horizon_seconds, issued_at, target_end_at,
@@ -259,11 +307,19 @@ class ShadowForwardLedger:
                     (vintage_id, model_id, instrument, horizon_seconds, issued_iso, target_end_iso,
                      ref, p, v10, v50, v90, input_bars_sha256, payload_json),
                 )
+                con.execute(
+                    """INSERT INTO shadow_vintage_provenance
+                       (vintage_id, recorded_at_utc, issuance_mode, reference_bar_close_at,
+                        exchange, bar_interval, price_basis, revision_policy)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (vintage_id, recorded_now, issuance_mode, ref_close_iso,
+                     exchange, bar_interval, price_basis, revision_policy),
+                )
                 con.commit()
             except BaseException:
                 con.rollback()
                 raise
-        return dict(doc, vintage_id=vintage_id, inserted=True)
+        return dict(doc, vintage_id=vintage_id, recorded_at_utc=recorded_now, inserted=True)
 
     def settle_vintage(
         self,
@@ -382,6 +438,8 @@ def issue_baselines_from_bus(
     horizon_seconds: int = 14400,
     bar_interval: str = '1H',
     require_causal: bool = False,
+    issuance_mode: str = 'UNSPECIFIED',
+    reference_bar_close_at: str | None = None,
 ) -> list[dict]:
     """Issue all 3 naive baseline vintages using only causally visible closed bars at issued_at."""
     _need(bar_interval in BAR_SECONDS, 'UNSUPPORTED_BAR_INTERVAL')
@@ -398,6 +456,9 @@ def issue_baselines_from_bus(
         and b['close_at'] <= cutoff_iso
     ]
     scoped.sort(key=lambda b: b['close_at'])
+    _need(bool(scoped), 'INSUFFICIENT_BARS_FOR_BASELINES')
+    if reference_bar_close_at is not None:
+        _need(bus.stamp(reference_bar_close_at) == scoped[-1]['close_at'], 'REFERENCE_BAR_CLOSE_MISMATCH')
     closes = [float(b['close']) for b in scoped]
     input_sha = sha256(
         _canonical([(b['record_key'], b['revision'], b['close_at'], b['close']) for b in scoped]).encode('utf-8')
@@ -411,12 +472,17 @@ def issue_baselines_from_bus(
                 instrument=instrument,
                 horizon_seconds=horizon_seconds,
                 issued_at=cutoff_iso,
+                reference_bar_close_at=reference_bar_close_at,
                 reference_price=pred['reference_price'],
                 p_up=pred['p_up'],
                 q10=pred['q10'],
                 q50=pred['q50'],
                 q90=pred['q90'],
                 input_bars_sha256=input_sha,
+                issuance_mode=issuance_mode,
+                exchange='OKX',
+                bar_interval=bar_interval,
+                price_basis='TRADE',
             )
         )
     return issued
@@ -439,16 +505,27 @@ def settle_mature_from_bus(
     with bus_db.read() as rd:
         visible_bars = bus.as_of_causal(rd, 'market_bars', cutoff_iso, closed_only=True, require_causal=require_causal)
 
-    by_key: dict[tuple[str, str], dict] = {}
+    by_full_key: dict[tuple[str, str, str, str, str], dict] = {}
     for b in visible_bars:
-        if b['exchange'] == 'OKX' and b['interval'] == bar_interval and b['price_basis'] == 'TRADE':
-            by_key[(b['instrument'], b['close_at'])] = dict(b)
+        key = (b['exchange'], b['instrument'], b['interval'], b['price_basis'], b['close_at'])
+        prev = by_full_key.get(key)
+        if prev is None or (int(b['revision']), int(b['id'])) > (int(prev['revision']), int(prev['id'])):
+            by_full_key[key] = dict(b)
 
     settled = []
     for v in pending:
         if cutoff_iso < v['target_end_at']:
             continue
-        truth = by_key.get((v['instrument'], v['target_end_at']))
+        payload = {}
+        if v.get('payload_json'):
+            try:
+                payload = json.loads(v['payload_json'])
+            except (TypeError, ValueError):
+                payload = {}
+        v_exch = payload.get('exchange', 'OKX')
+        v_int = payload.get('bar_interval', bar_interval)
+        v_basis = payload.get('price_basis', 'TRADE')
+        truth = by_full_key.get((v_exch, v['instrument'], v_int, v_basis, v['target_end_at']))
         if truth is None:
             continue
         if truth['system_received_at'] <= v['issued_at']:

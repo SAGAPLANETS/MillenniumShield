@@ -141,6 +141,9 @@ class P3SloExpansionAndUnlockTests(unittest.TestCase):
         base_eval = dict(
             instrument='BTC-USDT-SWAP',
             horizon_seconds=14400,
+            issuance_mode='LIVE_PRE_REGISTERED',
+            contains_post_hoc_backfill=False,
+            live_pre_registration_verified=True,
             COUNTERTREND_ISOLATED=True,
             COUNTERTREND_LIVE_ENABLED=False,
             AUTO_TRADE='PROHIBITED',

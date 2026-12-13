@@ -194,7 +194,18 @@ def worker(sequence):
             require(state['collector']==os.getppid() and state['closed_reason'] is None, 'LIVE_COLLECTOR_OWNER_MISMATCH')
             require(not (RUN/'stop.requested').is_file(), 'OPERATOR_STOP')
             require(LIVE.window(http_started,state['anchor'])>=REQUEST_WALL_SECONDS, 'DURATION_LIMIT_BEFORE_REQUEST')
-            result = read_http(target, body.write, mark_sent, host=HOST, cap=scope.crypto.CAP, auth_token=auth_token)
+            LIVE.require_sustained_send_gate()
+            def _verify_send_gate(tok):
+                LIVE.verify_send_authorization(tok.sequence, tok.target, os.getppid())
+            result = read_http(
+                target,
+                body.write,
+                mark_sent,
+                host=HOST,
+                cap=scope.crypto.CAP,
+                auth_token=auth_token,
+                gate_verifier=_verify_send_gate,
+            )
             status, date, retry_after, error = result.status, result.http_date, result.retry_after, result.error
         except (OSError, http.client.HTTPException) as exc:
             error = type(exc).__name__
@@ -399,6 +410,25 @@ class TrialTransport:
                     heartbeat_fn=lambda rem: self.log('BACKOFF_HEARTBEAT', collector_pid=os.getpid(), remaining_backoff_seconds=round(rem, 3)),
                 )
                 left = self.remaining()
+            if self.ledger is not None:
+                gate = self.ledger.live_gate_status()
+                if not gate['ok']:
+                    reason = str(gate.get('reason') or 'CLOCK_PREFLIGHT_BLOCKED')
+                    if any(tok in reason for tok in ('CANCELLED', 'FINISHED', 'REBOOT', 'WINDOW_CLOSED', 'QUARANTINED')):
+                        raise TrialStop(reason)
+                    # Hold outbound GETs without burning slots while supervisor refreshes clock preflight
+                    wait_deadline = min(self.deadline - REQUEST_WALL_SECONDS - 1.0, time.monotonic() + 90.0)
+                    self.log('PREFLIGHT_GATE_HOLD', reason=reason, collector_pid=os.getpid())
+                    while time.monotonic() < wait_deadline:
+                        self.sleep(min(5.0, max(0.1, wait_deadline - time.monotonic())))
+                        left = self.remaining()
+                        gate = self.ledger.live_gate_status()
+                        if gate['ok']:
+                            self.log('PREFLIGHT_GATE_RESUMED', clock_epoch=gate.get('clock_epoch'))
+                            break
+                    if not gate['ok']:
+                        raise TrackUnavailable('LIVE_SEND_GATE_BLOCKED:' + str(gate.get('reason') or reason))
+                    left = self.remaining()
         if self.ledger and left <= REQUEST_WALL_SECONDS+1:
             raise TrialStop('DURATION_LIMIT')
         probing = run_scope in ('full',tracks.EXPANDED) and not self.ledger.status()['qualified']
@@ -522,7 +552,8 @@ class TrialTransport:
                 self.stop_reason = decision['reason']
                 self.log('PROTECTIVE_RATE_LIMIT_STOP', **decision)
             elif decision['action'] == 'WAIT':
-                self.log('HTTP_429_BACKOFF_SCHEDULED', kind=kind, instrument=instrument, **decision)
+                ev_name = 'TRANSPORT_CIRCUIT_BREAKER_WAIT' if decision.get('reason') == 'TRANSPORT_OUTAGE_CIRCUIT_BREAKER' else 'HTTP_429_BACKOFF_SCHEDULED'
+                self.log(ev_name, kind=kind, instrument=instrument, **decision)
                 self.backoff.wait_sliced(
                     decision['wait_seconds'],
                     remaining_fn=self.remaining,
@@ -577,12 +608,44 @@ def summarize(scope, db, transport, reason):
                 STEP06_REAL_ROUTE='WAIT', **crypto.SAFETY)
 
 
-def seal():
+def seal(result_summary=None):
+    # Truncate-checkpoint any live shadow/paper SQLite ledgers and verify zero unhashed WAL bytes remain
+    for ledger_name in ('shadow_forward_live.sqlite', 'step11_paper_journal_live.sqlite'):
+        lpath = RUN / ledger_name
+        if lpath.is_file():
+            con = sqlite3.connect(lpath, timeout=5)
+            try:
+                chk = con.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+            finally:
+                con.close()
+            require(chk is not None and chk[0] == 0 and chk[1] == 0, f'LEDGER_WAL_CHECKPOINT_INCOMPLETE:{ledger_name}')
+            wal_p = Path(str(lpath) + '-wal')
+            require(not (wal_p.is_file() and wal_p.stat().st_size > 0), f'LEDGER_WAL_NOT_EMPTY:{ledger_name}')
     files = sorted(path for path in RUN.rglob('*') if path.is_file()
-                   and path.name not in ('collector.log','supervisor.jsonl','stop.requested')
+                   and path.name not in ('collector.log','supervisor.jsonl','stop.requested','SHA256SUMS.txt','SHA256SUMS.txt.tmp','SEALED.json','SEALED.json.tmp')
                    and not path.name.endswith(('-shm','.collector-lock')))
-    with (RUN/'SHA256SUMS.txt').open('x', encoding='utf-8', newline='\n') as manifest:
+    tmp_manifest = RUN/'SHA256SUMS.txt.tmp'
+    final_manifest = RUN/'SHA256SUMS.txt'
+    with tmp_manifest.open('w', encoding='utf-8', newline='\n') as manifest:
         manifest.writelines(f'{digest(path)}  {path.relative_to(RUN).as_posix()}\n' for path in files)
+        manifest.flush()
+        os.fsync(manifest.fileno())
+    os.replace(tmp_manifest, final_manifest)
+    seal_marker = {
+        'schema': 'MILLENNIUMSHIELD_CAPTURE_SEAL_V1',
+        'run_id': RUN.name,
+        'sha256sums_sha256': digest(final_manifest),
+        'result_json_sha256': digest(RUN/'result.json') if (RUN/'result.json').is_file() else None,
+        'sqlite_integrity': (result_summary or {}).get('sqlite_integrity'),
+        'stop_reason': (result_summary or {}).get('stop_reason'),
+        'file_count': len(files),
+    }
+    tmp_marker = RUN/'SEALED.json.tmp'
+    with tmp_marker.open('w', encoding='utf-8', newline='\n') as fp:
+        json.dump(seal_marker, fp, indent=2, sort_keys=True)
+        fp.flush()
+        os.fsync(fp.fileno())
+    os.replace(tmp_marker, RUN/'SEALED.json')
 
 
 def configure_live(grant_id):
@@ -1072,22 +1135,25 @@ def main():
         except (ValueError,OSError,sqlite3.Error) as exc:
             reason = 'COLLECTOR_ERROR:'+str(exc)
         elapsed = round(time.monotonic()-start,3)
+        final_clock_preflight_ok = LIVE.verify_clock_preflight() if sustained else None
+        if candles_only or (sustained and final_clock_preflight_ok) or LIVE.status()['qualified']:
+            analyze('trial-ended')
         LIVE.close(reason)
         transport.log('TRIAL_FINISHED', stop_reason=reason, request_slots=LIVE.status()['spent'])
-        if candles_only or (sustained and LIVE.verify_clock_preflight()) or LIVE.status()['qualified']:
-            analyze('trial-ended')
         checkpoint = db.checkpoint()
         result = summarize(scope,db,transport,reason)
         result['polling_elapsed_seconds'] = elapsed
         result['historical_warmup'] = 'historical-warmup.json' if history is not None else None
         result['step04_analysis'] = analyses
         result['fast_time_qualified'] = LIVE.status()['qualified']
-        result['clock_preflight_verified'] = LIVE.verify_clock_preflight() if sustained else None
+        result['clock_preflight_verified'] = final_clock_preflight_ok
         result['fast_probe_policy'] = None if candles_only else LIVE.probe_policy
         result['run_scope'] = LIVE.run_scope
         result['wal_checkpoint'] = dict(zip(('busy','log_frames','checkpointed_frames'),checkpoint))
-        save(RUN/'result.json',result)
-    seal()
+        tmp_result = RUN/'result.json.tmp'
+        save(tmp_result, result)
+        os.replace(tmp_result, RUN/'result.json')
+    seal(result)
     print(result.get('handoff_verdict',reason),'requests',result['request_slots_consumed'],
           'confirmed sends',result['get_send_confirmations'],
           RUN/'result.json',flush=True)

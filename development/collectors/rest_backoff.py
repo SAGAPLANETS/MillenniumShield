@@ -12,6 +12,9 @@ BASE_WAIT_SECONDS = 5.0
 MAX_WAIT_SECONDS = 120.0
 INVALID_RETRY_AFTER_FLOOR_SECONDS = 15.0
 MAX_CONSECUTIVE_429 = 5
+MAX_CONSECUTIVE_TRANSPORT_ERRORS = 12
+TRANSPORT_BASE_WAIT_SECONDS = 5.0
+TRANSPORT_MAX_WAIT_SECONDS = 120.0
 WINDOW_SECONDS = 900.0
 MAX_WINDOW_429_RATIO = 0.20
 MIN_WINDOW_SAMPLES = 10
@@ -74,6 +77,7 @@ class RateLimitBackoffController:
         self.min_window_samples = min_window_samples
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.consecutive_429 = 0
+        self.consecutive_transport_errors = 0
         self.cooldown_until_mono = 0.0
         self._outcomes: deque[tuple[float, bool]] = deque()
         self.last_heartbeat_mono = 0.0
@@ -109,10 +113,45 @@ class RateLimitBackoffController:
             return {'action': 'STOP', 'reason': f'PROTECTIVE_HTTP_STOP:{http_status}', 'wait_seconds': 0.0}
 
         if http_status != 429:
+            is_transport_or_5xx = (http_status is None) or (500 <= http_status < 600)
             if http_status == 200:
                 self.consecutive_429 = 0
+                self.consecutive_transport_errors = 0
+                self._outcomes.append((mono_now, False))
+                self._prune(mono_now)
+                return {'action': 'CONTINUE', 'reason': None, 'wait_seconds': 0.0}
             self._outcomes.append((mono_now, False))
             self._prune(mono_now)
+            if sustained and is_transport_or_5xx:
+                self.consecutive_transport_errors += 1
+                if self.consecutive_transport_errors >= MAX_CONSECUTIVE_TRANSPORT_ERRORS:
+                    return {
+                        'action': 'STOP',
+                        'reason': 'PROTECTIVE_TRANSPORT_STOP:CONSECUTIVE_LIMIT',
+                        'wait_seconds': 0.0,
+                        'consecutive_transport_errors': self.consecutive_transport_errors,
+                    }
+                if remaining_budget <= 0:
+                    return {'action': 'STOP', 'reason': 'REQUEST_LIMIT', 'wait_seconds': 0.0}
+                if self.consecutive_transport_errors >= 3:
+                    wait_seconds = min(
+                        TRANSPORT_MAX_WAIT_SECONDS,
+                        TRANSPORT_BASE_WAIT_SECONDS * (2 ** min(self.consecutive_transport_errors - 3, 5)),
+                    )
+                    if remaining_grant_seconds <= wait_seconds + 2.0:
+                        return {
+                            'action': 'STOP',
+                            'reason': 'DURATION_LIMIT',
+                            'wait_seconds': 0.0,
+                            'consecutive_transport_errors': self.consecutive_transport_errors,
+                        }
+                    self.cooldown_until_mono = max(self.cooldown_until_mono, mono_now + wait_seconds)
+                    return {
+                        'action': 'WAIT',
+                        'reason': 'TRANSPORT_OUTAGE_CIRCUIT_BREAKER',
+                        'wait_seconds': wait_seconds,
+                        'consecutive_transport_errors': self.consecutive_transport_errors,
+                    }
             return {'action': 'CONTINUE', 'reason': None, 'wait_seconds': 0.0}
 
         # Non-sustained scopes preserve strict fail-closed stop on 429.

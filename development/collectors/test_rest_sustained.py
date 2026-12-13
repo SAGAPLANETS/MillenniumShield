@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
+from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,7 +25,7 @@ class SustainedTests(unittest.TestCase):
     def test_new_scope_does_not_inherit_or_extend_old_grants(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch.multiple(permits, GRANTS=root/'grants', RUNS=root/'captures'), patch.object(permits,'ordinary_desktop'):
+            with patch.multiple(permits, ROOT=root, GRANTS=root/'grants', RUNS=root/'captures'), patch.object(permits,'ordinary_desktop'):
                 with self.assertRaisesRegex(ValueError,'LIVE_APPROVAL_LIMIT'):
                     permits.issue('TEST-OLD-QUOTA',1440,12500,run_scope='expanded')
                 with self.assertRaisesRegex(ValueError,'LIVE_GRANT_PROBE_POLICY'):
@@ -34,6 +35,22 @@ class SustainedTests(unittest.TestCase):
                 self.assertEqual(ledger.cap,12500)
                 self.assertEqual(ledger.end-ledger.start,timedelta(hours=24))
                 ledger.register('supervisor',100)
+                pf_root = root/'clock-preflights'
+                pf_root.mkdir(parents=True, exist_ok=True)
+                now_pf = datetime.now(timezone.utc)
+                pf_bytes = json.dumps({
+                    'grant_id': ledger.id, 'status': 'CLOCK_REFERENCE_QUORUM_OK',
+                    'changed_system_clock': False, 'NEW_GETS': 0, 'clock_epoch': 1,
+                    'at_utc': now_pf.isoformat(), 'expires_at_utc': (now_pf+timedelta(seconds=1800)).isoformat(),
+                    'ttl_seconds': 1800,
+                    'results': {
+                        'time.cloudflare.com': {'exit_code': 0, 'stdout': '01:00:00, +0.0050000s\n01:00:01, +0.0060000s\n01:00:02, +0.0070000s\n', 'stderr': ''},
+                        'time.nist.gov': {'exit_code': 0, 'stdout': '01:00:00, +0.0060000s\n01:00:01, +0.0070000s\n01:00:02, +0.0080000s\n', 'stderr': ''},
+                    },
+                }).encode('utf-8')
+                pf_path = pf_root/f'{ledger.id}-pf.json'
+                pf_path.write_bytes(pf_bytes)
+                ledger.record_clock_preflight(100, path=pf_path, expected_sha=sha256(pf_bytes).hexdigest())
                 ledger.register('collector',101,parent=100)
                 target = tracks.minute_history_target(ETH)
                 self.assertEqual(ledger.reserve('BARS',ETH,target,101),1)

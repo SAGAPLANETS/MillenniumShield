@@ -354,7 +354,12 @@ def run_live(*, background_grant=None):
                             may_resume = sustained or ledger.run_scope=='candles-only' or state['qualified'] or state['spent']==0
                             if state['closed_reason'] is None and (sustained or not restarted) and may_resume:
                                 try:
-                                    ledger.register('supervisor',os.getpid(),instance_id=instance_id)
+                                    ledger.register(
+                                        'supervisor',
+                                        os.getpid(),
+                                        instance_id=instance_id,
+                                        allow_quarantined_reanchor=sustained,
+                                    )
                                     if sustained and not ledger.verify_clock_preflight():
                                         next_epoch = int(ledger.status().get('clock_epoch') or 1) + 1
                                         clock_root = permit.safe_child(permit.ROOT,'clock-preflights')
@@ -365,6 +370,9 @@ def run_live(*, background_grant=None):
                                             os.getpid(), instance_id=instance_id, path=Path(path_c),
                                             expected_sha=view.digest(path_c),
                                             anchor_sample=permit.rest_clock.capture())
+                                    elif sustained:
+                                        # Re-verify strict active status if not reanchored
+                                        ledger.require_sustained_send_gate()
                                 except ValueError as error:
                                     ledger.close(str(error))
                                     stopped = True

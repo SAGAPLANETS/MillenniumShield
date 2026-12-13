@@ -273,8 +273,9 @@ def quantify_external_event_incremental_impact(payload, *, enabled=True, allow_s
         elapsed_sec = (obs_dt - pub_dt).total_seconds()
 
         sample_count = int(oos.get('oos_sample_count', 0))
-        min_samples = int(oos.get('min_required_samples', MIN_OOS_SAMPLE_SIZE))
-        verified_oos = bool(oos.get('verified_out_of_sample', False))
+        min_samples = max(int(oos.get('min_required_samples', MIN_OOS_SAMPLE_SIZE)), MIN_OOS_SAMPLE_SIZE)
+        raw_verified = oos.get('verified_out_of_sample', False)
+        verified_oos = raw_verified is True
         brier_delta = float(_dec(oos.get('oos_brier_skill_delta', '0')))
         crps_delta = float(_dec(oos.get('oos_crps_improvement_pct', '0')))
         beta_return_per_z = float(_dec(oos.get('calibrated_return_pct_per_surprise_z', '0')))
