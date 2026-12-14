@@ -334,10 +334,22 @@ class OfflineRun:
                               historical=history, synthetic=synthetic))
         status = 'ERROR' if any(o.status == Status.ERROR for o in
                                 (*self.history.values(), *self.synthetic.values())) else 'COMPLETED_OFFLINE'
+        not_implemented_steps = sorted(
+            step['step'] for step in steps if step['historical']['status'] == Status.NOT_IMPLEMENTED.value
+        )
+        coverage_status = (
+            'ERROR' if status == 'ERROR'
+            else ('PARTIAL_OFFLINE' if not_implemented_steps else 'FULL_OFFLINE')
+        )
         workbench = self.workbench or w6.snapshot(None, self.cutoff)
         config = dict(asdict(self.config), macro_modes=dict(macro.DEFAULT_MODES),
                       scenario_exit_costs=dict(SCENARIO_EXIT_COSTS))
-        return dict(schema='MILLENNIUMSHIELD_OFFLINE_RUN_V1', status=status, **SAFETY,
+        return dict(schema='MILLENNIUMSHIELD_OFFLINE_RUN_V1', status=status,
+                    coverage_status=coverage_status,
+                    not_implemented_steps=not_implemented_steps,
+                    implemented_step_count=len(steps) - len(not_implemented_steps),
+                    total_step_count=len(steps),
+                    **SAFETY,
                     research_anchor=RESEARCH_ANCHOR,
                     config=config, config_sha256=forecast.digest(config),
                     steps=steps, workbench=workbench)

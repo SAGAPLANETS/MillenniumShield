@@ -441,6 +441,43 @@ class CodexAuditRemediationTests(unittest.TestCase):
         self.assertEqual(last_dec['action'], 'STOP')
         self.assertEqual(last_dec['reason'], 'PROTECTIVE_TRANSPORT_STOP:CONSECUTIVE_LIMIT')
 
+    def test_10_native_trust_chain_pipeline_coverage_embargo_and_calendar_proxy(self):
+        from ..collectors import step03_public_calendar as s3cal
+        from ..forecast import path_research
+        from ..regime import research_inputs
+
+        repo = Path(__file__).resolve().parents[2]
+        # 1. Step 11 native Guardian enforces -E -s and event-keyed alert dedup
+        step11_cpp = (repo / 'development' / 'step11' / 'native.cpp').read_text(encoding='utf-8')
+        self.assertIn('-E -s -B -X utf8 -m development.step11.worker', step11_cpp)
+        self.assertIn('alert_key', step11_cpp)
+
+        # 2. Step 12 native snapshot decode explicitly allowlists READY / DEGRADED / BLOCKED
+        step12_cpp = (repo / 'development' / 'step12' / 'snapshot.cpp').read_text(encoding='utf-8')
+        self.assertIn('gate==L"READY"||gate==L"DEGRADED"||gate==L"BLOCKED"', step12_cpp)
+
+        # 3. Step 03 calendar discloses coverage window and fixed 21:00Z Treasury proxy
+        rep_in = s3cal.evaluate_default_calendar_window('2026-12-15T00:00:00Z')
+        self.assertFalse(rep_in['calendar_coverage']['out_of_coverage_warning'])
+        rep_out = s3cal.evaluate_default_calendar_window('2027-06-01T00:00:00Z')
+        self.assertTrue(rep_out['calendar_coverage']['out_of_coverage_warning'])
+        obs = s3cal.parse_treasury_daily_yield_csv(
+            'Date,2 Yr,10 Yr,30 Yr\n12/14/2026,4.10,4.35,4.55\n',
+            received_at_utc='2026-12-15T01:00:00Z',
+        )
+        self.assertTrue(all(row['publication_timestamp_is_proxy'] is True for row in obs))
+
+        # 4. Path research cohorts enforce >= 1 forecast horizon embargo between splits
+        bars = research_inputs.synthetic_history('RANGE', datetime(2026, 11, 26, 12, 0, 30, tzinfo=timezone.utc))
+        for hours in (1, 4, 24):
+            groups = path_research.cohorts(bars, hours, path_research.CONFIG['barrier'])
+            for earlier, later in zip(groups, groups[1:]):
+                gap = (
+                    datetime.fromisoformat(later[0]['reference']['issued_at'])
+                    - datetime.fromisoformat(earlier[-1]['matured_at'])
+                )
+                self.assertGreaterEqual(gap, timedelta(hours=hours))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

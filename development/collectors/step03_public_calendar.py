@@ -89,6 +89,16 @@ def evaluate_default_calendar_window(
             )
             break
     rep['next_scheduled_event'] = next_ev
+    coverage_start = events[0].scheduled_at_utc if events else None
+    coverage_end = events[-1].scheduled_at_utc if events else None
+    out_of_coverage = bool(coverage_end and now_dt > s3v2._parse_utc(coverage_end))
+    rep['calendar_coverage'] = dict(
+        start_utc=coverage_start,
+        end_utc=coverage_end,
+        event_count=len(events),
+        out_of_coverage_warning=out_of_coverage,
+        is_fixed_builtin_schedule=(override_json is None),
+    )
     return rep
 
 
@@ -127,6 +137,8 @@ def parse_treasury_daily_yield_csv(
                 source='US_TREASURY_DAILY_PAR_YIELD_CSV',
                 source_type=source_type,
                 first_published_at_utc=dt_day.isoformat(),
+                publication_timestamp_is_proxy=True,
+                publication_timestamp_proxy_rule='FIXED_2100Z_CONSERVATIVE_PROXY',
                 system_received_at_utc=rx_dt.isoformat(),
             ))
     return observations

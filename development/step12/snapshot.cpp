@@ -224,7 +224,8 @@ ReadResult decode_sealed_rest(const JsonObject& root) {
     const auto tracks=market.GetNamedObject(L"tracks");
     const auto hash=text(audit,L"evidence_hash");
     const auto gate=text(market,L"status");
-    if(!hash_ok(hash)||(gate==L"BLOCKED"?tracks.Size()!=0:tracks.Size()!=6))
+    const bool gate_ok=(gate==L"READY"||gate==L"DEGRADED"||gate==L"BLOCKED");
+    if(!hash_ok(hash)||!gate_ok||(gate==L"BLOCKED"?tracks.Size()!=0:tracks.Size()!=6))
         return failure(L"真实快照的轨道或分析证据无效");
     Snapshot out;
     out.completed=true;

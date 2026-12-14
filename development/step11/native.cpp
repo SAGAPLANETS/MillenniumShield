@@ -47,6 +47,7 @@ struct Guardian {
     UINT taskbar_created{};
     std::wstring repo, python, state, scenario{L"RANGE"}, log_path;
     std::string alert;
+    std::string alert_key;
 } g;
 
 void log(const wchar_t* event, unsigned long long detail=0) {
@@ -136,7 +137,7 @@ bool launch(ULONGLONG now) {
         close_worker();
         return false;
     }
-    std::wstring command=quote(g.python)+L" -B -X utf8 -m development.step11.worker --state "+quote(g.state)
+    std::wstring command=quote(g.python)+L" -E -s -B -X utf8 -m development.step11.worker --state "+quote(g.state)
         +L" --pipe "+quote(pipe_name)+L" --generation "+quote(id)+L" --scenario "+quote(g.scenario);
     if (g.feature_study) command+=L" --feature-study";
     STARTUPINFOW start{};
@@ -244,10 +245,15 @@ void receive(ULONGLONG now) {
             log(L"CYCLE_ACCEPTED",g.pending_slot);
             g.pending_slot=0;
         } else if (message.starts_with("A ")) {
-            std::string code=message.substr(2);
-            if (code=="CLEAR") g.alert.clear();
-            else if (code!=g.alert && !alert_text(code).empty()) {
+            const std::string payload=message.substr(2);
+            const auto split=payload.find(' ');
+            const std::string code=split==std::string::npos?payload:payload.substr(0,split);
+            if (code=="CLEAR") {
+                g.alert.clear();
+                g.alert_key.clear();
+            } else if (payload!=g.alert_key && !alert_text(code).empty()) {
                 g.alert=code;
+                g.alert_key=payload;
                 notify(code);
             }
             refresh_tray();
@@ -279,6 +285,7 @@ void tick() {
             if (!g.terminating && now-g.last_heartbeat>=heartbeat_timeout_ms) {
                 log(L"WORKER_HEARTBEAT_TIMEOUT",g.pid);
                 g.alert="WORKER_HEARTBEAT_TIMEOUT";
+                g.alert_key=g.alert+":"+std::to_string(g.pid)+":"+std::to_string(now);
                 notify(g.alert);
                 if (TerminateJobObject(g.job,failure_exit)) {
                     g.terminating=true;

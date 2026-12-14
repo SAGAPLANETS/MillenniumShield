@@ -104,14 +104,23 @@ def path_labels(reference, future, start, end, mature, barrier):
 
 
 def cohorts(bars, hours, barrier):
-    """Non-overlapping targets and disjoint chronological fitting/evaluation segments."""
+    """Non-overlapping targets and disjoint chronological fitting/evaluation segments with >=1 horizon embargo."""
     a, b = (int(len(bars) * ratio) for ratio in CONFIG['split'])
     result = []
-    for begin, stop in ((0, a), (a, b), (b, len(bars))):
+    min_embargo = hours * HOUR
+    prev_matured = None
+    for split_idx, (begin, stop) in enumerate(((0, a), (a, b), (b, len(bars)))):
         cutoff = bars[stop - 1].clocks()[2]
         group = []
         # A 25-hour minimum stride avoids taking only one UTC hour of day.
-        for i in range(begin + CONFIG['lookback'] - 1, stop - hours - 1, max(25, hours + 2)):
+        start_i = begin + CONFIG['lookback'] - 1
+        if prev_matured is not None:
+            while start_i < stop - hours - 1 and (bars[start_i].clocks()[1] + timedelta(seconds=30) - prev_matured) < min_embargo:
+                start_i += 1
+        # Reserve half a horizon at the tail of non-final splits so the next split preserves >=1 horizon embargo
+        # without sacrificing holdout sample capacity.
+        eff_stop = stop - hours - 1 if split_idx == 2 else stop - hours - 1 - (hours // 2)
+        for i in range(start_i, eff_stop, max(25, hours + 2)):
             issued = bars[i].clocks()[1] + timedelta(seconds=30)
             reference = dict(reference_snapshot(bars, i, issued), issued_at=v2.iso(issued))
             start = bars[i].clocks()[1] + HOUR
@@ -122,10 +131,13 @@ def cohorts(bars, hours, barrier):
             group.append(dict(reference=reference, target_start=v2.iso(start), target_end=v2.iso(end),
                               matured_at=v2.iso(mature), **path_labels(reference, future, start, end, mature, barrier)))
         v2.require(len(group) >= CONFIG['min_cohort'], 'INSUFFICIENT_DISJOINT_COHORT')
+        prev_matured = v2.stamp(group[-1]['matured_at'])
         result.append(group)
     for earlier, later in zip(result, result[1:]):
-        v2.require(v2.stamp(earlier[-1]['matured_at']) < v2.stamp(later[0]['reference']['issued_at']),
-                   'COHORT_EMBARGO')
+        earlier_mature = v2.stamp(earlier[-1]['matured_at'])
+        later_issued = v2.stamp(later[0]['reference']['issued_at'])
+        v2.require(earlier_mature < later_issued, 'COHORT_EMBARGO')
+        v2.require((later_issued - earlier_mature) >= min_embargo, 'COHORT_EMBARGO_UNDER_ONE_HORIZON')
     return result
 
 

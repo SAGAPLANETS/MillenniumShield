@@ -115,8 +115,8 @@
       "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
     },
     "development/assembly/pipeline.py": {
-      "git_blob_sha1": "be7473db8b4ae105a9e55b75b063dbf9ca301f4b",
-      "sha256": "f8ee96504a2c24709d31284c8790188552e299ce46c22182c067c509a462076d",
+      "git_blob_sha1": "0dc02321d1815780fd64be7da9d3cedf9af2f410",
+      "sha256": "e1106997b64eac21a84c7c72b5b4839349a54806c0e47fad64e2f4ffa124b38f",
       "size_bytes": 19681,
       "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED"
     },
@@ -127,8 +127,8 @@
       "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
     },
     "development/forecast/path_research.py": {
-      "git_blob_sha1": "1779ccc6c55a35a49d4d38c541a635d9c53aa3ae",
-      "sha256": "714278ce506b0f4b858ad499fa6cf2371c7b06c617e257044af057c738b26b0a",
+      "git_blob_sha1": "833953c0e60a3290ab0b3e986bae4fac85a93745",
+      "sha256": "6fb6eaf1989ef46371729d05b5f3b5be14228b947add79189f8d04a77b62eede",
       "size_bytes": 14126,
       "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH"
     },
@@ -302,11 +302,11 @@
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
     },
     "development/forecast/external_event_quantifier.py": {
-      "sha256": "e53d6dd5550b921ee0d1ce843ebe694c0450bbdee2f48204bcd3261947fde072",
+      "sha256": "4c1e9839c07b9d988be3cf13d673eacdbd105761ec56cd6cd263fcae197a3e31",
       "size": 39042,
       "source_commit": "LOCAL_OFFLINE_CORE_MODEL_RESEARCH",
       "size_bytes": 39042,
-      "git_blob_sha1": "22fa5a2f58d493d60adaa223c0dfc529879a8092"
+      "git_blob_sha1": "db03370455fe6b0839544115c7341538616708ca"
     },
     "development/forecast/model_spec_manifest.json": {
       "git_blob_sha1": "cbbf536613a2b07c375a08baf81cdeb5ed8d3bce",
@@ -505,8 +505,8 @@
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886"
     },
     "development/step10/ws_connector.py": {
-      "git_blob_sha1": "672a76acb65b24fb5249cda9b5a1909a2e20be2e",
-      "sha256": "a439dcf983bd7be056e5b99d30b7819ea59556052a339181fa04c93f523e7046",
+      "git_blob_sha1": "b56e4aa00cbd9ada232f54a72b9cb7514617ce76",
+      "sha256": "18a42f378df129495451001a5b4eace13c41d5001a9d6576d10ff0cb45c4f95a",
       "source_commit": "28e4fea4f14cade30167e64d55b54d478d1f4886",
       "historical_sha256": "e912d10f4c17fd1838204370826dfbbaedcba192cec33157501f114441c0ffa2",
       "fcr_id": "STAGE4-SEC-NET-HARDENING"
@@ -656,14 +656,14 @@
     },
     "development/step11/native.cpp": {
       "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED",
-      "git_blob_sha1": "8aa4907afa65c466dc6106f1ff2e9c5bb86477aa",
-      "sha256": "df8e3069cfa115acf0db0607075e71475dc6e23198e35d746a67f62eac3d900f",
+      "git_blob_sha1": "a8d3dc66a07d7f1fc747b37ba030976443544f7b",
+      "sha256": "100c3caecfe2e9dec4253ed24093af2f540263acb192dfd64bb5ee872aabd34d",
       "size_bytes": 16797
     },
     "development/step11/worker.py": {
       "source_commit": "LOCAL_ARCHITECTURE_V1_UNCOMMITTED",
-      "git_blob_sha1": "288b0a3323858667a4fb713f7eaa76c3841ba721",
-      "sha256": "b394fdb8674ca01d9b22fabcfe09ae1c12a28ce104f2d262aa2fca5f21ed4a00",
+      "git_blob_sha1": "87b8ec1c10e89dc67c42d949d510d50a3062155b",
+      "sha256": "32ea73ad9c1cef99d66be4614c1cfdc071cd915afe681228763f37b492db6e70",
       "size_bytes": 5306
     }
   },

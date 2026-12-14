@@ -62,12 +62,16 @@ def serve(journal, engine, pipe_name, generation):
                 if command=='SCAN':
                     if paused:
                         code = 'WORKER_CYCLE_BLOCKED'
+                        event_key = f'{generation}:{journal.next_slot() or "paused"}'
                     else:
                         snapshot = dashboard(journal)
                         code = snapshot['risk']['alert'] or 'CLEAR'
-                    if code!=last_alert:
-                        connection.send_bytes(('A '+code).encode('ascii'))
-                        last_alert = code
+                        ev_hash = str((snapshot.get('audit') or {}).get('evidence_hash') or '')[:16]
+                        event_key = ev_hash if code != 'CLEAR' else ''
+                    payload = f'{code} {event_key}'.strip() if event_key else code
+                    if payload!=last_alert:
+                        connection.send_bytes(('A '+payload[:124]).encode('ascii', errors='ignore'))
+                        last_alert = payload
                 elif command.startswith('RUN '):
                     slot = int(command[4:])
                     if slot % PERIOD or abs(slot-int(time.time()))>=2*PERIOD:
