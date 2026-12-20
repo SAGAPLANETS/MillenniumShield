@@ -24,8 +24,30 @@ WINDOW = 5 * MINUTE
 TTL = 2 * MINUTE
 DROP = Decimal('0.01')
 AMPLITUDE = Decimal('0.02')
+SWEEP_IMPULSE_WEEKDAY = Decimal('0.015')
+SWEEP_RANGE_WEEKDAY = Decimal('0.020')
+SWEEP_VOL_MULT_WEEKDAY = Decimal('2.5')
+SWEEP_IMPULSE_WEEKEND = Decimal('0.012')
+SWEEP_RANGE_WEEKEND = Decimal('0.018')
+SWEEP_VOL_MULT_WEEKEND = Decimal('2.0')
+SWEEP_OI_SHIFT = Decimal('0.015')
+FUNDING_NEG_CROWD = Decimal('-0.00002')
+FUNDING_POS_CROWD = Decimal('0.00015')
+DEAD_WATER_RANGE = Decimal('0.0045')
+DEAD_WATER_BREAKOUT = Decimal('0.012')
 OUT = live.ROOT.parent / 'MS_REST_ALERTS_20261204'
-RULES = dict(window_minutes=5, drop_percent='1', amplitude_percent='2', max_age_seconds=120)
+RULES = dict(
+    window_minutes=5,
+    drop_percent='1',
+    amplitude_percent='2',
+    max_age_seconds=120,
+    sweep_oi_shift_percent='1.5',
+    weekend_sweep_range_percent='1.8',
+    funding_neg_crowd_percent='-0.002',
+    funding_pos_crowd_percent='0.015',
+    dead_water_range_percent='0.45',
+    dead_water_breakout_percent='1.2',
+)
 SAFETY = dict(AUTHORIZATION='AUTH_EXHAUSTED', NEW_GETS=0, PIT_VALID=0,
               STEP05_REAL_FORECAST='ABSTAIN', STEP06_REAL_ROUTE='WAIT',
               FORMAL_TRADE_PERMISSION='DENY', AUTO_TRADE='PROHIBITED')
@@ -181,15 +203,180 @@ class Capture:
                     raw_id=row['raw_id'], record_id=row['id'], revision=row['revision'], request_id=proof['request_id'],
                     raw_sha256=raw['sha256'], request_receipt_sha256=sha256(proof_bytes).hexdigest())
 
+    def read_microstructure(self, db, asset, cutoff):
+        """Read PIT-causal 1H bars, OI, and funding rates read-only for sweep/crowding alerts."""
+        cutoff_iso = crypto.iso(cutoff)
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if 'market_bars' not in tables:
+            return None
+        bar_rows = db.execute(
+            """SELECT open_at, close_at, open, high, low, close, volume
+               FROM market_bars
+               WHERE instrument=? AND interval='1H' AND closed=1
+                 AND close_at <= ? AND system_received_at <= ?
+               GROUP BY open_at
+               ORDER BY open_at DESC LIMIT 25""",
+            (asset, cutoff_iso, cutoff_iso),
+        ).fetchall()
+        bars_1h = [dict(r) for r in reversed(bar_rows)]
+        oi_points = []
+        funding_points = []
+        if 'derivatives' in tables:
+            oi_rows = db.execute(
+                """SELECT event_time, value FROM derivatives
+                   WHERE instrument=? AND kind='OI'
+                     AND event_time <= ? AND system_received_at <= ?
+                   ORDER BY event_time DESC LIMIT 16""",
+                (asset, cutoff_iso, cutoff_iso),
+            ).fetchall()
+            oi_points = [dict(r) for r in reversed(oi_rows)]
+            fr_rows = db.execute(
+                """SELECT kind, event_time, value FROM derivatives
+                   WHERE instrument=? AND kind IN ('PREDICTED_FUNDING', 'SETTLED_FUNDING')
+                     AND event_time <= ? AND system_received_at <= ?
+                   ORDER BY event_time DESC LIMIT 4""",
+                (asset, cutoff_iso, cutoff_iso),
+            ).fetchall()
+            funding_points = [dict(r) for r in reversed(fr_rows)]
+        if not bars_1h and not oi_points and not funding_points:
+            return None
+        return evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff)
+
     def inspect(self, cutoff):
         with closing(readonly(live.safe_child(self.path, 'step02.sqlite'), sealed=self.sealed)) as db:
             db.execute('BEGIN')
             return {asset: observation(*self.read_track(db, asset, 'BARS', cutoff),
-                                       *self.read_track(db, asset, 'TRADE', cutoff), cutoff)
+                                       *self.read_track(db, asset, 'TRADE', cutoff), cutoff,
+                                       microstructure=self.read_microstructure(db, asset, cutoff))
                     for asset in live.ASSETS}
 
 
-def observation(bars, bar_errors, ticker, ticker_errors, cutoff):
+def _decimal_median(values):
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2 == 1:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / Decimal('2')
+
+
+def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff):
+    """Pure read-only detector for weekend Bart/sweep traps, OI shifts, funding crowding, and dead-water breakouts."""
+    is_weekend = cutoff.weekday() >= 5
+    signals = {}
+    sweep_kind = None
+    funding_kind = None
+    last_1h_close_at = None
+    bar_change_pct = None
+    bar_range_pct = None
+    volume_ratio = None
+    oi_change_pct = None
+    latest_funding_pct = None
+    prior3_avg_range_pct = None
+
+    if oi_points and len(oi_points) >= 2:
+        newest_oi_dt = live.utc(oi_points[-1]['event_time'])
+        newest_oi = Decimal(str(oi_points[-1]['value']))
+        if newest_oi > 0 and timedelta(0) <= cutoff - newest_oi_dt <= timedelta(hours=1):
+            anchor_oi = None
+            for pt in oi_points[:-1]:
+                pt_dt = live.utc(pt['event_time'])
+                age_gap = (newest_oi_dt - pt_dt).total_seconds()
+                if 600 <= age_gap <= 7200:
+                    anchor_oi = Decimal(str(pt['value']))
+                    break
+            if anchor_oi is None:
+                anchor_oi = Decimal(str(oi_points[0]['value']))
+            if anchor_oi > 0:
+                oi_change_pct = (newest_oi / anchor_oi - Decimal('1')) * Decimal('100')
+
+    if funding_points:
+        latest_fr = funding_points[-1]
+        fr_dt = live.utc(latest_fr['event_time'])
+        if timedelta(0) <= cutoff - fr_dt <= timedelta(hours=8):
+            fr_val = Decimal(str(latest_fr['value']))
+            latest_funding_pct = fr_val * Decimal('100')
+            if fr_val <= FUNDING_NEG_CROWD:
+                signals['FUNDING_CROWDING'] = True
+                funding_kind = 'SHORT_SQUEEZE_RISK'
+            elif fr_val >= FUNDING_POS_CROWD:
+                signals['FUNDING_CROWDING'] = True
+                funding_kind = 'LONG_CROWDING_RISK'
+            else:
+                signals['FUNDING_CROWDING'] = False
+
+    if bars_1h:
+        latest = bars_1h[-1]
+        last_close_dt = live.utc(latest['close_at'])
+        if timedelta(0) <= cutoff - last_close_dt <= timedelta(hours=2):
+            last_1h_close_at = crypto.iso(last_close_dt)
+            o_px = Decimal(str(latest['open']))
+            h_px = Decimal(str(latest['high']))
+            l_px = Decimal(str(latest['low']))
+            c_px = Decimal(str(latest['close']))
+            v_cur = Decimal(str(latest['volume']))
+            if o_px > 0 and l_px > 0:
+                bar_change = c_px / o_px - Decimal('1')
+                bar_range = (h_px - l_px) / l_px
+                bar_change_pct = bar_change * Decimal('100')
+                bar_range_pct = bar_range * Decimal('100')
+
+                prior_vols = [Decimal(str(b['volume'])) for b in bars_1h[:-1] if Decimal(str(b['volume'])) > 0]
+                if len(prior_vols) >= 4:
+                    med_vol = _decimal_median(prior_vols)
+                    if med_vol > 0:
+                        volume_ratio = v_cur / med_vol
+
+                imp_thr = SWEEP_IMPULSE_WEEKEND if is_weekend else SWEEP_IMPULSE_WEEKDAY
+                rng_thr = SWEEP_RANGE_WEEKEND if is_weekend else SWEEP_RANGE_WEEKDAY
+                vol_thr = SWEEP_VOL_MULT_WEEKEND if is_weekend else SWEEP_VOL_MULT_WEEKDAY
+
+                sharp_move = abs(bar_change) >= imp_thr or bar_range >= rng_thr
+                vol_spike = volume_ratio is not None and volume_ratio >= vol_thr
+                oi_spike = oi_change_pct is not None and abs(oi_change_pct) >= SWEEP_OI_SHIFT * Decimal('100')
+
+                sweep_active = sharp_move and (vol_spike or oi_spike)
+                signals['LIQUIDITY_SWEEP_TRAP'] = sweep_active
+                if sweep_active:
+                    upper_wick = (h_px - max(o_px, c_px)) / l_px
+                    lower_wick = (min(o_px, c_px) - l_px) / l_px
+                    if upper_wick >= Decimal('0.008') and lower_wick >= Decimal('0.008'):
+                        sweep_kind = 'TWO_SIDED_SWEEP_BART'
+                    elif bar_change >= 0 or (h_px / o_px - Decimal('1')) >= imp_thr:
+                        sweep_kind = 'UP_SPIKE_BART_RISK'
+                    else:
+                        sweep_kind = 'DOWN_FLUSH_SWEEP'
+
+                if len(bars_1h) >= 4:
+                    prior3_ranges = []
+                    for pb in bars_1h[-4:-1]:
+                        pl = Decimal(str(pb['low']))
+                        ph = Decimal(str(pb['high']))
+                        if pl > 0:
+                            prior3_ranges.append((ph - pl) / pl)
+                    if len(prior3_ranges) == 3:
+                        avg_r = sum(prior3_ranges, Decimal('0')) / Decimal('3')
+                        prior3_avg_range_pct = avg_r * Decimal('100')
+                        signals['DEAD_WATER_BREAKOUT'] = (
+                            avg_r < DEAD_WATER_RANGE and bar_range >= DEAD_WATER_BREAKOUT
+                        )
+
+    return dict(
+        is_weekend_thin_book=is_weekend,
+        last_1h_close_at=last_1h_close_at,
+        bar_1h_change_percent=str(round(bar_change_pct, 4)) if bar_change_pct is not None else None,
+        bar_1h_range_percent=str(round(bar_range_pct, 4)) if bar_range_pct is not None else None,
+        volume_ratio=str(round(volume_ratio, 3)) if volume_ratio is not None else None,
+        oi_change_percent=str(round(oi_change_pct, 4)) if oi_change_pct is not None else None,
+        latest_funding_percent=str(round(latest_funding_pct, 5)) if latest_funding_pct is not None else None,
+        prior3_avg_range_percent=str(round(prior3_avg_range_pct, 4)) if prior3_avg_range_pct is not None else None,
+        sweep_kind=sweep_kind,
+        funding_kind=funding_kind,
+        signals=signals,
+    )
+
+
+def observation(bars, bar_errors, ticker, ticker_errors, cutoff, *, microstructure=None):
     last = live.utc(bars[0]['event_time']) if bars else None
     recent = last is not None and timedelta(0) <= cutoff - last <= TTL
     expected = [crypto.iso(last - n * MINUTE) for n in range(6)] if recent else []
@@ -209,6 +396,15 @@ def observation(bars, bar_errors, ticker, ticker_errors, cutoff):
         amplitude = high / low - 1
         result.update(change_percent=str(change * 100), range_percent=str(amplitude * 100),
                       signals=dict(SHORT_DROP=change <= -DROP, HIGH_VOLATILITY=amplitude >= AMPLITUDE))
+    if microstructure is not None:
+        result['microstructure'] = microstructure
+        micro_signals = microstructure.get('signals') or {}
+        if micro_signals:
+            merged = dict(result['signals'] or {})
+            merged.update(micro_signals)
+            result['signals'] = merged
+            if result['last_close_at'] is None and microstructure.get('last_1h_close_at'):
+                result['last_close_at'] = microstructure['last_1h_close_at']
     return result
 
 
@@ -359,7 +555,34 @@ def message(payload):
     result = payload['input']
     asset = payload['instrument']
     if payload['kind'] == 'MARKET_ALERT':
-        title = '5 分钟快速下跌' if payload['condition'] == 'SHORT_DROP' else '5 分钟高低价波动'
+        cond = payload['condition']
+        micro = result.get('microstructure') or {}
+        if cond == 'LIQUIDITY_SWEEP_TRAP':
+            wk = '周末薄盘口' if micro.get('is_weekend_thin_book') else '全天候放量'
+            kind_map = {
+                'UP_SPIKE_BART_RISK': '放量急拉（谨防反手画门！）',
+                'DOWN_FLUSH_SWEEP': '放量急砸清算（谨防反抽双杀！）',
+                'TWO_SIDED_SWEEP_BART': '上下天地针多空双杀！',
+            }
+            tag = kind_map.get(micro.get('sweep_kind'), '放量/OI 异动')
+            vol_txt = f'{micro["volume_ratio"]}x' if micro.get('volume_ratio') is not None else 'N/A'
+            oi_txt = f'{Decimal(micro["oi_change_percent"]):+.2f}%' if micro.get('oi_change_percent') is not None else 'N/A'
+            rng_txt = f'{Decimal(micro["bar_1h_range_percent"]):.2f}%' if micro.get('bar_1h_range_percent') is not None else 'N/A'
+            return (f'{asset} · {wk}{tag}\n1H振幅 {rng_txt}  量比 {vol_txt}  OI变化 {oi_txt}'
+                    f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+                    f'\n来源 OKX 实采 1H/OI 只读微观监测（无交易指令）')
+        if cond == 'FUNDING_CROWDING':
+            ftag = '负费率空头拥挤（谨防逼空！）' if micro.get('funding_kind') == 'SHORT_SQUEEZE_RISK' else '正费率多头过热（谨防杀多！）'
+            fr_txt = f'{Decimal(micro["latest_funding_percent"]):+.4f}%' if micro.get('latest_funding_percent') is not None else 'N/A'
+            return (f'{asset} · {ftag}\n当前费率 {fr_txt}'
+                    f'\n来源 OKX 实采资金费率只读监测（无交易指令）')
+        if cond == 'DEAD_WATER_BREAKOUT':
+            p3 = f'{Decimal(micro["prior3_avg_range_percent"]):.2f}%' if micro.get('prior3_avg_range_percent') is not None else 'N/A'
+            rng_txt = f'{Decimal(micro["bar_1h_range_percent"]):.2f}%' if micro.get('bar_1h_range_percent') is not None else 'N/A'
+            return (f'{asset} · 死水压缩后突发破位预警\n前3H均幅 {p3} -> 本1H振幅 {rng_txt}'
+                    f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+                    f'\n来源 OKX 实采 1H 只读监测（无交易指令）')
+        title = '5 分钟快速下跌' if cond == 'SHORT_DROP' else '5 分钟高低价波动'
         return (f'{asset} · {title}\n净涨跌 {Decimal(result["change_percent"]):+.2f}%'
                 f'  高低振幅 {Decimal(result["range_percent"]):.2f}%'
                 f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'

@@ -249,5 +249,100 @@ class JournalTests(unittest.TestCase):
             self.assertEqual(launch.call_count, 2)
 
 
+class MicrostructureSweepAlertTests(unittest.TestCase):
+    def _make_1h_bars(self, specs, end_dt):
+        bars = []
+        n = len(specs)
+        for idx, (o, h, l, c, v) in enumerate(specs):
+            close_dt = end_dt - alerts.timedelta(hours=(n - 1 - idx))
+            open_dt = close_dt - alerts.timedelta(hours=1)
+            bars.append(dict(
+                open_at=alerts.crypto.iso(open_dt),
+                close_at=alerts.crypto.iso(close_dt),
+                open=str(o), high=str(h), low=str(l), close=str(c), volume=str(v),
+            ))
+        return bars
+
+    def test_tonight_sunday_bart_spike_fires_before_dump(self):
+        # Replays 2026-12-20 21:00 Beijing (13:00Z Sunday) ETH 1554.55 -> 1585.00 spike with 4.12M vol
+        cutoff = datetime(2026, 12, 20, 14, 1, tzinfo=timezone.utc)  # Sunday 22:01+08 (right after 21:00 bar closed)
+        bars = self._make_1h_bars([
+            (1546.8, 1553.0, 1541.3, 1550.3, 1044842),
+            (1550.3, 1553.3, 1546.5, 1551.6, 668178),
+            (1551.6, 1558.4, 1543.5, 1549.0, 1419801),
+            (1549.0, 1552.0, 1545.1, 1546.7, 638019),
+            (1546.7, 1553.4, 1543.8, 1551.9, 647716),
+            (1551.9, 1557.6, 1548.7, 1554.6, 853968),
+            (1554.55, 1585.00, 1554.01, 1563.72, 4118887),
+        ], datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc))
+        oi = [
+            dict(event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=45)), value='7238132'),
+            dict(event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=1)), value='7100000'),
+        ]
+        micro = alerts.evaluate_microstructure(bars, oi, [], cutoff)
+        self.assertTrue(micro['is_weekend_thin_book'])
+        self.assertTrue(micro['signals']['LIQUIDITY_SWEEP_TRAP'])
+        self.assertEqual(micro['sweep_kind'], 'UP_SPIKE_BART_RISK')
+
+        obs = alerts.observation([], [], [], [], cutoff, microstructure=micro)
+        self.assertTrue(obs['signals']['LIQUIDITY_SWEEP_TRAP'])
+        payload = dict(kind='MARKET_ALERT', instrument='ETH-USDT-SWAP', condition='LIQUIDITY_SWEEP_TRAP', input=obs)
+        msg = alerts.message(payload)
+        self.assertIn('周末薄盘口', msg)
+        self.assertIn('谨防反手画门', msg)
+
+    def test_weekday_two_sided_sweep_also_fires(self):
+        # Tuesday (weekday) volatile sweep + OI drop (-2.5%) must fire without weekend flag
+        cutoff = datetime(2026, 12, 22, 14, 2, tzinfo=timezone.utc)
+        bars = self._make_1h_bars([
+            (1540, 1548, 1538, 1545, 1000000),
+            (1545, 1552, 1542, 1549, 1100000),
+            (1549, 1555, 1545, 1550, 950000),
+            (1550, 1556, 1546, 1552, 1050000),
+            (1552, 1558, 1549, 1554, 1000000),
+            (1554, 1588, 1525, 1556, 1500000),  # 4.1% two-sided sweep, OI drops -2.5%
+        ], datetime(2026, 12, 22, 14, 0, tzinfo=timezone.utc))
+        oi = [
+            dict(event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=30)), value='7200000'),
+            dict(event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=2)), value='7020000'),
+        ]
+        micro = alerts.evaluate_microstructure(bars, oi, [], cutoff)
+        self.assertFalse(micro['is_weekend_thin_book'])
+        self.assertTrue(micro['signals']['LIQUIDITY_SWEEP_TRAP'])
+        self.assertEqual(micro['sweep_kind'], 'TWO_SIDED_SWEEP_BART')
+
+    def test_negative_funding_crowding_and_dead_water_breakout(self):
+        # Dec 18 ETH -0.00584% negative funding + dead-water 3-bar compression -> breakout
+        cutoff = datetime(2026, 12, 18, 14, 2, tzinfo=timezone.utc)
+        bars = self._make_1h_bars([
+            (1425, 1429, 1424, 1427, 800000),  # 0.35% range (dead water)
+            (1427, 1431, 1426, 1429, 750000),  # 0.35% range (dead water)
+            (1429, 1433, 1428, 1430, 700000),  # 0.35% range (dead water)
+            (1430, 1455, 1429, 1452, 1200000),  # 1.82% breakout!
+        ], datetime(2026, 12, 18, 14, 0, tzinfo=timezone.utc))
+        funding = [
+            dict(kind='SETTLED_FUNDING', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(hours=1)),
+                 value='-0.0000584178526154'),
+        ]
+        micro = alerts.evaluate_microstructure(bars, [], funding, cutoff)
+        self.assertTrue(micro['signals']['FUNDING_CROWDING'])
+        self.assertEqual(micro['funding_kind'], 'SHORT_SQUEEZE_RISK')
+        self.assertTrue(micro['signals']['DEAD_WATER_BREAKOUT'])
+
+        # Verify journal records & dedups microstructure alerts cleanly
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db):
+            obs = alerts.observation([], [], [], [], cutoff, microstructure=micro)
+            journal.record(RUN_ID, 'ETH-USDT-SWAP', obs, cutoff)
+            journal.record(RUN_ID, 'ETH-USDT-SWAP', obs, cutoff)
+            evts = [json.loads(r['payload']) for r in journal.db.execute('SELECT payload FROM alerts')]
+            conds = {e['condition'] for e in evts}
+            self.assertIn('FUNDING_CROWDING', conds)
+            self.assertIn('DEAD_WATER_BREAKOUT', conds)
+            for e in evts:
+                txt = alerts.message(e)
+                self.assertIn('无交易指令', txt)
+
+
 if __name__ == '__main__':
     unittest.main()
