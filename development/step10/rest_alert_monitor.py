@@ -624,9 +624,10 @@ class Journal:
                 id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL,
                 delivery TEXT NOT NULL, delivery_at TEXT, delivery_detail TEXT);
         """)
-        ep_cols = {r[1] for r in self.db.execute('PRAGMA table_info(episodes)').fetchall()}
-        if 'clock_version' not in ep_cols:
-            with self.db:
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            ep_cols = {r[1] for r in self.db.execute('PRAGMA table_info(episodes)').fetchall()}
+            if 'clock_version' not in ep_cols:
                 self.db.execute('ALTER TABLE episodes ADD COLUMN clock_version INTEGER NOT NULL DEFAULT 1')
 
     def record(self, run_id, asset, result, cutoff):
