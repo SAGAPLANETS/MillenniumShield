@@ -343,6 +343,59 @@ class MicrostructureSweepAlertTests(unittest.TestCase):
                 txt = alerts.message(e)
                 self.assertIn('无交易指令', txt)
 
+    def _make_basis_snaps(self, pairs, end_dt, *, step_seconds=75, pair_skew_seconds=2):
+        snaps = []
+        n = len(pairs)
+        for idx, (trade_px, mark_px) in enumerate(pairs):
+            t_dt = end_dt - alerts.timedelta(seconds=(n - 1 - idx) * step_seconds + pair_skew_seconds)
+            m_dt = t_dt + alerts.timedelta(seconds=pair_skew_seconds)
+            snaps.append(dict(price_basis='TRADE', event_time=alerts.crypto.iso(t_dt), price=str(trade_px)))
+            snaps.append(dict(price_basis='MARK', event_time=alerts.crypto.iso(m_dt), price=str(mark_px)))
+        return snaps
+
+    def test_basis_extreme_discount_and_premium_dislocation(self):
+        cutoff = datetime(2026, 12, 23, 0, 35, tzinfo=timezone.utc)
+        # -15.0 bps extreme discount (perp well below mark)
+        disc_snaps = self._make_basis_snaps([(1527.70, 1530.00)], cutoff)
+        micro_disc = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=disc_snaps)
+        self.assertTrue(micro_disc['signals']['BASIS_DISLOCATION'])
+        self.assertEqual(micro_disc['basis_bias'], 'EXTREME_DISCOUNT_PRESSURE')
+        obs = alerts.observation([], [], [], [], cutoff, microstructure=micro_disc)
+        msg = alerts.message(dict(kind='MARKET_ALERT', instrument='ETH-USDT-SWAP', condition='BASIS_DISLOCATION', input=obs))
+        self.assertIn('永续极端贴水', msg)
+        self.assertIn('无交易指令', msg)
+
+        # +14.0 bps extreme premium (perp overheating above mark)
+        prem_snaps = self._make_basis_snaps([(1532.14, 1530.00)], cutoff)
+        micro_prem = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=prem_snaps)
+        self.assertTrue(micro_prem['signals']['BASIS_DISLOCATION'])
+        self.assertEqual(micro_prem['basis_bias'], 'EXTREME_PREMIUM_OVERHEAT')
+        obs2 = alerts.observation([], [], [], [], cutoff, microstructure=micro_prem)
+        msg2 = alerts.message(dict(kind='MARKET_ALERT', instrument='ETH-USDT-SWAP', condition='BASIS_DISLOCATION', input=obs2))
+        self.assertIn('永续极端升水', msg2)
+        self.assertIn('谨防反手洗盘', msg2)
+
+    def test_basis_sustained_pressure_vs_normal_noise_and_skew_rejection(self):
+        cutoff = datetime(2026, 12, 23, 0, 35, tzinfo=timezone.utc)
+        # 3 consecutive aligned pairs at ~ -5.2 bps -> SUSTAINED_DISCOUNT_PRESSURE
+        sustained = self._make_basis_snaps([(1529.20, 1530.00), (1529.10, 1529.90), (1529.00, 1529.80)], cutoff)
+        m_sus = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=sustained)
+        self.assertTrue(m_sus['signals']['BASIS_DISLOCATION'])
+        self.assertEqual(m_sus['basis_bias'], 'SUSTAINED_DISCOUNT_PRESSURE')
+        self.assertEqual(m_sus['basis_pair_count'], 3)
+
+        # Normal ±2.5 bps noise -> MUST stay silent (False)
+        noise = self._make_basis_snaps([(1529.70, 1530.00), (1530.20, 1530.00), (1529.65, 1530.00)], cutoff)
+        m_noise = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=noise)
+        self.assertFalse(m_noise['signals']['BASIS_DISLOCATION'])
+        self.assertEqual(m_noise['basis_bias'], 'SLIGHT_DISCOUNT')
+
+        # Cross-poll 60s timestamp skew -> MUST be rejected (0 aligned pairs, no false alert)
+        skewed = self._make_basis_snaps([(1500.00, 1530.00)], cutoff, pair_skew_seconds=60)
+        m_skew = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=skewed)
+        self.assertEqual(m_skew['basis_pair_count'], 0)
+        self.assertNotIn('BASIS_DISLOCATION', m_skew['signals'])
+
 
 if __name__ == '__main__':
     unittest.main()

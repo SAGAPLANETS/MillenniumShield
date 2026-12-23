@@ -35,6 +35,11 @@ FUNDING_NEG_CROWD = Decimal('-0.00002')
 FUNDING_POS_CROWD = Decimal('0.00015')
 DEAD_WATER_RANGE = Decimal('0.0045')
 DEAD_WATER_BREAKOUT = Decimal('0.012')
+BASIS_MAX_PAIR_SKEW_SECONDS = 10
+BASIS_EXTREME_BPS = Decimal('12.0')
+BASIS_SUSTAINED_BPS = Decimal('4.5')
+BASIS_SUSTAINED_COUNT = 3
+BASIS_FRESHNESS_WINDOW = timedelta(minutes=10)
 OUT = live.ROOT.parent / 'MS_REST_ALERTS_20261204'
 RULES = dict(
     window_minutes=5,
@@ -47,6 +52,10 @@ RULES = dict(
     funding_pos_crowd_percent='0.015',
     dead_water_range_percent='0.45',
     dead_water_breakout_percent='1.2',
+    basis_max_pair_skew_seconds='10',
+    basis_extreme_bps='12.0',
+    basis_sustained_bps='4.5',
+    basis_sustained_count='3',
 )
 SAFETY = dict(AUTHORIZATION='AUTH_EXHAUSTED', NEW_GETS=0, PIT_VALID=0,
               STEP05_REAL_FORECAST='ABSTAIN', STEP06_REAL_ROUTE='WAIT',
@@ -204,21 +213,23 @@ class Capture:
                     raw_sha256=raw['sha256'], request_receipt_sha256=sha256(proof_bytes).hexdigest())
 
     def read_microstructure(self, db, asset, cutoff):
-        """Read PIT-causal 1H bars, OI, and funding rates read-only for sweep/crowding alerts."""
+        """Read PIT-causal 1H bars, OI, funding rates, and aligned TRADE/MARK snapshots read-only."""
         cutoff_iso = crypto.iso(cutoff)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if 'market_bars' not in tables:
+        if 'market_bars' not in tables and 'market_snapshots' not in tables:
             return None
-        bar_rows = db.execute(
-            """SELECT open_at, close_at, open, high, low, close, volume
-               FROM market_bars
-               WHERE instrument=? AND interval='1H' AND closed=1
-                 AND close_at <= ? AND system_received_at <= ?
-               GROUP BY open_at
-               ORDER BY open_at DESC LIMIT 25""",
-            (asset, cutoff_iso, cutoff_iso),
-        ).fetchall()
-        bars_1h = [dict(r) for r in reversed(bar_rows)]
+        bars_1h = []
+        if 'market_bars' in tables:
+            bar_rows = db.execute(
+                """SELECT open_at, close_at, open, high, low, close, volume
+                   FROM market_bars
+                   WHERE instrument=? AND interval='1H' AND closed=1
+                     AND close_at <= ? AND system_received_at <= ?
+                   GROUP BY open_at
+                   ORDER BY open_at DESC LIMIT 25""",
+                (asset, cutoff_iso, cutoff_iso),
+            ).fetchall()
+            bars_1h = [dict(r) for r in reversed(bar_rows)]
         oi_points = []
         funding_points = []
         if 'derivatives' in tables:
@@ -238,9 +249,21 @@ class Capture:
                 (asset, cutoff_iso, cutoff_iso),
             ).fetchall()
             funding_points = [dict(r) for r in reversed(fr_rows)]
-        if not bars_1h and not oi_points and not funding_points:
+        basis_snapshots = []
+        if 'market_snapshots' in tables:
+            snap_rows = db.execute(
+                """SELECT price_basis, event_time, price FROM market_snapshots
+                   WHERE instrument=? AND price_basis IN ('TRADE', 'MARK')
+                     AND event_time <= ? AND system_received_at <= ?
+                   ORDER BY event_time DESC LIMIT 24""",
+                (asset, cutoff_iso, cutoff_iso),
+            ).fetchall()
+            basis_snapshots = [dict(r) for r in reversed(snap_rows)]
+        if not bars_1h and not oi_points and not funding_points and not basis_snapshots:
             return None
-        return evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff)
+        return evaluate_microstructure(
+            bars_1h, oi_points, funding_points, cutoff, basis_snapshots=basis_snapshots
+        )
 
     def inspect(self, cutoff):
         with closing(readonly(live.safe_child(self.path, 'step02.sqlite'), sealed=self.sealed)) as db:
@@ -260,19 +283,65 @@ def _decimal_median(values):
     return (ordered[mid - 1] + ordered[mid]) / Decimal('2')
 
 
-def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff):
-    """Pure read-only detector for weekend Bart/sweep traps, OI shifts, funding crowding, and dead-water breakouts."""
+def _extract_aligned_basis_pairs(basis_snapshots, cutoff):
+    """Pair PIT-causal TRADE and MARK snapshots strictly within BASIS_MAX_PAIR_SKEW_SECONDS."""
+    if not basis_snapshots:
+        return []
+    parsed = []
+    for row in basis_snapshots:
+        kind = row.get('price_basis')
+        if kind not in ('TRADE', 'MARK'):
+            continue
+        try:
+            ev_dt = live.utc(row['event_time'])
+            px = Decimal(str(row['price']))
+        except (KeyError, ValueError, DecimalException):
+            continue
+        if ev_dt <= cutoff and px > 0:
+            parsed.append((ev_dt, kind, px))
+    parsed.sort(key=lambda item: item[0])
+
+    pending_trade = None
+    pending_mark = None
+    pairs = []
+    for ev_dt, kind, px in parsed:
+        if kind == 'TRADE':
+            if pending_mark is not None and abs((ev_dt - pending_mark[0]).total_seconds()) <= BASIS_MAX_PAIR_SKEW_SECONDS:
+                bps = (px - pending_mark[1]) / pending_mark[1] * Decimal('10000')
+                pairs.append((max(ev_dt, pending_mark[0]), bps))
+                pending_mark = None
+                pending_trade = None
+            else:
+                pending_trade = (ev_dt, px)
+        else:
+            if pending_trade is not None and abs((ev_dt - pending_trade[0]).total_seconds()) <= BASIS_MAX_PAIR_SKEW_SECONDS:
+                bps = (pending_trade[1] - px) / px * Decimal('10000')
+                pairs.append((max(ev_dt, pending_trade[0]), bps))
+                pending_trade = None
+                pending_mark = None
+            else:
+                pending_mark = (ev_dt, px)
+    return pairs
+
+
+def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff, *, basis_snapshots=None):
+    """Pure read-only detector for sweep traps, OI shifts, funding crowding, dead-water breakouts, and perp-mark basis dislocation."""
     is_weekend = cutoff.weekday() >= 5
     signals = {}
     sweep_kind = None
     funding_kind = None
+    basis_bias = None
     last_1h_close_at = None
+    last_basis_at = None
     bar_change_pct = None
     bar_range_pct = None
     volume_ratio = None
     oi_change_pct = None
     latest_funding_pct = None
     prior3_avg_range_pct = None
+    latest_basis_bps = None
+    basis_mean_3_bps = None
+    basis_pair_count = 0
 
     if oi_points and len(oi_points) >= 2:
         newest_oi_dt = live.utc(oi_points[-1]['event_time'])
@@ -361,17 +430,53 @@ def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff):
                             avg_r < DEAD_WATER_RANGE and bar_range >= DEAD_WATER_BREAKOUT
                         )
 
+    aligned_basis = _extract_aligned_basis_pairs(basis_snapshots, cutoff)
+    basis_pair_count = len(aligned_basis)
+    if aligned_basis:
+        newest_basis_dt, newest_basis_val = aligned_basis[-1]
+        if timedelta(0) <= cutoff - newest_basis_dt <= BASIS_FRESHNESS_WINDOW:
+            last_basis_at = crypto.iso(newest_basis_dt)
+            latest_basis_bps = newest_basis_val
+            recent_bps = [val for _, val in aligned_basis[-BASIS_SUSTAINED_COUNT:]]
+            if len(recent_bps) == BASIS_SUSTAINED_COUNT:
+                basis_mean_3_bps = sum(recent_bps, Decimal('0')) / Decimal(str(BASIS_SUSTAINED_COUNT))
+            if latest_basis_bps >= BASIS_EXTREME_BPS:
+                basis_bias = 'EXTREME_PREMIUM_OVERHEAT'
+                signals['BASIS_DISLOCATION'] = True
+            elif latest_basis_bps <= -BASIS_EXTREME_BPS:
+                basis_bias = 'EXTREME_DISCOUNT_PRESSURE'
+                signals['BASIS_DISLOCATION'] = True
+            elif len(recent_bps) == BASIS_SUSTAINED_COUNT and all(v >= BASIS_SUSTAINED_BPS for v in recent_bps):
+                basis_bias = 'SUSTAINED_PREMIUM_PRESSURE'
+                signals['BASIS_DISLOCATION'] = True
+            elif len(recent_bps) == BASIS_SUSTAINED_COUNT and all(v <= -BASIS_SUSTAINED_BPS for v in recent_bps):
+                basis_bias = 'SUSTAINED_DISCOUNT_PRESSURE'
+                signals['BASIS_DISLOCATION'] = True
+            else:
+                signals['BASIS_DISLOCATION'] = False
+                if latest_basis_bps >= Decimal('2.0'):
+                    basis_bias = 'SLIGHT_PREMIUM'
+                elif latest_basis_bps <= Decimal('-2.0'):
+                    basis_bias = 'SLIGHT_DISCOUNT'
+                else:
+                    basis_bias = 'NEUTRAL'
+
     return dict(
         is_weekend_thin_book=is_weekend,
         last_1h_close_at=last_1h_close_at,
+        last_basis_at=last_basis_at,
         bar_1h_change_percent=str(round(bar_change_pct, 4)) if bar_change_pct is not None else None,
         bar_1h_range_percent=str(round(bar_range_pct, 4)) if bar_range_pct is not None else None,
         volume_ratio=str(round(volume_ratio, 3)) if volume_ratio is not None else None,
         oi_change_percent=str(round(oi_change_pct, 4)) if oi_change_pct is not None else None,
         latest_funding_percent=str(round(latest_funding_pct, 5)) if latest_funding_pct is not None else None,
         prior3_avg_range_percent=str(round(prior3_avg_range_pct, 4)) if prior3_avg_range_pct is not None else None,
+        latest_basis_bps=str(round(latest_basis_bps, 2)) if latest_basis_bps is not None else None,
+        basis_mean_3_bps=str(round(basis_mean_3_bps, 2)) if basis_mean_3_bps is not None else None,
+        basis_pair_count=basis_pair_count,
         sweep_kind=sweep_kind,
         funding_kind=funding_kind,
+        basis_bias=basis_bias,
         signals=signals,
     )
 
@@ -403,8 +508,8 @@ def observation(bars, bar_errors, ticker, ticker_errors, cutoff, *, microstructu
             merged = dict(result['signals'] or {})
             merged.update(micro_signals)
             result['signals'] = merged
-            if result['last_close_at'] is None and microstructure.get('last_1h_close_at'):
-                result['last_close_at'] = microstructure['last_1h_close_at']
+            if result['last_close_at'] is None:
+                result['last_close_at'] = microstructure.get('last_1h_close_at') or microstructure.get('last_basis_at')
     return result
 
 
@@ -582,6 +687,19 @@ def message(payload):
             return (f'{asset} · 死水压缩后突发破位预警\n前3H均幅 {p3} -> 本1H振幅 {rng_txt}'
                     f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
                     f'\n来源 OKX 实采 1H 只读监测（无交易指令）')
+        if cond == 'BASIS_DISLOCATION':
+            bias_map = {
+                'EXTREME_PREMIUM_OVERHEAT': '永续极端升水（杠杆多头过热，谨防反手洗盘！）',
+                'SUSTAINED_PREMIUM_PRESSURE': '永续持续升水（多头追价偏热，谨防获利回吐！）',
+                'EXTREME_DISCOUNT_PRESSURE': '永续极端贴水（合约空头/平多抛压极重！）',
+                'SUSTAINED_DISCOUNT_PRESSURE': '永续持续贴水（合约偏空抛压占优！）',
+            }
+            btag = bias_map.get(micro.get('basis_bias'), '永续基差异常偏离')
+            cur_bps = f'{Decimal(micro["latest_basis_bps"]):+.2f} bps' if micro.get('latest_basis_bps') is not None else 'N/A'
+            m3_bps = f'{Decimal(micro["basis_mean_3_bps"]):+.2f} bps' if micro.get('basis_mean_3_bps') is not None else 'N/A'
+            return (f'{asset} · {btag}\n当前基差(TRADE-MARK) {cur_bps}  近3次均值 {m3_bps}'
+                    f'\n采样时间 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+                    f'\n来源 OKX 实采 TRADE/MARK 只读基差监测（无交易指令）')
         title = '5 分钟快速下跌' if cond == 'SHORT_DROP' else '5 分钟高低价波动'
         return (f'{asset} · {title}\n净涨跌 {Decimal(result["change_percent"]):+.2f}%'
                 f'  高低振幅 {Decimal(result["range_percent"]):.2f}%'
