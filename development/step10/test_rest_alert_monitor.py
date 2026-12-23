@@ -408,6 +408,17 @@ class MicrostructureSweepAlertTests(unittest.TestCase):
         m_inter = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=interleaved)
         self.assertEqual(m_inter['basis_pair_count'], 2)
 
+        # Min-skew tie-break: TRADE@0s (1500) / TRADE@8s (1530) + MARK@9s (1530) MUST pick (8s, 9s) 1s skew (0 bps), NOT (0s, 9s) 9s skew!
+        tie_snaps = [
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(base), price='1500.00'),
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(base + alerts.timedelta(seconds=8)), price='1530.00'),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(base + alerts.timedelta(seconds=9)), price='1530.00'),
+        ]
+        m_tie = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=tie_snaps)
+        self.assertEqual(m_tie['basis_pair_count'], 1)
+        self.assertEqual(m_tie['latest_basis_bps'], '0.00')
+        self.assertFalse(m_tie['signals']['BASIS_DISLOCATION'])
+
         # Stale pair outside 10m window MUST NOT count toward sustained 3-pair rule
         stale_mix = [
             dict(price_basis='TRADE', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=15, seconds=2)), price='1529.00'),
@@ -438,8 +449,14 @@ class MicrostructureSweepAlertTests(unittest.TestCase):
             # Seed a legacy NULL close_at episode row to verify no TypeError on upgrade
             with journal.db:
                 journal.db.execute(
-                    "INSERT INTO episodes VALUES (?,?,?,?,?)",
-                    (RUN_ID, 'ETH-USDT-SWAP', 'FUNDING_CROWDING', 0, None),
+                    "INSERT INTO episodes (run_id, asset, condition, active, close_at, clock_version) VALUES (?,?,?,?,?,?)",
+                    (RUN_ID, 'ETH-USDT-SWAP', 'FUNDING_CROWDING', 0, None, 1),
+                )
+                # Seed a legacy v1 mixed-clock episode with a FUTURE 1m timestamp (00:45Z) on BASIS_DISLOCATION (active=0)
+                # Upgrading to v2 must preserve active=0 and accept the genuine 00:35Z basis clock instead of blocking it!
+                journal.db.execute(
+                    "INSERT INTO episodes (run_id, asset, condition, active, close_at, clock_version) VALUES (?,?,?,?,?,?)",
+                    (RUN_ID, 'ETH-USDT-SWAP', 'BASIS_DISLOCATION', 0, '2026-12-23T00:45:00.000000+00:00', 1),
                 )
             t1 = datetime(2026, 12, 23, 0, 35, tzinfo=timezone.utc)
             fr_only = [dict(kind='PREDICTED_FUNDING', event_time=alerts.crypto.iso(t1 - alerts.timedelta(minutes=5)), value='-0.00005')]

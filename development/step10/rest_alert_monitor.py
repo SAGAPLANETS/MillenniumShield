@@ -40,6 +40,7 @@ BASIS_EXTREME_BPS = Decimal('12.0')
 BASIS_SUSTAINED_BPS = Decimal('4.5')
 BASIS_SUSTAINED_COUNT = 3
 BASIS_FRESHNESS_WINDOW = timedelta(minutes=10)
+EPISODE_CLOCK_VERSION = 2
 OUT = live.ROOT.parent / 'MS_REST_ALERTS_20261204'
 RULES = dict(
     window_minutes=5,
@@ -254,7 +255,8 @@ class Capture:
             window_start_iso = crypto.iso(cutoff - BASIS_FRESHNESS_WINDOW)
             for kind in ('TRADE', 'MARK'):
                 eligible_snaps = db.execute(
-                    """SELECT id, record_key, revision, raw_id, event_time, system_received_at, instrument
+                    """SELECT id, record_key, revision, raw_id, event_time, system_received_at,
+                              instrument, price_basis, price
                        FROM market_snapshots
                        WHERE instrument=? AND price_basis=?
                          AND event_time >= ? AND event_time <= ?
@@ -268,13 +270,14 @@ class Capture:
                     rkey = srow['record_key']
                     if rkey in seen_keys:
                         continue
-                    seen_keys.add(rkey)
                     if len(verified_kind) >= 12:
                         break
                     try:
-                        verified_kind.append(self.verify(db, 'market_snapshots', srow, asset, kind, cutoff))
+                        verified = self.verify(db, 'market_snapshots', srow, asset, kind, cutoff)
                     except READ_ERRORS:
                         continue
+                    seen_keys.add(rkey)
+                    verified_kind.append(verified)
                 basis_snapshots.extend(reversed(verified_kind))
         if not bars_1h and not oi_points and not funding_points and not basis_snapshots:
             return None
@@ -327,20 +330,44 @@ def _extract_aligned_basis_pairs(basis_snapshots, cutoff):
 
     trades = sorted((ev_dt, val[1]) for (kind, ev_dt), val in dedup.items() if kind == 'TRADE')
     marks = sorted((ev_dt, val[1]) for (kind, ev_dt), val in dedup.items() if kind == 'MARK')
+    if not trades or not marks:
+        return []
+
+    # Bounded exact DP: maximize pair count first, minimize total |t - m| skew second (tie-break: later pairs).
+    nt, nm = len(trades), len(marks)
+    dp = [[(0, 0.0) for _ in range(nm + 1)] for _ in range(nt + 1)]
+    choice = [[0 for _ in range(nm + 1)] for _ in range(nt + 1)]  # 1=skip_t, 2=skip_m, 3=pair
+    for i in range(nt - 1, -1, -1):
+        t_dt, _ = trades[i]
+        for j in range(nm - 1, -1, -1):
+            m_dt, _ = marks[j]
+            best = dp[i + 1][j]
+            pick = 1
+            if dp[i][j + 1] > best:
+                best = dp[i][j + 1]
+                pick = 2
+            skew = abs((t_dt - m_dt).total_seconds())
+            if skew <= BASIS_MAX_PAIR_SKEW_SECONDS:
+                cand = (dp[i + 1][j + 1][0] + 1, dp[i + 1][j + 1][1] - skew)
+                if cand > best:
+                    best = cand
+                    pick = 3
+            dp[i][j] = best
+            choice[i][j] = pick
 
     pairs = []
     i = 0
     j = 0
-    while i < len(trades) and j < len(marks):
-        t_dt, t_px = trades[i]
-        m_dt, m_px = marks[j]
-        delta = (t_dt - m_dt).total_seconds()
-        if abs(delta) <= BASIS_MAX_PAIR_SKEW_SECONDS:
+    while i < nt and j < nm:
+        pick = choice[i][j]
+        if pick == 3:
+            t_dt, t_px = trades[i]
+            m_dt, m_px = marks[j]
             bps = (t_px - m_px) / m_px * Decimal('10000')
             pairs.append((max(t_dt, m_dt), bps))
             i += 1
             j += 1
-        elif delta < 0:
+        elif pick == 1:
             i += 1
         else:
             j += 1
@@ -591,11 +618,16 @@ class Journal:
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS episodes (
                 run_id TEXT, asset TEXT, condition TEXT, active INTEGER, close_at TEXT,
+                clock_version INTEGER NOT NULL DEFAULT 2,
                 PRIMARY KEY(run_id, asset, condition));
             CREATE TABLE IF NOT EXISTS alerts (
                 id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL,
                 delivery TEXT NOT NULL, delivery_at TEXT, delivery_detail TEXT);
         """)
+        ep_cols = {r[1] for r in self.db.execute('PRAGMA table_info(episodes)').fetchall()}
+        if 'clock_version' not in ep_cols:
+            with self.db:
+                self.db.execute('ALTER TABLE episodes ADD COLUMN clock_version INTEGER NOT NULL DEFAULT 1')
 
     def record(self, run_id, asset, result, cutoff):
         with self.db:
@@ -621,11 +653,17 @@ class Journal:
 
     def transition(self, run_id, asset, condition, active, close, result, cutoff):
         key = (run_id, asset, condition)
-        prior = self.db.execute('SELECT active,close_at FROM episodes WHERE run_id=? AND asset=? AND condition=?',
-                                key).fetchone()
-        if close and prior and prior['close_at'] is not None and close <= prior['close_at']:
+        prior = self.db.execute(
+            'SELECT active, close_at, clock_version FROM episodes WHERE run_id=? AND asset=? AND condition=?',
+            key,
+        ).fetchone()
+        same_clock = prior is not None and int(prior['clock_version'] or 1) >= EPISODE_CLOCK_VERSION
+        if close and same_clock and prior['close_at'] is not None and close <= prior['close_at']:
             return
-        self.db.execute('INSERT OR REPLACE INTO episodes VALUES (?,?,?,?,?)', (*key, active, close))
+        self.db.execute(
+            'INSERT OR REPLACE INTO episodes (run_id, asset, condition, active, close_at, clock_version) VALUES (?,?,?,?,?,?)',
+            (*key, active, close, EPISODE_CLOCK_VERSION),
+        )
         if bool(prior and prior['active']) == active:
             return
         stamp = crypto.iso(cutoff)
