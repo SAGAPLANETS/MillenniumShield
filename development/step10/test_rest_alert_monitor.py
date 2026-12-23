@@ -355,34 +355,67 @@ class MicrostructureSweepAlertTests(unittest.TestCase):
 
     def test_basis_extreme_discount_and_premium_dislocation(self):
         cutoff = datetime(2026, 12, 23, 0, 35, tzinfo=timezone.utc)
-        # -15.0 bps extreme discount (perp well below mark)
+        # -15.0 bps extreme discount (perp trade well below mark)
         disc_snaps = self._make_basis_snaps([(1527.70, 1530.00)], cutoff)
         micro_disc = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=disc_snaps)
         self.assertTrue(micro_disc['signals']['BASIS_DISLOCATION'])
-        self.assertEqual(micro_disc['basis_bias'], 'EXTREME_DISCOUNT_PRESSURE')
+        self.assertEqual(micro_disc['basis_bias'], 'EXTREME_DISCOUNT_DISLOCATION')
         obs = alerts.observation([], [], [], [], cutoff, microstructure=micro_disc)
         msg = alerts.message(dict(kind='MARKET_ALERT', instrument='ETH-USDT-SWAP', condition='BASIS_DISLOCATION', input=obs))
-        self.assertIn('永续极端贴水', msg)
+        self.assertIn('永续成交价极端低于标记价', msg)
+        self.assertIn('非独立现货基差', msg)
         self.assertIn('无交易指令', msg)
 
-        # +14.0 bps extreme premium (perp overheating above mark)
+        # +14.0 bps extreme premium (perp trade well above mark)
         prem_snaps = self._make_basis_snaps([(1532.14, 1530.00)], cutoff)
         micro_prem = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=prem_snaps)
         self.assertTrue(micro_prem['signals']['BASIS_DISLOCATION'])
-        self.assertEqual(micro_prem['basis_bias'], 'EXTREME_PREMIUM_OVERHEAT')
+        self.assertEqual(micro_prem['basis_bias'], 'EXTREME_PREMIUM_DISLOCATION')
         obs2 = alerts.observation([], [], [], [], cutoff, microstructure=micro_prem)
         msg2 = alerts.message(dict(kind='MARKET_ALERT', instrument='ETH-USDT-SWAP', condition='BASIS_DISLOCATION', input=obs2))
-        self.assertIn('永续极端升水', msg2)
-        self.assertIn('谨防反手洗盘', msg2)
+        self.assertIn('永续成交价极端高于标记价', msg2)
 
     def test_basis_sustained_pressure_vs_normal_noise_and_skew_rejection(self):
         cutoff = datetime(2026, 12, 23, 0, 35, tzinfo=timezone.utc)
-        # 3 consecutive aligned pairs at ~ -5.2 bps -> SUSTAINED_DISCOUNT_PRESSURE
+        # 3 consecutive aligned pairs within 10m window at ~ -5.2 bps -> SUSTAINED_DISCOUNT_DISLOCATION
         sustained = self._make_basis_snaps([(1529.20, 1530.00), (1529.10, 1529.90), (1529.00, 1529.80)], cutoff)
         m_sus = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=sustained)
         self.assertTrue(m_sus['signals']['BASIS_DISLOCATION'])
-        self.assertEqual(m_sus['basis_bias'], 'SUSTAINED_DISCOUNT_PRESSURE')
+        self.assertEqual(m_sus['basis_bias'], 'SUSTAINED_DISCOUNT_DISLOCATION')
         self.assertEqual(m_sus['basis_pair_count'], 3)
+
+        # Duplicate same-timestamp revisions MUST dedup to 1 pair (never fake 3 sustained pairs!)
+        dup_snaps = [
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(seconds=5)), price='1529.00', revision=1),
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(seconds=5)), price='1529.00', revision=2),
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(seconds=5)), price='1529.00', revision=3),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(seconds=3)), price='1529.80', revision=1),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(seconds=3)), price='1529.80', revision=2),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(seconds=3)), price='1529.80', revision=3),
+        ]
+        m_dup = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=dup_snaps)
+        self.assertEqual(m_dup['basis_pair_count'], 1)
+        self.assertFalse(m_dup['signals']['BASIS_DISLOCATION'])
+
+        # Optimal 1-to-1 matching: TRADE@0s,8s + MARK@9s,17s MUST yield 2 pairs (not 1!)
+        base = cutoff - alerts.timedelta(seconds=30)
+        interleaved = [
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(base), price='1529.00'),
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(base + alerts.timedelta(seconds=8)), price='1529.00'),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(base + alerts.timedelta(seconds=9)), price='1530.00'),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(base + alerts.timedelta(seconds=17)), price='1530.00'),
+        ]
+        m_inter = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=interleaved)
+        self.assertEqual(m_inter['basis_pair_count'], 2)
+
+        # Stale pair outside 10m window MUST NOT count toward sustained 3-pair rule
+        stale_mix = [
+            dict(price_basis='TRADE', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=15, seconds=2)), price='1529.00'),
+            dict(price_basis='MARK', event_time=alerts.crypto.iso(cutoff - alerts.timedelta(minutes=15)), price='1530.00'),
+        ] + self._make_basis_snaps([(1529.10, 1529.90), (1529.00, 1529.80)], cutoff)
+        m_stale = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=stale_mix)
+        self.assertEqual(m_stale['basis_pair_count'], 2)
+        self.assertFalse(m_stale['signals']['BASIS_DISLOCATION'])
 
         # Normal ±2.5 bps noise -> MUST stay silent (False)
         noise = self._make_basis_snaps([(1529.70, 1530.00), (1530.20, 1530.00), (1529.65, 1530.00)], cutoff)
@@ -395,6 +428,52 @@ class MicrostructureSweepAlertTests(unittest.TestCase):
         m_skew = alerts.evaluate_microstructure([], [], [], cutoff, basis_snapshots=skewed)
         self.assertEqual(m_skew['basis_pair_count'], 0)
         self.assertNotIn('BASIS_DISLOCATION', m_skew['signals'])
+
+    def test_per_condition_clocks_rearm_basis_independently_of_1h_and_handle_null_episode(self):
+        # 1H bar stays fixed at 00:00Z while 75s basis transitions active -> inactive -> active across 00:35Z, 00:36:15Z, 00:37:30Z
+        bar_end = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
+        bars_1h = self._make_1h_bars([(1530, 1535, 1528, 1532, 1000000)], bar_end)
+        journal = alerts.Journal(':memory:')
+        with closing(journal.db):
+            # Seed a legacy NULL close_at episode row to verify no TypeError on upgrade
+            with journal.db:
+                journal.db.execute(
+                    "INSERT INTO episodes VALUES (?,?,?,?,?)",
+                    (RUN_ID, 'ETH-USDT-SWAP', 'FUNDING_CROWDING', 0, None),
+                )
+            t1 = datetime(2026, 12, 23, 0, 35, tzinfo=timezone.utc)
+            fr_only = [dict(kind='PREDICTED_FUNDING', event_time=alerts.crypto.iso(t1 - alerts.timedelta(minutes=5)), value='-0.00005')]
+            snaps_active = self._make_basis_snaps([(1527.50, 1530.00)], t1)
+            m1 = alerts.evaluate_microstructure(bars_1h, [], fr_only, t1, basis_snapshots=snaps_active)
+            obs1 = alerts.observation([], [], [], [], t1, microstructure=m1)
+            journal.record(RUN_ID, 'ETH-USDT-SWAP', obs1, t1)
+
+            # Rearm basis to False at t2 (still same 1H bar!)
+            t2 = t1 + alerts.timedelta(seconds=75)
+            snaps_clear = self._make_basis_snaps([(1530.00, 1530.00)], t2)
+            m2 = alerts.evaluate_microstructure(bars_1h, [], fr_only, t2, basis_snapshots=snaps_clear)
+            obs2 = alerts.observation([], [], [], [], t2, microstructure=m2)
+            journal.record(RUN_ID, 'ETH-USDT-SWAP', obs2, t2)
+
+            # Re-fire basis True at t3 (still same 1H bar!) -> MUST produce a 2nd BASIS_DISLOCATION alert!
+            t3 = t2 + alerts.timedelta(seconds=75)
+            snaps_refire = self._make_basis_snaps([(1527.00, 1530.00)], t3)
+            m3 = alerts.evaluate_microstructure(bars_1h, [], fr_only, t3, basis_snapshots=snaps_refire)
+            obs3 = alerts.observation([], [], [], [], t3, microstructure=m3)
+            journal.record(RUN_ID, 'ETH-USDT-SWAP', obs3, t3)
+
+            evts = [json.loads(r['payload']) for r in journal.db.execute('SELECT payload FROM alerts ORDER BY rowid')]
+            basis_evts = [e for e in evts if e['condition'] == 'BASIS_DISLOCATION']
+            funding_evts = [e for e in evts if e['condition'] == 'FUNDING_CROWDING']
+            self.assertEqual(len(basis_evts), 2)
+            self.assertEqual(len(funding_evts), 1)
+            self.assertEqual(funding_evts[0]['kind'], 'MARKET_ALERT')
+            self.assertEqual(basis_evts[0]['evaluated_close_at'], m1['last_basis_at'])
+            self.assertEqual(basis_evts[1]['evaluated_close_at'], m3['last_basis_at'])
+            self.assertNotEqual(basis_evts[0]['evaluated_close_at'], m1['last_1h_close_at'])
+            # Verify message formatting works cleanly using evaluated_close_at
+            self.assertIn('永续成交价极端低于标记价', alerts.message(basis_evts[1]))
+            self.assertIn('负费率空头拥挤', alerts.message(funding_evts[0]))
 
 
 if __name__ == '__main__':

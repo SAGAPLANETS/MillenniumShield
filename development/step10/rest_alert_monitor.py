@@ -166,7 +166,7 @@ class Capture:
         else:
             require(0.0 <= delta_sec <= TTL.total_seconds(), 'EVENT_RECEIPT_TIME_UNQUALIFIED')
         meta = json.loads(raw['request_json'], object_pairs_hook=crypto.unique_pairs)
-        target = tracks.minute_target(asset) if bar else f'{crypto.PATH["TRADE"]}?instId={asset}'
+        target = tracks.minute_target(asset) if bar else crypto.request_path(kind, asset)
         if bar:
             require(meta.get('ingest_role') == 'DIRECT', 'NOT_DIRECT_MINUTE')
         approval = meta['approval_record']
@@ -201,7 +201,7 @@ class Capture:
             decoded = tracks.decode_minute(crypto, body, received, asset)
         else:
             skew_limit = crypto.MAX_FAST_SKEW_SECONDS if (ct is not None and ct['qualification_status'] == 'QUALIFIED') else 0.0
-            decoded, _ = crypto.decode(body, 'TRADE', asset, None, received, max_fast_skew_seconds=skew_limit)
+            decoded, _ = crypto.decode(body, kind, asset, None, received, max_fast_skew_seconds=skew_limit)
         matching = [fields for source_table, timestamp, fields in decoded
                     if source_table == table and timestamp == row['event_time']]
         require(len(matching) == 1 and all(row[key] == value for key, value in matching[0].items()),
@@ -251,14 +251,31 @@ class Capture:
             funding_points = [dict(r) for r in reversed(fr_rows)]
         basis_snapshots = []
         if 'market_snapshots' in tables:
-            snap_rows = db.execute(
-                """SELECT price_basis, event_time, price FROM market_snapshots
-                   WHERE instrument=? AND price_basis IN ('TRADE', 'MARK')
-                     AND event_time <= ? AND system_received_at <= ?
-                   ORDER BY event_time DESC LIMIT 24""",
-                (asset, cutoff_iso, cutoff_iso),
-            ).fetchall()
-            basis_snapshots = [dict(r) for r in reversed(snap_rows)]
+            window_start_iso = crypto.iso(cutoff - BASIS_FRESHNESS_WINDOW)
+            for kind in ('TRADE', 'MARK'):
+                eligible_snaps = db.execute(
+                    """SELECT id, record_key, revision, raw_id, event_time, system_received_at, instrument
+                       FROM market_snapshots
+                       WHERE instrument=? AND price_basis=?
+                         AND event_time >= ? AND event_time <= ?
+                         AND system_received_at <= ?
+                       ORDER BY record_key DESC, revision DESC, system_received_at DESC, id DESC""",
+                    (asset, kind, window_start_iso, cutoff_iso, cutoff_iso),
+                ).fetchall()
+                seen_keys = set()
+                verified_kind = []
+                for srow in eligible_snaps:
+                    rkey = srow['record_key']
+                    if rkey in seen_keys:
+                        continue
+                    seen_keys.add(rkey)
+                    if len(verified_kind) >= 12:
+                        break
+                    try:
+                        verified_kind.append(self.verify(db, 'market_snapshots', srow, asset, kind, cutoff))
+                    except READ_ERRORS:
+                        continue
+                basis_snapshots.extend(reversed(verified_kind))
         if not bars_1h and not oi_points and not funding_points and not basis_snapshots:
             return None
         return evaluate_microstructure(
@@ -284,11 +301,12 @@ def _decimal_median(values):
 
 
 def _extract_aligned_basis_pairs(basis_snapshots, cutoff):
-    """Pair PIT-causal TRADE and MARK snapshots strictly within BASIS_MAX_PAIR_SKEW_SECONDS."""
+    """Deduplicate and optimally 1-to-1 pair PIT-causal TRADE/MARK snapshots within freshness & skew limits."""
     if not basis_snapshots:
         return []
-    parsed = []
-    for row in basis_snapshots:
+    window_start = cutoff - BASIS_FRESHNESS_WINDOW
+    dedup = {}
+    for idx, row in enumerate(basis_snapshots):
         kind = row.get('price_basis')
         if kind not in ('TRADE', 'MARK'):
             continue
@@ -297,41 +315,47 @@ def _extract_aligned_basis_pairs(basis_snapshots, cutoff):
             px = Decimal(str(row['price']))
         except (KeyError, ValueError, DecimalException):
             continue
-        if ev_dt <= cutoff and px > 0:
-            parsed.append((ev_dt, kind, px))
-    parsed.sort(key=lambda item: item[0])
+        if not (window_start <= ev_dt <= cutoff) or px <= 0:
+            continue
+        rev = int(row.get('revision') or 0)
+        recv = str(row.get('received_at') or row.get('system_received_at') or '')
+        rec_id = int(row.get('record_id') or row.get('id') or 0)
+        rank = (rev, recv, rec_id, idx)
+        key = (kind, ev_dt)
+        if key not in dedup or rank > dedup[key][0]:
+            dedup[key] = (rank, px)
 
-    pending_trade = None
-    pending_mark = None
+    trades = sorted((ev_dt, val[1]) for (kind, ev_dt), val in dedup.items() if kind == 'TRADE')
+    marks = sorted((ev_dt, val[1]) for (kind, ev_dt), val in dedup.items() if kind == 'MARK')
+
     pairs = []
-    for ev_dt, kind, px in parsed:
-        if kind == 'TRADE':
-            if pending_mark is not None and abs((ev_dt - pending_mark[0]).total_seconds()) <= BASIS_MAX_PAIR_SKEW_SECONDS:
-                bps = (px - pending_mark[1]) / pending_mark[1] * Decimal('10000')
-                pairs.append((max(ev_dt, pending_mark[0]), bps))
-                pending_mark = None
-                pending_trade = None
-            else:
-                pending_trade = (ev_dt, px)
+    i = 0
+    j = 0
+    while i < len(trades) and j < len(marks):
+        t_dt, t_px = trades[i]
+        m_dt, m_px = marks[j]
+        delta = (t_dt - m_dt).total_seconds()
+        if abs(delta) <= BASIS_MAX_PAIR_SKEW_SECONDS:
+            bps = (t_px - m_px) / m_px * Decimal('10000')
+            pairs.append((max(t_dt, m_dt), bps))
+            i += 1
+            j += 1
+        elif delta < 0:
+            i += 1
         else:
-            if pending_trade is not None and abs((ev_dt - pending_trade[0]).total_seconds()) <= BASIS_MAX_PAIR_SKEW_SECONDS:
-                bps = (pending_trade[1] - px) / px * Decimal('10000')
-                pairs.append((max(ev_dt, pending_trade[0]), bps))
-                pending_trade = None
-                pending_mark = None
-            else:
-                pending_mark = (ev_dt, px)
+            j += 1
     return pairs
 
 
 def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff, *, basis_snapshots=None):
-    """Pure read-only detector for sweep traps, OI shifts, funding crowding, dead-water breakouts, and perp-mark basis dislocation."""
+    """Pure read-only detector for sweep traps, OI shifts, funding crowding, dead-water breakouts, and trade-vs-mark dislocation."""
     is_weekend = cutoff.weekday() >= 5
     signals = {}
     sweep_kind = None
     funding_kind = None
     basis_bias = None
     last_1h_close_at = None
+    last_funding_at = None
     last_basis_at = None
     bar_change_pct = None
     bar_range_pct = None
@@ -363,6 +387,7 @@ def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff, *, basis
         latest_fr = funding_points[-1]
         fr_dt = live.utc(latest_fr['event_time'])
         if timedelta(0) <= cutoff - fr_dt <= timedelta(hours=8):
+            last_funding_at = crypto.iso(fr_dt)
             fr_val = Decimal(str(latest_fr['value']))
             latest_funding_pct = fr_val * Decimal('100')
             if fr_val <= FUNDING_NEG_CROWD:
@@ -434,36 +459,36 @@ def evaluate_microstructure(bars_1h, oi_points, funding_points, cutoff, *, basis
     basis_pair_count = len(aligned_basis)
     if aligned_basis:
         newest_basis_dt, newest_basis_val = aligned_basis[-1]
-        if timedelta(0) <= cutoff - newest_basis_dt <= BASIS_FRESHNESS_WINDOW:
-            last_basis_at = crypto.iso(newest_basis_dt)
-            latest_basis_bps = newest_basis_val
-            recent_bps = [val for _, val in aligned_basis[-BASIS_SUSTAINED_COUNT:]]
-            if len(recent_bps) == BASIS_SUSTAINED_COUNT:
-                basis_mean_3_bps = sum(recent_bps, Decimal('0')) / Decimal(str(BASIS_SUSTAINED_COUNT))
-            if latest_basis_bps >= BASIS_EXTREME_BPS:
-                basis_bias = 'EXTREME_PREMIUM_OVERHEAT'
-                signals['BASIS_DISLOCATION'] = True
-            elif latest_basis_bps <= -BASIS_EXTREME_BPS:
-                basis_bias = 'EXTREME_DISCOUNT_PRESSURE'
-                signals['BASIS_DISLOCATION'] = True
-            elif len(recent_bps) == BASIS_SUSTAINED_COUNT and all(v >= BASIS_SUSTAINED_BPS for v in recent_bps):
-                basis_bias = 'SUSTAINED_PREMIUM_PRESSURE'
-                signals['BASIS_DISLOCATION'] = True
-            elif len(recent_bps) == BASIS_SUSTAINED_COUNT and all(v <= -BASIS_SUSTAINED_BPS for v in recent_bps):
-                basis_bias = 'SUSTAINED_DISCOUNT_PRESSURE'
-                signals['BASIS_DISLOCATION'] = True
+        last_basis_at = crypto.iso(newest_basis_dt)
+        latest_basis_bps = newest_basis_val
+        recent_bps = [val for _, val in aligned_basis[-BASIS_SUSTAINED_COUNT:]]
+        if len(recent_bps) == BASIS_SUSTAINED_COUNT:
+            basis_mean_3_bps = sum(recent_bps, Decimal('0')) / Decimal(str(BASIS_SUSTAINED_COUNT))
+        if latest_basis_bps >= BASIS_EXTREME_BPS:
+            basis_bias = 'EXTREME_PREMIUM_DISLOCATION'
+            signals['BASIS_DISLOCATION'] = True
+        elif latest_basis_bps <= -BASIS_EXTREME_BPS:
+            basis_bias = 'EXTREME_DISCOUNT_DISLOCATION'
+            signals['BASIS_DISLOCATION'] = True
+        elif len(recent_bps) == BASIS_SUSTAINED_COUNT and all(v >= BASIS_SUSTAINED_BPS for v in recent_bps):
+            basis_bias = 'SUSTAINED_PREMIUM_DISLOCATION'
+            signals['BASIS_DISLOCATION'] = True
+        elif len(recent_bps) == BASIS_SUSTAINED_COUNT and all(v <= -BASIS_SUSTAINED_BPS for v in recent_bps):
+            basis_bias = 'SUSTAINED_DISCOUNT_DISLOCATION'
+            signals['BASIS_DISLOCATION'] = True
+        else:
+            signals['BASIS_DISLOCATION'] = False
+            if latest_basis_bps >= Decimal('2.0'):
+                basis_bias = 'SLIGHT_PREMIUM'
+            elif latest_basis_bps <= Decimal('-2.0'):
+                basis_bias = 'SLIGHT_DISCOUNT'
             else:
-                signals['BASIS_DISLOCATION'] = False
-                if latest_basis_bps >= Decimal('2.0'):
-                    basis_bias = 'SLIGHT_PREMIUM'
-                elif latest_basis_bps <= Decimal('-2.0'):
-                    basis_bias = 'SLIGHT_DISCOUNT'
-                else:
-                    basis_bias = 'NEUTRAL'
+                basis_bias = 'NEUTRAL'
 
     return dict(
         is_weekend_thin_book=is_weekend,
         last_1h_close_at=last_1h_close_at,
+        last_funding_at=last_funding_at,
         last_basis_at=last_basis_at,
         bar_1h_change_percent=str(round(bar_change_pct, 4)) if bar_change_pct is not None else None,
         bar_1h_range_percent=str(round(bar_range_pct, 4)) if bar_range_pct is not None else None,
@@ -488,12 +513,13 @@ def observation(bars, bar_errors, ticker, ticker_errors, cutoff, *, microstructu
     by_close = {bar['event_time']: bar for bar in bars}
     inputs = [by_close[stamp] for stamp in expected if stamp in by_close]
     complete = len(inputs) == 6 and not bar_errors
+    last_1m_iso = crypto.iso(last) if last else None
     result = dict(candles='FRESH' if recent and not bar_errors else 'BLIND',
                   ticker='FRESH' if ticker and not ticker_errors else 'BLIND',
-                  last_close_at=crypto.iso(last) if last else None, verified_bars=len(bars),
+                  last_close_at=last_1m_iso, verified_bars=len(bars),
                   window='READY' if complete else 'UNAVAILABLE', bar_errors=bar_errors, ticker_errors=ticker_errors,
                   ticker_input=ticker[0] if ticker else None, candle_inputs=list(reversed(inputs)),
-                  signals=None, change_percent=None, range_percent=None)
+                  signals=None, signal_timestamps={}, change_percent=None, range_percent=None)
     if complete:
         change = Decimal(inputs[0]['close']) / Decimal(inputs[-1]['close']) - 1
         high = max(Decimal(bar['high']) for bar in inputs[:-1])
@@ -501,6 +527,7 @@ def observation(bars, bar_errors, ticker, ticker_errors, cutoff, *, microstructu
         amplitude = high / low - 1
         result.update(change_percent=str(change * 100), range_percent=str(amplitude * 100),
                       signals=dict(SHORT_DROP=change <= -DROP, HIGH_VOLATILITY=amplitude >= AMPLITUDE))
+        result['signal_timestamps'].update(SHORT_DROP=last_1m_iso, HIGH_VOLATILITY=last_1m_iso)
     if microstructure is not None:
         result['microstructure'] = microstructure
         micro_signals = microstructure.get('signals') or {}
@@ -508,8 +535,15 @@ def observation(bars, bar_errors, ticker, ticker_errors, cutoff, *, microstructu
             merged = dict(result['signals'] or {})
             merged.update(micro_signals)
             result['signals'] = merged
-            if result['last_close_at'] is None:
-                result['last_close_at'] = microstructure.get('last_1h_close_at') or microstructure.get('last_basis_at')
+            ts_map = {
+                'LIQUIDITY_SWEEP_TRAP': microstructure.get('last_1h_close_at'),
+                'DEAD_WATER_BREAKOUT': microstructure.get('last_1h_close_at'),
+                'FUNDING_CROWDING': microstructure.get('last_funding_at'),
+                'BASIS_DISLOCATION': microstructure.get('last_basis_at'),
+            }
+            for cond in micro_signals:
+                if cond in ts_map:
+                    result['signal_timestamps'][cond] = ts_map[cond]
     return result
 
 
@@ -566,9 +600,13 @@ class Journal:
     def record(self, run_id, asset, result, cutoff):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            # Missing data never rearms market rules. Only a new qualified window may do so.
+            # Missing data never rearms market rules. Each condition tracks its own qualified clock.
+            sig_ts = result.get('signal_timestamps') or {}
             for condition, active in (result.get('signals') or {}).items():
-                self.transition(run_id, asset, condition, active, result['last_close_at'], result, cutoff)
+                cond_close = sig_ts.get(condition) if condition in sig_ts else result.get('last_close_at')
+                if not cond_close:
+                    continue
+                self.transition(run_id, asset, condition, active, cond_close, result, cutoff)
 
     def record_health(self, run_id, unavailable, cutoff):
         with self.db:
@@ -585,7 +623,7 @@ class Journal:
         key = (run_id, asset, condition)
         prior = self.db.execute('SELECT active,close_at FROM episodes WHERE run_id=? AND asset=? AND condition=?',
                                 key).fetchone()
-        if close and prior and close <= prior['close_at']:
+        if close and prior and prior['close_at'] is not None and close <= prior['close_at']:
             return
         self.db.execute('INSERT OR REPLACE INTO episodes VALUES (?,?,?,?,?)', (*key, active, close))
         if bool(prior and prior['active']) == active:
@@ -656,6 +694,17 @@ class FeedHealth:
         return 'DATA_OUTAGE' if missing else 'MONITORING'
 
 
+def _format_event_time(payload, result, cond):
+    stamp = (
+        payload.get('evaluated_close_at')
+        or (result.get('signal_timestamps') or {}).get(cond)
+        or result.get('last_close_at')
+    )
+    if not stamp:
+        return 'N/A'
+    return f'{live.utc(stamp).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+
+
 def message(payload):
     result = payload['input']
     asset = payload['instrument']
@@ -674,36 +723,37 @@ def message(payload):
             oi_txt = f'{Decimal(micro["oi_change_percent"]):+.2f}%' if micro.get('oi_change_percent') is not None else 'N/A'
             rng_txt = f'{Decimal(micro["bar_1h_range_percent"]):.2f}%' if micro.get('bar_1h_range_percent') is not None else 'N/A'
             return (f'{asset} · {wk}{tag}\n1H振幅 {rng_txt}  量比 {vol_txt}  OI变化 {oi_txt}'
-                    f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+                    f'\nK 线闭合 {_format_event_time(payload, result, cond)}'
                     f'\n来源 OKX 实采 1H/OI 只读微观监测（无交易指令）')
         if cond == 'FUNDING_CROWDING':
             ftag = '负费率空头拥挤（谨防逼空！）' if micro.get('funding_kind') == 'SHORT_SQUEEZE_RISK' else '正费率多头过热（谨防杀多！）'
             fr_txt = f'{Decimal(micro["latest_funding_percent"]):+.4f}%' if micro.get('latest_funding_percent') is not None else 'N/A'
             return (f'{asset} · {ftag}\n当前费率 {fr_txt}'
+                    f'\n采样时间 {_format_event_time(payload, result, cond)}'
                     f'\n来源 OKX 实采资金费率只读监测（无交易指令）')
         if cond == 'DEAD_WATER_BREAKOUT':
             p3 = f'{Decimal(micro["prior3_avg_range_percent"]):.2f}%' if micro.get('prior3_avg_range_percent') is not None else 'N/A'
             rng_txt = f'{Decimal(micro["bar_1h_range_percent"]):.2f}%' if micro.get('bar_1h_range_percent') is not None else 'N/A'
             return (f'{asset} · 死水压缩后突发破位预警\n前3H均幅 {p3} -> 本1H振幅 {rng_txt}'
-                    f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+                    f'\nK 线闭合 {_format_event_time(payload, result, cond)}'
                     f'\n来源 OKX 实采 1H 只读监测（无交易指令）')
         if cond == 'BASIS_DISLOCATION':
             bias_map = {
-                'EXTREME_PREMIUM_OVERHEAT': '永续极端升水（杠杆多头过热，谨防反手洗盘！）',
-                'SUSTAINED_PREMIUM_PRESSURE': '永续持续升水（多头追价偏热，谨防获利回吐！）',
-                'EXTREME_DISCOUNT_PRESSURE': '永续极端贴水（合约空头/平多抛压极重！）',
-                'SUSTAINED_DISCOUNT_PRESSURE': '永续持续贴水（合约偏空抛压占优！）',
+                'EXTREME_PREMIUM_DISLOCATION': '永续成交价极端高于标记价（短线溢价显著）',
+                'SUSTAINED_PREMIUM_DISLOCATION': '永续成交价持续高于标记价（连续3次偏高）',
+                'EXTREME_DISCOUNT_DISLOCATION': '永续成交价极端低于标记价（短线折价显著）',
+                'SUSTAINED_DISCOUNT_DISLOCATION': '永续成交价持续低于标记价（连续3次偏低）',
             }
-            btag = bias_map.get(micro.get('basis_bias'), '永续基差异常偏离')
+            btag = bias_map.get(micro.get('basis_bias'), '永续成交价相对标记价偏离')
             cur_bps = f'{Decimal(micro["latest_basis_bps"]):+.2f} bps' if micro.get('latest_basis_bps') is not None else 'N/A'
             m3_bps = f'{Decimal(micro["basis_mean_3_bps"]):+.2f} bps' if micro.get('basis_mean_3_bps') is not None else 'N/A'
-            return (f'{asset} · {btag}\n当前基差(TRADE-MARK) {cur_bps}  近3次均值 {m3_bps}'
-                    f'\n采样时间 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
-                    f'\n来源 OKX 实采 TRADE/MARK 只读基差监测（无交易指令）')
+            return (f'{asset} · {btag}\n当前偏离(TRADE-MARK) {cur_bps}  近3次均值 {m3_bps}'
+                    f'\n采样时间 {_format_event_time(payload, result, cond)}'
+                    f'\n来源 OKX 实采 TRADE 相对 MARK 只读偏离监测（非独立现货基差，无交易指令）')
         title = '5 分钟快速下跌' if cond == 'SHORT_DROP' else '5 分钟高低价波动'
         return (f'{asset} · {title}\n净涨跌 {Decimal(result["change_percent"]):+.2f}%'
                 f'  高低振幅 {Decimal(result["range_percent"]):.2f}%'
-                f'\nK 线闭合 {live.utc(result["last_close_at"]).astimezone():%Y-%m-%d %H:%M:%S %Z}'
+                f'\nK 线闭合 {_format_event_time(payload, result, cond)}'
                 f'\n来源 OKX 实际收到的闭合 1m K 线')
     if payload['kind'] == 'DATA_RECOVERED':
         return f'已中断的行情轨道现已恢复。\n运行 {payload["run_id"]}'
