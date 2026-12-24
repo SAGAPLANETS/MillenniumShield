@@ -1,0 +1,10 @@
+{"mode":"SYNTHETIC_REPLAY","base_ms":1794512760000,"cycles":[
+{"offset":5,"price":"100","frame":0,"confirm":"0"},
+{"offset":20,"price":"98","frame":0,"confirm":"0"},
+{"offset":36,"price":"98","frame":0,"confirm":"0"},
+{"offset":50,"fault":"MISSING_PAGE"},
+{"offset":65,"fault":"BAR_ORDER_GAP_DUPLICATE"},
+{"offset":80,"fault":"UNCONFIRMED_OLD_BAR"},
+{"offset":95,"price":"98","frame":1,"confirm":"0"},
+{"offset":110,"price":"98","frame":1,"confirm":"0"},
+{"offset":125,"price":"98","frame":1,"confirm":"1"}]}

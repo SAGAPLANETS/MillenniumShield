@@ -1,0 +1,14 @@
+test_anomalous_and_exclusive_cursor_no_partial_derived_write (__main__.Tests.test_anomalous_and_exclusive_cursor_no_partial_derived_write) ... ok
+test_backfill_bootstrap_and_restart_gap (__main__.Tests.test_backfill_bootstrap_and_restart_gap) ... ok
+test_bounded_unrecoverable_gap_and_open_only (__main__.Tests.test_bounded_unrecoverable_gap_and_open_only) ... ok
+test_clock_and_two_daily_boundaries (__main__.Tests.test_clock_and_two_daily_boundaries) ... ok
+test_disconnect_recovery_separate_ttl (__main__.Tests.test_disconnect_recovery_separate_ttl) ... ok
+test_fast_identity_and_duplicate_does_not_restore (__main__.Tests.test_fast_identity_and_duplicate_does_not_restore) ... ok
+test_funding_oi_units_and_schedule (__main__.Tests.test_funding_oi_units_and_schedule) ... ok
+test_public_scope_no_redirect_no_private (__main__.Tests.test_public_scope_no_redirect_no_private) ... ok
+test_v1_to_v2_transaction_rollback (__main__.Tests.test_v1_to_v2_transaction_rollback) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 2.247s
+
+OK

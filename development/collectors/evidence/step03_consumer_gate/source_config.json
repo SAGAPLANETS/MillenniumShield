@@ -1,0 +1,217 @@
+{
+  "model": "Step03 consumer only; no live-network permissions; unlisted sources denied",
+  "default_modes": {
+    "treasury:US2Y": "OPTIONAL",
+    "treasury:US10Y": "OPTIONAL",
+    "vix:VIX": "DISABLED",
+    "wti:WTI": "DISABLED",
+    "cpi_calendar:CPI": "OPTIONAL",
+    "nfp_calendar:NFP": "DISABLED",
+    "pce_calendar:PCE": "DISABLED",
+    "fomc_calendar:FOMC": "OPTIONAL",
+    "fomc_actual:FOMC": "DISABLED",
+    "cpi_actual:CPI": "DISABLED",
+    "nfp_actual:NFP": "DISABLED",
+    "pce_actual:PCE": "DISABLED",
+    "DXY": "DISABLED",
+    "QQQ": "DISABLED",
+    "SOXX": "DISABLED",
+    "GOLD": "DISABLED",
+    "CONSENSUS": "DISABLED",
+    "SURPRISE": "DISABLED",
+    "LIQUIDATION_SUMMARY": "DISABLED",
+    "ETF_NET_FLOW": "DISABLED",
+    "STABLECOIN_SUPPLY_CHANGE": "DISABLED",
+    "OKX_EXTENDED_HISTORY": "DISABLED"
+  },
+  "registry": {
+    "treasury:US2Y": {
+      "feed": "treasury",
+      "series": "US2Y",
+      "kind": "QUOTE",
+      "field": "value",
+      "unit": "PERCENT",
+      "reason": null
+    },
+    "treasury:US10Y": {
+      "feed": "treasury",
+      "series": "US10Y",
+      "kind": "QUOTE",
+      "field": "value",
+      "unit": "PERCENT",
+      "reason": null
+    },
+    "vix:VIX": {
+      "feed": "vix",
+      "series": "VIX",
+      "kind": "QUOTE",
+      "field": "value",
+      "unit": "INDEX_POINTS",
+      "reason": "CLOSE_FORMATION_UNVERIFIED"
+    },
+    "wti:WTI": {
+      "feed": "wti",
+      "series": "WTI",
+      "kind": "QUOTE",
+      "field": "value",
+      "unit": "USD_PER_BARREL",
+      "reason": "CLOSE_FORMATION_UNVERIFIED"
+    },
+    "cpi_calendar:CPI": {
+      "feed": "cpi_calendar",
+      "series": "CPI",
+      "kind": "SCHEDULE",
+      "field": "scheduled_at",
+      "unit": null,
+      "reason": null
+    },
+    "nfp_calendar:NFP": {
+      "feed": "nfp_calendar",
+      "series": "NFP",
+      "kind": "SCHEDULE",
+      "field": "scheduled_at",
+      "unit": null,
+      "reason": "BLOCKED_REAL_SOURCE"
+    },
+    "pce_calendar:PCE": {
+      "feed": "pce_calendar",
+      "series": "PCE",
+      "kind": "SCHEDULE",
+      "field": "scheduled_at",
+      "unit": null,
+      "reason": "BLOCKED_POLICY_UNVERIFIED"
+    },
+    "fomc_calendar:FOMC": {
+      "feed": "fomc_calendar",
+      "series": "FOMC",
+      "kind": "SCHEDULE",
+      "field": "scheduled_at",
+      "unit": null,
+      "reason": null
+    },
+    "fomc_actual:FOMC": {
+      "feed": "fomc_actual",
+      "series": "FOMC",
+      "kind": "ACTUAL",
+      "field": "value",
+      "unit": "TARGET_UPPER_PERCENT",
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "cpi_actual:CPI": {
+      "feed": "cpi_actual",
+      "series": "CPI",
+      "kind": "ACTUAL",
+      "field": "value",
+      "unit": "INDEX_1982_84_100_SA",
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "nfp_actual:NFP": {
+      "feed": "nfp_actual",
+      "series": "NFP",
+      "kind": "ACTUAL",
+      "field": "value",
+      "unit": "THOUSAND_JOBS_SA",
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "pce_actual:PCE": {
+      "feed": "pce_actual",
+      "series": "PCE",
+      "kind": "ACTUAL",
+      "field": "value",
+      "unit": "INDEX_2017_100_SA",
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "DXY": {
+      "feed": "DXY",
+      "series": "DXY",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "QQQ": {
+      "feed": "QQQ",
+      "series": "QQQ",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "SOXX": {
+      "feed": "SOXX",
+      "series": "SOXX",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "GOLD": {
+      "feed": "GOLD",
+      "series": "GOLD",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "CONSENSUS": {
+      "feed": "CONSENSUS",
+      "series": "CONSENSUS",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "SURPRISE": {
+      "feed": "SURPRISE",
+      "series": "SURPRISE",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "LIQUIDATION_SUMMARY": {
+      "feed": "LIQUIDATION_SUMMARY",
+      "series": "LIQUIDATION_SUMMARY",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "ETF_NET_FLOW": {
+      "feed": "ETF_NET_FLOW",
+      "series": "ETF_NET_FLOW",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "STABLECOIN_SUPPLY_CHANGE": {
+      "feed": "STABLECOIN_SUPPLY_CHANGE",
+      "series": "STABLECOIN_SUPPLY_CHANGE",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    },
+    "OKX_EXTENDED_HISTORY": {
+      "feed": "OKX_EXTENDED_HISTORY",
+      "series": "OKX_EXTENDED_HISTORY",
+      "kind": "UNAVAILABLE",
+      "field": "value",
+      "unit": null,
+      "reason": "UNVERIFIED_SOURCE"
+    }
+  },
+  "tested_profiles": {
+    "optional_missing": {
+      "treasury:US2Y": "REQUIRED",
+      "pce_calendar:PCE": "OPTIONAL",
+      "nfp_calendar:NFP": "OPTIONAL",
+      "treasury:US10Y": "DISABLED"
+    },
+    "required_missing": {
+      "treasury:US2Y": "REQUIRED",
+      "pce_calendar:PCE": "REQUIRED"
+    }
+  }
+}

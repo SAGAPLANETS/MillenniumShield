@@ -1,0 +1,2 @@
+REAL_SOURCE=BLOCKED_REAL_SOURCE (no independently approved macro or extended OKX history scope); real GET attempts=0
+WINDOWS_NATIVE=NOT_RUN

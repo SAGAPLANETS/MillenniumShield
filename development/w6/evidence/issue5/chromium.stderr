@@ -1,0 +1,3 @@
+/usr/bin/chromium: 9: [: 5225713664: unexpected operator
+[23:23:1114/091450.631098:FATAL:chrome/browser/process_singleton_posix.cc:297] Check failed: . socket() failed: Operation not permitted (1)
+[1114/091450.631943:ERROR:third_party/crashpad/crashpad/util/linux/scoped_ptrace_attach.cc:27] ptrace: Operation not permitted (1)

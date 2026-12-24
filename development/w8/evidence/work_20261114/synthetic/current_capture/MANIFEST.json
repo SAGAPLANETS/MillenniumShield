@@ -1,0 +1,49 @@
+{
+  "records": [
+    {
+      "item": {
+        "instrument": "ETH-USDT-SWAP",
+        "type": "TRADE",
+        "url": "https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP&limit=100&bar=1H"
+      },
+      "receipt": {
+        "body_complete": true,
+        "body_rx_bytes": 12014,
+        "body_sha256": "13ed4efcd76ebbf8399866932b06f4649d4d8b98a5a9410a518d8352cfb0fb0c",
+        "error": null,
+        "http_status": 200,
+        "request_started_utc": "2026-09-16T01:00:05.098Z",
+        "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=ETH-USDT-SWAP&limit=100&bar=1H",
+        "response_received_utc": "2026-09-16T01:00:05.123Z",
+        "selected_response_headers": {
+          "Content-Type": "application/json",
+          "Date": "Wed, 16 Sep 2026 01:00:05 GMT"
+        }
+      },
+      "status": "OFFICIAL_BODY_RECEIVED_PENDING_SOURCE_ADMISSION"
+    },
+    {
+      "item": {
+        "instrument": "BTC-USDT-SWAP",
+        "type": "TRADE",
+        "url": "https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&limit=100&bar=1H"
+      },
+      "receipt": {
+        "body_complete": true,
+        "body_rx_bytes": 11800,
+        "body_sha256": "82832bcc5782814fd2754850f66a736ac3dfa0f539195c42cccd14249654985c",
+        "error": null,
+        "http_status": 200,
+        "request_started_utc": "2026-09-16T01:00:07.098Z",
+        "request_url": "https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&limit=100&bar=1H",
+        "response_received_utc": "2026-09-16T01:00:07.123Z",
+        "selected_response_headers": {
+          "Content-Type": "application/json",
+          "Date": "Wed, 16 Sep 2026 01:00:07 GMT"
+        }
+      },
+      "status": "OFFICIAL_BODY_RECEIVED_PENDING_SOURCE_ADMISSION"
+    }
+  ],
+  "schema": "OBSERVER_WINDOWS_CAPTURE_V0_2"
+}

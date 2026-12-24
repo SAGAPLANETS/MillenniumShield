@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/run_raw_receipt_chain.py", line 168, in <module>
+    main()
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/run_raw_receipt_chain.py", line 133, in main
+    assert reopened.verify()==checkpoint and reopened.forecasts()==forecasts
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

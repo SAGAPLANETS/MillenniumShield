@@ -1,0 +1,83 @@
+{
+  "mode": "SYNTHETIC_REPLAY",
+  "real_market": "REAL_SOURCE_NOT_ADMITTED",
+  "get_count": 0,
+  "post_count": 0,
+  "delivery": "DELIVERY_UNVERIFIED",
+  "w8": "DENY_NO_PROVISIONED_EXTERNAL_TRUST_ROOT",
+  "a6": "ACCOUNT_NOT_VALIDATED",
+  "cycles": [
+    {
+      "cycle": 1,
+      "status": "RUNNING",
+      "heartbeat_at": "2026-11-14T01:38:39.250253+00:00",
+      "last_success_at": "2026-11-14T01:38:39.250107+00:00",
+      "last_failure": null,
+      "alert_count": 0
+    },
+    {
+      "cycle": 2,
+      "status": "RUNNING",
+      "heartbeat_at": "2026-11-14T01:38:39.802979+00:00",
+      "last_success_at": "2026-11-14T01:38:39.802693+00:00",
+      "last_failure": null,
+      "alert_count": 1
+    },
+    {
+      "cycle": 3,
+      "status": "STALE",
+      "heartbeat_at": "2026-11-14T01:38:40.354494+00:00",
+      "last_success_at": "2026-11-14T01:38:39.802693+00:00",
+      "last_failure": null,
+      "alert_count": 1
+    },
+    {
+      "cycle": 4,
+      "status": "BLIND",
+      "heartbeat_at": "2026-11-14T01:38:41.054536+00:00",
+      "last_success_at": "2026-11-14T01:38:39.802693+00:00",
+      "last_failure": "API_ENVELOPE",
+      "alert_count": 1
+    },
+    {
+      "cycle": 5,
+      "status": "BLIND",
+      "heartbeat_at": "2026-11-14T01:38:41.306555+00:00",
+      "last_success_at": "2026-11-14T01:38:39.802693+00:00",
+      "last_failure": "BAR_ORDER_GAP_DUPLICATE",
+      "alert_count": 1
+    },
+    {
+      "cycle": 6,
+      "status": "BLIND",
+      "heartbeat_at": "2026-11-14T01:38:41.558513+00:00",
+      "last_success_at": "2026-11-14T01:38:39.802693+00:00",
+      "last_failure": "UNCONFIRMED_OLD_BAR",
+      "alert_count": 1
+    },
+    {
+      "cycle": 7,
+      "status": "RUNNING",
+      "heartbeat_at": "2026-11-14T01:38:41.811719+00:00",
+      "last_success_at": "2026-11-14T01:38:41.811109+00:00",
+      "last_failure": null,
+      "alert_count": 1
+    },
+    {
+      "cycle": 8,
+      "status": "STALE",
+      "heartbeat_at": "2026-11-14T01:38:42.063371+00:00",
+      "last_success_at": "2026-11-14T01:38:41.811109+00:00",
+      "last_failure": null,
+      "alert_count": 1
+    },
+    {
+      "cycle": 9,
+      "status": "RUNNING",
+      "heartbeat_at": "2026-11-14T01:38:42.316102+00:00",
+      "last_success_at": "2026-11-14T01:38:42.315687+00:00",
+      "last_failure": null,
+      "alert_count": 1
+    }
+  ]
+}

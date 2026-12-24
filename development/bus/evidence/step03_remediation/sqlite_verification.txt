@@ -1,0 +1,4 @@
+CI snapshot: integrity=ok; FK clean; v4; raw bodies verified: 4
+schema_sha256: e17b6d79ccf5360ce61a9f40e48f90a01ae0da85f9bd66f729b46c14cdc4b697
+closed bars: 152
+Archived artifact 14140949553: original v3 retained; migrated copy v4; preexisting tables equal: 14

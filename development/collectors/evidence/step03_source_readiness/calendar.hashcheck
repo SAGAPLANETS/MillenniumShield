@@ -1,0 +1,15 @@
+./calendar-smoke.sqlite: OK
+./calendar-smoke.sqlite-shm: OK
+./calendar-smoke.sqlite-wal: OK
+./cpi_calendar.body: OK
+./cpi_calendar.parse.json: OK
+./cpi_calendar.response.json: OK
+./fomc_calendar.body: OK
+./fomc_calendar.parse.json: OK
+./fomc_calendar.response.json: OK
+./implementation_sha.txt: OK
+./python.txt: OK
+./runner.exit: OK
+./runner.stderr: OK
+./runner.stdout: OK
+./summary.json: OK

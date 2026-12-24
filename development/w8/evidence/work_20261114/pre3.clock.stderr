@@ -1,0 +1,59 @@
+test_different_receipt_instant (__main__.Boundaries.test_different_receipt_instant) ... ok
+test_extra_known_hour_is_not_trimmed (__main__.Boundaries.test_extra_known_hour_is_not_trimmed) ... ok
+test_late_and_stale_still_rejected (__main__.Boundaries.test_late_and_stale_still_rejected) ... ok
+test_millisecond_cutoff (__main__.Boundaries.test_millisecond_cutoff) ... ERROR
+test_same_instant_receipt_spelling_with_distinct_asset_receipts (__main__.Boundaries.test_same_instant_receipt_spelling_with_distinct_asset_receipts) ... ERROR
+test_spelled_anchor_matches_full_frozen_pipeline (__main__.Boundaries.test_spelled_anchor_matches_full_frozen_pipeline) ... ERROR
+
+======================================================================
+ERROR: test_millisecond_cutoff (__main__.Boundaries.test_millisecond_cutoff)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/test_clock_boundaries.py", line 45, in test_millisecond_cutoff
+    self.assertEqual(self.build(),self.build(cut=x.iso(x.time(self.cut))))
+                     ^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/test_clock_boundaries.py", line 41, in build
+    self.assertEqual(x.prediction(b,'B_ETH_BTC')['reason'],'INSUFFICIENT_MATURE_TRAINING')
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8work_pre3/W8_BRIDGE_01_RELEASE/candidate/aegis_w8_bridge.py", line 133, in prediction
+    if time(clock.get('decision_cutoff',clock['issued_at']))!=cut or clock['issued_at']!=f['issued_at'] or clock['anchor_bar_time']!=f['anchor_bar_time'] or not time(clock['anchor_bar_time'])<=time(clock['system_received_at'])<=cut:raise ValueError('DUAL_CLOCK_CONTRACT')
+                                                                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: DUAL_CLOCK_CONTRACT
+
+======================================================================
+ERROR: test_same_instant_receipt_spelling_with_distinct_asset_receipts (__main__.Boundaries.test_same_instant_receipt_spelling_with_distinct_asset_receipts)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/test_clock_boundaries.py", line 50, in test_same_instant_receipt_spelling_with_distinct_asset_receipts
+    b = self.build(pair)[0]
+        ^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/test_clock_boundaries.py", line 38, in build
+    bundles = roles.build(x,self.h,pair or self.live,self.freeze,cut or self.cut)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8work_pre3/W8_DATA_02/roles.py", line 106, in build
+    curr = admitted_pair(x, live, cutoff, LIVE)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8work_pre3/W8_DATA_02/roles.py", line 38, in admitted_pair
+    raise ValueError('LIVE_RECEIPT_REQUIRED')
+ValueError: LIVE_RECEIPT_REQUIRED
+
+======================================================================
+ERROR: test_spelled_anchor_matches_full_frozen_pipeline (__main__.Boundaries.test_spelled_anchor_matches_full_frozen_pipeline)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/test_clock_boundaries.py", line 55, in test_spelled_anchor_matches_full_frozen_pipeline
+    self.build(self.pair(event_time=self.end.isoformat()))
+  File "/workspace/scratch/21dfd7f5fdd0/w8repo/development/w8/tests/test_clock_boundaries.py", line 38, in build
+    bundles = roles.build(x,self.h,pair or self.live,self.freeze,cut or self.cut)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8work_pre3/W8_DATA_02/roles.py", line 106, in build
+    curr = admitted_pair(x, live, cutoff, LIVE)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/21dfd7f5fdd0/w8work_pre3/W8_DATA_02/roles.py", line 48, in admitted_pair
+    raise ValueError('CROSS_ASSET_AXIS_MISMATCH')
+ValueError: CROSS_ASSET_AXIS_MISMATCH
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.381s
+
+FAILED (errors=3)

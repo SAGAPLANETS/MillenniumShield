@@ -1,0 +1,11 @@
+test_different_receipt_instant (__main__.Boundaries.test_different_receipt_instant) ... ok
+test_extra_known_hour_is_not_trimmed (__main__.Boundaries.test_extra_known_hour_is_not_trimmed) ... ok
+test_late_and_stale_still_rejected (__main__.Boundaries.test_late_and_stale_still_rejected) ... ok
+test_millisecond_cutoff (__main__.Boundaries.test_millisecond_cutoff) ... ok
+test_same_instant_receipt_spelling_with_distinct_asset_receipts (__main__.Boundaries.test_same_instant_receipt_spelling_with_distinct_asset_receipts) ... ok
+test_spelled_anchor_matches_full_frozen_pipeline (__main__.Boundaries.test_spelled_anchor_matches_full_frozen_pipeline) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.830s
+
+OK

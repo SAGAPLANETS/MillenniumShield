@@ -1,0 +1,98 @@
+{
+  "AUTO_TRADE": "PROHIBITED",
+  "FORMAL_TRADE_PERMISSION": "DENY",
+  "PIT_VALID": 0,
+  "REAL_ACCOUNT_VALIDATED": "NO",
+  "W5B_REAL_SCORE_APPEND": false,
+  "WORK_STATUS": "WORK_SELF_TEST_ONLY",
+  "candidate_score_id": "CS_46e219d8705b5025b88326a43eb33de5af858ea47aa6c8b2364e16a4c04755a7",
+  "evaluated_at": "2026-09-17T02:00:15.000Z",
+  "external_first_publication": "UNKNOWN",
+  "forecast_content_sha256": "38563f00ddf581c6224a25b9595ba19df397ad46b573c9e9dddab3cd1052702b",
+  "forward_score_admitted": false,
+  "label": {
+    "E_down_log": 0.00010000500033327544,
+    "E_up_log": 0.00031450702056968555,
+    "LONG": {
+      "MAE_log": 0.00010000500033327544,
+      "MFE_log": 0.00031450702056968555
+    },
+    "PIT_VALID": 0,
+    "SHORT": {
+      "MAE_log": 0.00031450702056968555,
+      "MFE_log": 0.00010000500033327544
+    },
+    "basic_sequence": "NEITHER",
+    "both_touched": false,
+    "contract_sha256": "aeae30bc6f85b9ddc13c6f8860d4852024fee844fcdec47b2c21497ba36cd536",
+    "down_touch": null,
+    "endpoint_direction": "UP",
+    "endpoint_log_return": 0.00021451202023637265,
+    "endpoint_return": 0.0002145350295850168,
+    "exact_intrabar_sequence": "UNOBSERVED",
+    "first_touch_outcome": "NEITHER",
+    "gap_path_assumption": false,
+    "horizon_hours": 1,
+    "instrument": "ETH-USDT-SWAP",
+    "label_available_at": "2026-09-17T02:00:09.123Z",
+    "mature_at": "2026-09-16T03:00:00Z",
+    "path_ids": [
+      "BAR_dc44d28d8d2c383542b3ac5e68f0373a69c4921c60fc61137a3eee1298ae646c",
+      "BAR_8a0ec019ed1b0f7b1704552a73c406061b579ea568a37460c121bc0187756410"
+    ],
+    "source_grade": "SYNTHETIC_ONLY",
+    "status": "VALID_POSTHOC_SYNTHETIC_LABEL",
+    "target": {
+      "duration_hours": 1,
+      "end": "2026-09-16T03:00:00Z",
+      "local_day": null,
+      "mode": "ROLLING",
+      "start": "2026-09-16T02:00:00Z",
+      "zone": "UTC"
+    },
+    "touched_down": false,
+    "touched_up": false,
+    "up_touch": null
+  },
+  "label_target_adapter": {
+    "duration_hours": 1,
+    "end": "2026-09-16T03:00:00Z",
+    "local_day": null,
+    "mode": "ROLLING",
+    "start": "2026-09-16T02:00:00Z",
+    "zone": "UTC"
+  },
+  "schema": "W8_DATA01_CANDIDATE_SCORE_V1",
+  "scores": {
+    "brier": 0.012495501654632925,
+    "endpoint_pinball": {
+      "0.1": 6.160987236611515e-05,
+      "0.5": 0.0001181739997472564,
+      "0.9": 1.752765073838702e-05
+    },
+    "path_pinball": {
+      "LONG": {
+        "0.1": 0.0,
+        "0.5": 1.0906604365250493e-05,
+        "0.9": 4.016443469008564e-05
+      },
+      "SHORT": {
+        "0.1": 2.1451202023638824e-05,
+        "0.5": 0.00010725601011819412,
+        "0.9": 1.752235574866215e-05
+      }
+    }
+  },
+  "status": "SYNTHETIC_SCORE_ONLY",
+  "target": {
+    "duration_hours": 1,
+    "end": "2026-09-16T03:00:00Z",
+    "mode": "W8_FIXED_FUTURE_UTC_WINDOW",
+    "start": "2026-09-16T02:00:00Z",
+    "zone": "UTC"
+  },
+  "truth_dataset_id": "W2_fce8fa223bc27c3f95f4e4c5",
+  "truth_first_locally_available_claim": "2026-09-17T02:00:05.123Z",
+  "truth_source_sha256": "5875ac41964150a8a530140acf84e8b9fd643157bfc0b27d0c3f1464859f89b0",
+  "vintage_id": "FC_1169c10dd5ca404555f0acde9bc27b95da68a7a7066d51977217a6b8990b1e54"
+}

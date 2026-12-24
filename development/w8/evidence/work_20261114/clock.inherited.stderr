@@ -1,0 +1,9 @@
+test_current_canonical_pair_admitted (__main__.ClockAxisIdentity.test_current_canonical_pair_admitted) ... ok
+test_genuinely_misaligned_closed_hour_fails_closed (__main__.ClockAxisIdentity.test_genuinely_misaligned_closed_hour_fails_closed) ... ok
+test_same_instant_but_different_receipt_strings_remains_fail_closed (__main__.ClockAxisIdentity.test_same_instant_but_different_receipt_strings_remains_fail_closed) ... ok
+test_same_utc_in_different_iso_spellings (__main__.ClockAxisIdentity.test_same_utc_in_different_iso_spellings) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.358s
+
+OK

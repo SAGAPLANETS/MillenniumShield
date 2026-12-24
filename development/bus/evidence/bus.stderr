@@ -1,0 +1,16 @@
+test_fast_slow_market_closed (__main__.Tests.test_fast_slow_market_closed) ... ok
+test_grid_and_alert_identity (__main__.Tests.test_grid_and_alert_identity) ... ok
+test_identity_and_receipts (__main__.Tests.test_identity_and_receipts) ... ok
+test_macro_and_funding_boundaries (__main__.Tests.test_macro_and_funding_boundaries) ... ok
+test_migration_and_integrity (__main__.Tests.test_migration_and_integrity) ... ok
+test_migration_failure_rolls_back_and_unknown_schema_denied (__main__.Tests.test_migration_failure_rolls_back_and_unknown_schema_denied) ... ok
+test_revisions_and_asof (__main__.Tests.test_revisions_and_asof) ... ok
+test_rollback_and_process_interruption (__main__.Tests.test_rollback_and_process_interruption) ... ok
+test_unclosed_and_receipt_clock (__main__.Tests.test_unclosed_and_receipt_clock) ... ok
+test_vintage_maturity_and_immutable_issue (__main__.Tests.test_vintage_maturity_and_immutable_issue) ... ok
+test_wal_snapshot_busy_and_checkpoint (__main__.Tests.test_wal_snapshot_busy_and_checkpoint) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.388s
+
+OK

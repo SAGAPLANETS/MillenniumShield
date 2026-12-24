@@ -1,0 +1,69 @@
+--- a/development/w8/live/run_candidate.py
++++ b/development/w8/live/run_candidate.py
+@@ -5,6 +5,7 @@
+ """
+ import argparse
+ import hashlib
++import importlib.util
+ import json
+ import os
+ import platform
+@@ -17,6 +18,9 @@
+ from zipfile import ZipFile
+ 
+ HERE = Path(__file__).resolve().parent
++_trust_spec = importlib.util.spec_from_file_location('w8_review_trust', HERE/'review_trust.py')
++trust = importlib.util.module_from_spec(_trust_spec)
++_trust_spec.loader.exec_module(trust)
+ ONECLICK = 'bb600ab33cb394f853b2c584e6b4fc120cd2e45d61a0aad525fc22bdfa4fb5b7'
+ ROLES = 'c667274fb35f9ac8ba0b76c564112d48a8e1a92d8b6a09b2405a64a0364e4fcd'
+ DRILL_RECEIPT = '2026-09-16T01:00:20.123Z'
+@@ -59,31 +63,10 @@
+         frozen_count=n, frozen_dependencies=x.PINS)
+ 
+ def reviewed_capture(path, review_path, review_sha, x, obs, *, purpose):
+-    # A digest is integrity only. The supplied pin must originate with the
+-    # independent reviewer; this program never creates approvals or reviews.
+-    need(review_path is not None and review_sha and sha(review_path) == review_sha,
+-         'MISSING_EXPLICIT_PERMISSION_OR_REVIEW_PIN')
+-    review = obs.strict(review_path.read_bytes())
+-    need(review.get('decision') == 'ACCEPT_LOCAL_CAPTURE_FOR_RESEARCH'
+-         and review.get('purpose') == purpose
+-         and all(isinstance(review.get(k), str) and review[k].strip()
+-                 for k in ('review_record_id','external_approval_record_id','executor_identity')),
+-         'INDEPENDENT_CAPTURE_REVIEW_REQUIRED')
+-    for name, key in [('MANIFEST.json','manifest_sha256'),('START.json','start_sha256')]:
+-        need(sha(direct_capture_file(path,name)) == review.get(key), 'REVIEWED_CAPTURE_IDENTITY')
+-    start = obs.strict(direct_capture_file(path,'START.json').read_bytes())
+-    manifest = obs.strict(direct_capture_file(path,'MANIFEST.json').read_bytes())
+-    need(review['executor_identity']==start.get('machine_claim') and
+-         isinstance(start.get('scope_sha256'),str) and
+-         start['scope_sha256']==manifest.get('scope_sha256')==review.get('scope_sha256'),
+-         'REVIEWED_EXECUTOR_OR_SCOPE_IDENTITY')
+-    acquired = [x.time(r['receipt']['response_received_utc']) for r in manifest['records']]
+-    need(len(acquired)==2 and x.time(start['started_utc'])<=min(acquired) and
+-         max(acquired)<=x.time(review['reviewed_at'])<=x.time(obs.NOW()), 'CAPTURE_REVIEW_CLOCK')
+-    need(all(x.time(start['started_utc'])<=x.time(r['receipt']['request_started_utc'])
+-             <=x.time(r['receipt']['response_received_utc']) for r in manifest['records']),
+-         'CAPTURE_ATTEMPT_CLOCK')
+-    return review
++    # The deployment has no independently installed real trust root.
++    # Never allow caller-controlled hashes/IDs or a test key to authorize.
++    trust.deny_real()
++
+ 
+ def direct_capture_file(path, relative):
+     base = Path(path).absolute()
+@@ -183,8 +166,10 @@
+             except PermissionError as exc:
+                 report['native_observer']=str(exc)
+             report.update(status='BLOCKED',reason='MISSING_EXPLICIT_PERMISSION',
+-                network='NO_EXTERNAL_ACCESS',
+-                network_basis='Work allowlist excludes the OKX endpoint; no network probe',
++                network='NETWORK_ACCESS_UNVERIFIED',
++                network_basis='NO_PROBE_PERFORMED',
++                collector_status='UNVERIFIED_OR_NOT_AUTHORIZED',
++                real_admission=trust.REAL_ADMISSION,
+                 planned_trade=[i for i in obs.parent.plan() if i['type']=='TRADE'],
+                 maximum_body_bytes=2*obs.parent.MAX_RESPONSE_BYTES,
+                 platform=platform.platform(),python=sys.version,http_attempts=0,

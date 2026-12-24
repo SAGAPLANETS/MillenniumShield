@@ -1,0 +1,276 @@
+--- a/development/assembly/historical_regime.py
++++ b/development/assembly/historical_regime.py
+@@ -227,6 +227,7 @@
+ 
+ 
+ PLAN_B_STREAM_CHUNK_BYTES = 16 * 1024  # 16 KiB streaming chunks
++PLAN_B_HTTP_TIMEOUT_SECONDS = 20
+ 
+ 
+ def diagnose_plan_b_network_environment(host=regime.crypto.HOST, port=443, *, probe_dns=False):
+@@ -355,7 +356,7 @@
+     def get(self, kind, inst, bar, cursor):
+         import http.client
+         path = regime.warmup.target(kind, inst, bar, cursor)
+-        conn = http.client.HTTPSConnection(regime.crypto.HOST, 443, timeout=5)
++        conn = http.client.HTTPSConnection(regime.crypto.HOST, 443, timeout=PLAN_B_HTTP_TIMEOUT_SECONDS)
+         try:
+             conn.request('GET', path, headers={'Accept': 'application/json', 'Accept-Encoding': 'identity'})
+             res = conn.getresponse()
+@@ -426,6 +427,7 @@
+     clock=regime.crypto.utcnow,
+     sleep=time.sleep,
+     evaluation_now=None,
++    requested_tracks=None,
+ ):
+     """Execute Plan B latest 6-track K-line collection, receipt authentication, and frozen Step04 calculation.
+ 
+@@ -446,6 +448,10 @@
+     """
+     if not authorized or not approval_record:
+         raise PermissionError('PLAN_B_NOT_AUTHORIZED_BY_TEACHER_YET')
++    selected = PLAN_B_TRACKS if requested_tracks is None else tuple(tuple(t) for t in requested_tracks)
++    if not selected or len(set(selected))!=len(selected) or any(t not in PLAN_B_TRACKS for t in selected):
++        raise ValueError('INVALID_PLAN_B_REQUESTED_TRACK_SUBSET')
++    request_limit = len(selected)
+     db_path = Path(db_path)
+     if db_path.exists() or any(Path(str(db_path) + s).exists() for s in ('-wal', '-shm', '-journal')):
+         raise ValueError('PLAN_B_DB_ALREADY_EXISTS_USE_NEW_ISOLATED_DB')
+@@ -470,7 +476,7 @@
+         transport,
+         clock=clock,
+         sleep=sleep,
+-        limit=PLAN_B_MAX_GET_REQUESTS,
++        limit=request_limit,
+     )
+ 
+     cumulative_bytes = 0
+@@ -484,11 +490,11 @@
+     skipped_tracks = []
+     pins = {}
+ 
+-    for idx, (inst, period) in enumerate(PLAN_B_TRACKS):
++    for idx, (inst, period) in enumerate(selected):
+         track_key = f'{inst}|{period}'
+-        if requests_sent >= PLAN_B_MAX_GET_REQUESTS:
++        if requests_sent >= request_limit:
+             track_errors.append(dict(track=track_key, error='PLAN_B_MAX_6_GET_BUDGET_EXHAUSTED'))
+-            skipped_tracks.extend(f'{i}|{p}' for i, p in PLAN_B_TRACKS[idx:])
++            skipped_tracks.extend(f'{i}|{p}' for i, p in selected[idx:])
+             break
+         # Exactly 1 request for this track via frozen Backfill.page('BARS', inst, period, None)
+         rid, received_dt, obs, older_cursor, page_error = backfill.page('BARS', inst, period, None)
+@@ -524,7 +530,7 @@
+                 http_response_error_receipts.append(err_entry)
+             aborted_early = True
+             abort_reason = 'ABORTED_STREAM_4MIB_BUDGET_EXCEEDED'
+-            skipped_tracks = [f'{i}|{p}' for i, p in PLAN_B_TRACKS[idx + 1:]]
++            skipped_tracks = [f'{i}|{p}' for i, p in selected[idx + 1:]]
+             break
+ 
+         if page_error is not None:
+@@ -554,7 +560,7 @@
+             if page_error == 'gaierror':
+                 aborted_early = True
+                 abort_reason = 'ABORTED_SAME_HOST_DNS_UNRESOLVABLE_GAIERROR'
+-                skipped_tracks = [f'{i}|{p}' for i, p in PLAN_B_TRACKS[idx + 1:]]
++                skipped_tracks = [f'{i}|{p}' for i, p in selected[idx + 1:]]
+                 break
+             continue
+ 
+@@ -648,7 +654,8 @@
+         sidecar_sha256=_sha256_file(sidecar_path) if sidecar_path.exists() else None,
+         sidecar_state_id=regime_at_reception.get('state_id'),
+         requests_sent=requests_sent,
+-        max_requests_budget=PLAN_B_MAX_GET_REQUESTS,
++        max_requests_budget=request_limit,
++        requested_tracks=[list(t) for t in selected],
+         cumulative_response_bytes=cumulative_bytes,
+         max_bytes_budget=PLAN_B_MAX_CUMULATIVE_BYTES,
+         aborted_early=aborted_early,
+--- a/development/assembly/real_data_ignition.py
++++ b/development/assembly/real_data_ignition.py
+@@ -61,6 +61,7 @@
+     'DEFAULT',
+     'TEACHER_APPROVED_PLAN_B_20261124',
+     'TEACHER_APPROVED_PLAN_B_WIN_20261124',
++    'TEACHER_APPROVED_6GET_20261124_WIN01',
+ })
+ 
+ FAILURE_CATEGORIES = (
+@@ -149,6 +150,7 @@
+                 cwd=str(repo_root),
+                 capture_output=True,
+                 text=True,
++                encoding='utf-8',
+                 check=False,
+             )
+         except FileNotFoundError:
+@@ -217,7 +219,16 @@
+             f'GIT_STATUS_CHECK_FAILED:{err_status}',
+         )
+     is_clean = (status_out == '')
+-    if not is_clean and not allow_dirty_working_tree:
++    evidence_files = []
++    source_clean = is_clean
++    if not is_clean and all(line.startswith('?? ') for line in status_out.splitlines()):
++        # Expand collapsed untracked directories using NUL-delimited Git output.
++        # Never ignore tracked changes, source extensions, aliases or other roots.
++        rc_all, all_out, _ = runner(['status','--porcelain','-z','--untracked-files=all'])
++        if rc_all == 0 and all_out:
++            evidence_files = inspect_untracked_evidence(repo_root, all_out)
++            source_clean = bool(evidence_files)
++    if not source_clean and not allow_dirty_working_tree:
+         raise IgnitionFailure(
+             'PRECHECK_BASELINE_OR_MANIFEST_FAILED',
+             'GIT_WORKING_TREE_DIRTY',
+@@ -231,6 +242,8 @@
+         parent_commit=parent_commit,
+         lineage_relationship=lineage,
+         working_tree_clean=is_clean,
++        source_working_tree_clean=source_clean,
++        untracked_non_source_evidence=evidence_files,
+         manifest_verification=dict(
+             manifest_sha256=manifest_report['manifest_sha256'],
+             total_manifest_files=manifest_report['total_manifest_files'],
+@@ -240,6 +253,29 @@
+     )
+ 
+ 
++def inspect_untracked_evidence(repo_root, porcelain_z):
++    """Classify only regular untracked artifacts under root Evidence/.
++
++    No .gitignore change, no tracked-file exemption, no source approval.
++    """
++    root=Path(repo_root).absolute()
++    allowed={'.json','.sqlite','.sqlite-wal','.sqlite-shm','.zip','.log','.txt',
++             '.html','.png','.csv','.exit','.stdout','.stderr','.sha256'}
++    result=[];total=0
++    for record in porcelain_z.split('\0'):
++        if not record:continue
++        if not record.startswith('?? '):return []
++        name=record[3:];relative=Path(name)
++        if relative.is_absolute() or '..' in relative.parts or not relative.parts or relative.parts[0].casefold()!='evidence':return []
++        path=root/relative
++        if any(p.is_symlink() for p in (path,*path.parents)) or not path.is_file() or path.suffix.lower() not in allowed:return []
++        size=path.stat().st_size;total+=size
++        if size>64*1024*1024 or total>256*1024*1024:return []
++        result.append(dict(path=name,bytes=size,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
++                           role='UNTRACKED_USER_EVIDENCE_NOT_SOURCE_APPROVAL'))
++    return result
++
++
+ def diagnose_multidimensional_connectivity(
+     host=hist.regime.crypto.HOST,
+     port=443,
+@@ -268,7 +304,7 @@
+     if probe_dns and base_diag['dns_status'] == 'RESOLVED':
+         try:
+             tcp_tls['tcp_status']='ATTEMPTED'
+-            with socket.create_connection((host,port),timeout=5) as raw:
++            with socket.create_connection((host,port),timeout=hist.PLAN_B_HTTP_TIMEOUT_SECONDS) as raw:
+                 tcp_tls.update(tcp_status='CONNECTED',peer=raw.getpeername())
+                 tcp_tls['tls_status']='ATTEMPTED'
+                 with ssl.create_default_context().wrap_socket(raw,server_hostname=host) as secured:
+--- a/development/assembly/source_manifest.json
++++ b/development/assembly/source_manifest.json
+@@ -110,11 +110,11 @@
+       "source_commit": "GEMINI_R2_MERGED_PRESERVING_PR24_SAFETY"
+     },
+     "development/assembly/historical_regime.py": {
+-      "sha256": "e2be5f48473c37b3f4fc4ef59fdbd154a4580079de787a1a8a81f94aff616297",
++      "sha256": "546c35f400cb8474bd3e0ae9a9fdac02ac43b19899658dbb07199971089169b2",
+       "size": 67678,
+-      "size_bytes": 68975,
+-      "git_blob_sha1": "0b3da0cecafc80f3614411d9ff8cc5bc38e087d5",
+-      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++      "size_bytes": 69376,
++      "git_blob_sha1": "95a5ed6a3627a9f31eb3946b6df74530133257f2",
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+     },
+     "development/assembly/inputs/examples.json": {
+       "git_blob_sha1": "f942a34cbc7a300b448dc26632dd9a4b139ec6fd",
+@@ -480,10 +480,10 @@
+       "source_commit": "NEW_ASSEMBLY_ADAPTER_OR_PINNED_INPUT"
+     },
+     "development/assembly/real_data_ignition.py": {
+-      "sha256": "315add3398df3ef4abf21ea4d8dcee5920c2194c6289155ae43ece4c2633cb57",
+-      "size_bytes": 44903,
+-      "git_blob_sha1": "e61b78157e7e6bcb4c42e10195f498eb36cfa398",
+-      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++      "sha256": "be272e3c80aa13e163e9c85c712317a4ab2526c3513b13a4c135f461a2b969f8",
++      "size_bytes": 46867,
++      "git_blob_sha1": "02809cf3178137e989a0f8c4f644305b9bd9cd91",
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+     },
+     "development/assembly/test_real_data_ignition.py": {
+       "sha256": "bc38eebad7d80d88501d91b22d625fc945a38d5a91a6d2dd6c004caa3ea2a552",
+@@ -492,10 +492,10 @@
+       "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
+     },
+     "windows_ignition_scripts/RUN_WINDOWS_PLAN_B_REAL_STEP04.ps1": {
+-      "sha256": "a48bd7dca3c7307614f7f8e2621d4489099ea9eab3483758dac1a52c16356971",
+-      "size_bytes": 6302,
+-      "git_blob_sha1": "aa0a360a3a02a2f0df708bef2630ca8bb12a2a43",
+-      "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++      "sha256": "90fba9bdb9c5bcccc3cea987ff48bf325327d146e25962e75e324b2046be6748",
++      "size_bytes": 6622,
++      "git_blob_sha1": "d4cbf0e8f17c4aafe73b6dbf8d33cd3e7bf6be5f",
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+     },
+     "development/assembly/test_http_content_length.py": {
+       "sha256": "fc762813cf57c34c66296fe884a77a5edaef00efd7cc1528bb0dee53b8fbb2f9",
+@@ -508,6 +508,30 @@
+       "git_blob_sha1": "67c25e57a03c58173d1c0992e8568951eadcb7e6",
+       "size_bytes": 822,
+       "source_commit": "WORK_PR24_CONTENT_LENGTH_AND_IGNITION_FIX"
++    },
++    "development/assembly/win01_recovery.py": {
++      "sha256": "2315da75e4fb7990be304dc0cb556d92097f51df4c191cea1d29ca1d8a7de88d",
++      "git_blob_sha1": "6656b4203787ac45cc16ad4135ecac94541d767c",
++      "size_bytes": 16424,
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
++    },
++    "development/assembly/test_win01_recovery.py": {
++      "sha256": "a34ed5cbe34e7256d8ad399657ae4b10c5fdac3551092fd3a046a2878acda46b",
++      "git_blob_sha1": "42113198deb017513e8f0a1d4e4d5e11c79c04aa",
++      "size_bytes": 7003,
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
++    },
++    "development/assembly/inputs/MS_WIN01_EVIDENCE.zip": {
++      "sha256": "1c81f15d88ab200872acc88a9586d7a7cb326068e295d71dc349191aa84bfc64",
++      "git_blob_sha1": "61901365090117b42d462662be369249b8e5bd9c",
++      "size_bytes": 138572,
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
++    },
++    "RUN_WIN01_ZERO_GET.cmd": {
++      "sha256": "7c5b89ac5055869cceb2467628609b4f0170a7fe76e4a70b57e5f8a5cb3d7b54",
++      "git_blob_sha1": "e48fe24794c39c3e720fc9dbbbcf3d9eaccaa401",
++      "size_bytes": 413,
++      "source_commit": "WIN01_ZERO_GET_EVIDENCE_REMEDIATION"
+     }
+   },
+   "step06_candidate": "3a06947a83fc9ef3c3c822408a42c23c69c903ba",
+--- a/windows_ignition_scripts/RUN_WINDOWS_PLAN_B_REAL_STEP04.ps1
++++ b/windows_ignition_scripts/RUN_WINDOWS_PLAN_B_REAL_STEP04.ps1
+@@ -65,8 +65,9 @@
+     exit 2
+ }
+ if (-not [string]::IsNullOrWhiteSpace(($DirtyStatus -join ""))) {
+-    Write-Error "GIT_WORKING_TREE_NOT_CLEAN: Refuse to run on dirty working tree."
+-    exit 2
++    Invoke-CheckedNativeCommand -StepLabel "CLASSIFY_UNTRACKED_EVIDENCE_KEEP_SOURCE_INTEGRITY" -CommandBlock {
++        python -c "from development.assembly.real_data_ignition import verify_git_baseline_lineage as v; r=v(require_git_repo=True); assert r.get('source_working_tree_clean', r['working_tree_clean']); print('SOURCE_INTEGRITY_VERIFIED_EVIDENCE_CLASSIFIED')"
++    }
+ }
+ 
+ Invoke-CheckedNativeCommand -StepLabel "VERIFY_SOURCE_MANIFEST_AND_79_FROZEN_FILES" -CommandBlock {
+@@ -104,7 +105,7 @@
+     exit 2
+ }
+ $TrimmedApproval = $ApprovalRecord.Trim()
+-$ForbiddenApprovals = @("", "NONE", "NULL", "DEFAULT", "TEACHER_APPROVED_PLAN_B_20261124", "TEACHER_APPROVED_PLAN_B_WIN_20261124")
++$ForbiddenApprovals = @("", "NONE", "NULL", "DEFAULT", "TEACHER_APPROVED_PLAN_B_20261124", "TEACHER_APPROVED_PLAN_B_WIN_20261124", "TEACHER_APPROVED_6GET_20261124_WIN01")
+ if ($ForbiddenApprovals -contains $TrimmedApproval -or $ForbiddenApprovals -contains $TrimmedApproval.ToUpperInvariant()) {
+     Write-Error "EMPTY_DEFAULT_OR_CONSUMED_APPROVAL_RECORD_REJECTED: '$TrimmedApproval'. Provide a fresh explicit teacher approval token."
+     exit 2

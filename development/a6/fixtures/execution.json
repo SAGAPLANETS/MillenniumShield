@@ -1,0 +1,398 @@
+{
+  "LONG": {
+    "ledger": {
+      "schema": "A6_GRID_EVENTS_V1",
+      "source": "SYNTHETIC_REPLAY",
+      "as_of": "2026-09-02T00:00:06Z",
+      "events": [
+        {
+          "at": "2026-09-02T00:00:00Z",
+          "id": "START",
+          "type": "BOT_START",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "initial": "100",
+          "actual_margin": "70",
+          "reserved_margin": "30",
+          "multiplier": "1",
+          "order_qty": "1",
+          "price": "1000"
+        },
+        {
+          "at": "2026-09-02T00:00:03Z",
+          "id": "O1",
+          "type": "GRID_ORDER_FILLED",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "order": "O",
+          "group": "PAIR",
+          "group_qty": "1",
+          "leg": "OPEN",
+          "qty": "0.5",
+          "price": "951",
+          "order_qty": "1"
+        },
+        {
+          "at": "2026-09-02T00:00:03Z",
+          "id": "O2",
+          "type": "GRID_ORDER_FILLED",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "order": "O",
+          "group": "PAIR",
+          "group_qty": "1",
+          "leg": "OPEN",
+          "qty": "0.5",
+          "price": "951",
+          "order_qty": "1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "C",
+          "type": "GRID_ORDER_FILLED",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "order": "C",
+          "group": "PAIR",
+          "group_qty": "1",
+          "leg": "CLOSE",
+          "qty": "1",
+          "price": "1001",
+          "order_qty": "1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "FO1",
+          "type": "FEE",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "fill": "O1",
+          "amount": "-1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "FO2",
+          "type": "FEE",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "fill": "O2",
+          "amount": "-1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "FC",
+          "type": "FEE",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "fill": "C",
+          "amount": "-1"
+        },
+        {
+          "at": "2026-09-02T00:00:06Z",
+          "id": "END",
+          "type": "PRICE_MARK",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "LONG",
+          "currency": "USDT",
+          "price": "1000"
+        }
+      ]
+    },
+    "tape": {
+      "schema": "A6_SYNTHETIC_EXECUTION_V1",
+      "source": "SYNTHETIC_REPLAY",
+      "instrument": "ETH-USDT-SWAP",
+      "side": "LONG",
+      "currency": "USDT",
+      "frames": [
+        {
+          "at": "2026-09-02T00:00:00Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:01Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:02Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:03Z",
+          "bid": "949",
+          "ask": "951",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:04Z",
+          "bid": "949",
+          "ask": "951",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:06Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        }
+      ],
+      "orders": [
+        {
+          "id": "O",
+          "group": "PAIR",
+          "leg": "OPEN",
+          "kind": "MARKET",
+          "at": "2026-09-02T00:00:03Z",
+          "qty": "1"
+        },
+        {
+          "id": "C",
+          "group": "PAIR",
+          "leg": "CLOSE",
+          "kind": "POST_ONLY_LIMIT",
+          "at": "2026-09-02T00:00:04Z",
+          "qty": "1",
+          "limit": "1001"
+        }
+      ],
+      "prints": [
+        {
+          "id": "P",
+          "at": "2026-09-02T00:00:05Z",
+          "price": "1001",
+          "qty": "1",
+          "aggressor": "BUY"
+        }
+      ],
+      "fill_bindings": {
+        "O1": "TAKER",
+        "O2": "TAKER",
+        "C": "P"
+      }
+    }
+  },
+  "SHORT": {
+    "ledger": {
+      "schema": "A6_GRID_EVENTS_V1",
+      "source": "SYNTHETIC_REPLAY",
+      "as_of": "2026-09-02T00:00:06Z",
+      "events": [
+        {
+          "at": "2026-09-02T00:00:00Z",
+          "id": "START",
+          "type": "BOT_START",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "initial": "100",
+          "actual_margin": "70",
+          "reserved_margin": "30",
+          "multiplier": "1",
+          "order_qty": "1",
+          "price": "1000"
+        },
+        {
+          "at": "2026-09-02T00:00:01Z",
+          "id": "O1",
+          "type": "GRID_ORDER_FILLED",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "order": "O",
+          "group": "PAIR",
+          "group_qty": "1",
+          "leg": "OPEN",
+          "qty": "0.5",
+          "price": "999",
+          "order_qty": "1"
+        },
+        {
+          "at": "2026-09-02T00:00:01Z",
+          "id": "O2",
+          "type": "GRID_ORDER_FILLED",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "order": "O",
+          "group": "PAIR",
+          "group_qty": "1",
+          "leg": "OPEN",
+          "qty": "0.5",
+          "price": "999",
+          "order_qty": "1"
+        },
+        {
+          "at": "2026-09-02T00:00:03Z",
+          "id": "C",
+          "type": "GRID_ORDER_FILLED",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "order": "C",
+          "group": "PAIR",
+          "group_qty": "1",
+          "leg": "CLOSE",
+          "qty": "1",
+          "price": "949",
+          "order_qty": "1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "FO1",
+          "type": "FEE",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "fill": "O1",
+          "amount": "-1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "FO2",
+          "type": "FEE",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "fill": "O2",
+          "amount": "-1"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "id": "FC",
+          "type": "FEE",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "fill": "C",
+          "amount": "-1"
+        },
+        {
+          "at": "2026-09-02T00:00:06Z",
+          "id": "END",
+          "type": "PRICE_MARK",
+          "instrument": "ETH-USDT-SWAP",
+          "side": "SHORT",
+          "currency": "USDT",
+          "price": "1000"
+        }
+      ]
+    },
+    "tape": {
+      "schema": "A6_SYNTHETIC_EXECUTION_V1",
+      "source": "SYNTHETIC_REPLAY",
+      "instrument": "ETH-USDT-SWAP",
+      "side": "SHORT",
+      "currency": "USDT",
+      "frames": [
+        {
+          "at": "2026-09-02T00:00:00Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:01Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:02Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:03Z",
+          "bid": "949",
+          "ask": "951",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:04Z",
+          "bid": "949",
+          "ask": "951",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:05Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        },
+        {
+          "at": "2026-09-02T00:00:06Z",
+          "bid": "999",
+          "ask": "1001",
+          "bid_qty": "2",
+          "ask_qty": "2"
+        }
+      ],
+      "orders": [
+        {
+          "id": "O",
+          "group": "PAIR",
+          "leg": "OPEN",
+          "kind": "MARKET",
+          "at": "2026-09-02T00:00:01Z",
+          "qty": "1"
+        },
+        {
+          "id": "C",
+          "group": "PAIR",
+          "leg": "CLOSE",
+          "kind": "POST_ONLY_LIMIT",
+          "at": "2026-09-02T00:00:02Z",
+          "qty": "1",
+          "limit": "949"
+        }
+      ],
+      "prints": [
+        {
+          "id": "P",
+          "at": "2026-09-02T00:00:03Z",
+          "price": "949",
+          "qty": "1",
+          "aggressor": "SELL"
+        }
+      ],
+      "fill_bindings": {
+        "O1": "TAKER",
+        "O2": "TAKER",
+        "C": "P"
+      }
+    }
+  }
+}
