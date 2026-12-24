@@ -19,7 +19,8 @@ python run.py --check   # 一键运行完整离线自检（27 项核心单测 + 
 | 文件 / 目录 | 说明 |
 | :--- | :--- |
 | `README_先看.txt` | 中文大白话快速上手说明 |
-| `CHANGELOG.md` | 完整开发者日志（从 12 月底座构建、Codex 复审到 7/7 结项全历程） |
+| `CHANGELOG.md` | 完整开发者日志（作者手记 + 从 12 月底座构建、Codex 复审到 7/7 结项全历程） |
+| `knowledge_base/` | 金融与政治经济学知识库（《资本论》框架、微观/宏观经济学基础、时空流动性与研究库抓取脚本） |
 | `run.py` | 一键总入口（PyCharm 打开点右上角 `▶` 即可运行） |
 | `barrier_calc.py` | 条件触达概率 & 波动分布分析快捷入口（纯 stdlib，零联网） |
 | `alert_replay.py` | Step 10 微观告警 & Day 7 原子封箱库只读回放（`NEW_GETS=0`） |
