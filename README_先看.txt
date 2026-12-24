@@ -9,6 +9,7 @@
 
 【2. 目录结构一目了然】
   - README_先看.txt       本说明文件
+  - CHANGELOG.md          完整开发者日志（从底座构建、多轮审计到 7/7 封箱全记录）
   - run.py                总入口（交互菜单：自检 / 概率计算 / Day 7 封箱回放 / 结项总账）
   - barrier_calc.py       条件触达概率 & 波动分布分析快捷入口（直连多年历史库，零联网）
   - alert_replay.py       Step 10 微观告警 & Day 7 封箱只读回放快捷入口（NEW_GETS=0）
