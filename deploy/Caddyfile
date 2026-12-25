@@ -1,0 +1,14 @@
+{$MS_DOMAIN} {
+    encode zstd gzip
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+        Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    }
+    request_body {
+        max_size 64KB
+    }
+    reverse_proxy 127.0.0.1:8780 {
+        header_up X-Real-IP {remote_host}
+    }
+}

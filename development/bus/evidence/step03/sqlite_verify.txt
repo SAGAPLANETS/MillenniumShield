@@ -1,6 +1,0 @@
-integrity_check [('ok',)]
-foreign_key_check []
-user_version (3,)
-migrations [(1, '2265359b9aec344ee6e08b9e89ba7f7f885e362a617248028d02b76e92e67a7d'), (2, '0b4f8fc9bacd9c7b33962e1f61810a980ce29116eeba292972608ef071841fef'), (3, 'e9b75d0ff6a23931c7ba7bd77071780096b69bf497d76c92dbcf8779c377f841')]
-independently verified synthetic raw receipts 5
-market quote revisions 5

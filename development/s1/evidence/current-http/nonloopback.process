@@ -1,4 +1,0 @@
-exit=2
-usage: workbench.py [-h] [--input INPUT] [--s1-runtime S1_RUNTIME]
-                    [--host {127.0.0.1}] [--port PORT]
-workbench.py: error: argument --host: invalid choice: '0.0.0.0' (choose from 127.0.0.1)

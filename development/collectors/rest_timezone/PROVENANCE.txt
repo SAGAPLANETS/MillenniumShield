@@ -1,6 +1,0 @@
-America/New_York was copied from the locally cached tzdata 2025.3 package,
-IANA time zone database version 2025c. It is used as a process-local fallback
-for the frozen Step04 market calendar on Windows.
-
-SHA256: d7f2206b3a45989fc9ad63d558922532fa7352280d5f87176bf1db79cb1d1fa9
-The license notices are preserved alongside the data file.

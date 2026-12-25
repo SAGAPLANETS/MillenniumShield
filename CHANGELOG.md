@@ -16,6 +16,27 @@
 
 ---
 
+## `[v1.1.0]` — 2026-12-25 · 本地 Web 指挥中心重构与 Linux 单机部署包
+
+> 本版本在保持原版开发库零改动及安全门全锁定（`AUTO_TRADE=PROHIBITED`、仅公开只读行情、无交易私钥）前提下，完成平台级架构重构与可移植 Linux 交付包制作。
+
+### 核心新增与重构
+- **Web 指挥中心（8 大页面）**：基于 Django 5.2 + SQLite（本地）/ PostgreSQL（生产）构建总览仪表盘、行情中心、概率分析、风控中心、告警中心、研究中心、知识中心、系统管理 8 个页面（桌面与移动端适配，默认本机只读预览 `Start.cmd` → `http://127.0.0.1:8797/`）。
+- **单机管理员安全加固**：管理入口 `Admin.cmd`（`http://127.0.0.1:8798/`）内置独立 `owner` 密码校验、**TOTP 双重认证（`django-otp`）**与 8 个一次性恢复码，敏感操作二次验证；生产模式强制 `DEBUG=False`、HTTPS/HSTS/Strict Cookie 与 `MS_SECRET >= 50` 字符。
+- **四个独立后台服务进程**：
+  - `collector`：受限额（`12,500/24H`）公开 OKX 行情采集器，生产启动强校验 Linux 平台、NTP/chrony 时钟偏差（`<= 250ms`）与 Ed25519 发布签名；
+  - `monitor`：状态转换告警与恢复监测；
+  - `research`：BTC/ETH 四类离线研究任务（概率分析、滚动评分、网格路径模拟、宏观/逆趋势）；
+  - `telegram`：只读私聊双向机器人（`/status` `/price` `/risk` `/prob` `/alert` `/report`），默认关闭（`MS_TELEGRAM_ENABLED=0`）。
+- **分层历史数据迁移与可校验打包**：完整迁移 `1,059,797` 条历史 K 线与 `40,087` 条其他观测（`market-history.jsonl.gz` + `MillenniumShield-linux.zip` + `SHA256SUMS.txt` 随 Release `v1.1.0` 附件发布），并完整内置 10 卷可证伪研究知识库与可复现统计脚本。
+- **Linux 生产部署体系**：新增 `deploy/`（systemd 模板单元 `shield@.service`、Caddyfile、准备/切换/备份脚本与完整部署手册 `deploy/README.md`）。
+
+### 验收与边界说明
+- **全量离线测试通过**：新版平台测试 **`26/26 OK`** + 旧版核心回归测试 **`203/203 OK`**（合计 **`229/229 OK`**，Django `check` 零告警）。
+- **上线前状态声明**：当前尚未连接 VPS；真实行情采集、Telegram 实发、生产签名及连续 7 天生产运行验收保留至 VPS 上线阶段完成。
+
+---
+
 ## `[v1.0.0]` — 2026-12-24 · 7/7 连续实采收官与 1.0 正式归档
 
 ### 里程碑达成

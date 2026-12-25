@@ -1,1 +1,0 @@
-python3 -I -B development/collectors/test_step03_causal.py 

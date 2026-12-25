@@ -1,7 +1,0 @@
-{
-  "schema": "MILLENNIUMSHIELD_RELEASE_SIGNATURE_V1",
-  "algorithm": "Ed25519",
-  "key_id": "stage4-offline-candidate-20261205",
-  "manifest_sha256": "37163bc9822d2b82508b613f93186651b42df1355b8123a25345be19691a66d9",
-  "signature_hex": "68526a90fa47b308a566952eccb765bc202ffd408463a275ff4f51fd06768553ae806117d410dc900ab11dc12288846aa8aa7a27005d6f67847a2dfab47a860c"
-}

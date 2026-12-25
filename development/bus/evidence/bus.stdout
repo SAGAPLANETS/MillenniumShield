@@ -1,3 +1,0 @@
-schema_sha256=a024925bf5bd0a9f2c2100601355655050676a18ee94032d11288e6c75541394 migration_sha256=2265359b9aec344ee6e08b9e89ba7f7f885e362a617248028d02b76e92e67a7d integrity_check=ok foreign_key_check=[]
-crash subprocess exit: 71
-WAL pinned readers: frames=2 checkpointed=0

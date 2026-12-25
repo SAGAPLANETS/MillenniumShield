@@ -1,9 +1,0 @@
-test_alive_but_expired_heartbeat (__main__.Integration.test_alive_but_expired_heartbeat) ... ok
-test_cycles_restart_alert_blind_recovery (__main__.Integration.test_cycles_restart_alert_blind_recovery) ... ok
-test_process_stop_and_hard_crash (__main__.Integration.test_process_stop_and_hard_crash) ... ok
-test_state_integrity_and_admission (__main__.Integration.test_state_integrity_and_admission) ... ok
-
-----------------------------------------------------------------------
-Ran 4 tests in 10.977s
-
-OK
