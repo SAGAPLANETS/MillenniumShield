@@ -7,13 +7,14 @@ from django.db import close_old_connections
 from django.utils.timezone import now
 
 from millenniumshield.web.models import Audit, Control, Job, Notice
-from millenniumshield.workers import collector, monitor, research, telegram
+from millenniumshield.workers import bark, collector, monitor, research, telegram
 
 ROLES = {
     "monitor": (monitor, 15),
     "collector": (collector, 5),
     "telegram": (telegram, 2),
     "research": (research, 2),
+    "bark": (bark, 15),
 }
 
 

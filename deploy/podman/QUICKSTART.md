@@ -19,7 +19,7 @@ Nginx Proxy Manager 的 Stream 若已配置证书，请在 `.env` 设置 `MS_CSR
 
 发布签名已随包提供。新装和升级时运行一次 `python3 scripts/init_compose.py`，会自动配置空缺的发布公钥并保留现有凭据。无需在服务器签名或挂载验证目录。
 
-默认关闭真实行情采集和 Telegram。在 .env 设置 `MS_PRODUCTION=1`、`MS_PUBLIC_OKX=1` 和 `COMPOSE_PROFILES=live` 后，采集进程将在启动时自动预检并采集，无需网页确认。启用 Telegram 时请保留 `live,telegram`。如需长期停用采集，请将 MS_PUBLIC_OKX 调回 0 并重建 web 和 collector。
+默认关闭真实行情采集、Telegram 和 Bark 急警报。在 .env 设置 `MS_PRODUCTION=1`、`MS_PUBLIC_OKX=1` 和 `COMPOSE_PROFILES=live` 后，采集进程将在启动时自动预检并采集，无需网页确认。启用 Telegram / Bark 时可合并设为 `COMPOSE_PROFILES=live,telegram,bark`（其中 Bark 只需再填 `MS_BARK_ENABLED=1` 和你的 `MS_BARK_URL` 即可 7×24 云端推三档急涨急跌与基差警报）。如需长期停用采集，请将 MS_PUBLIC_OKX 调回 0 并重建 web 和 collector。
 
 修改后执行 `podman-compose up -d --build --force-recreate` 载入配置。升级已有采集实例前，先参阅部署手册的批次与停机说明。
 

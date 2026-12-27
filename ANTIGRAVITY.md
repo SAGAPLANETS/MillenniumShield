@@ -1,6 +1,6 @@
 # MillenniumShield · Antigravity 开发交接
 
-**当前进度**　新平台已经可以在本机运行，交接副本通过 260 项离线测试（57 项平台测试 + 203 项旧算法回归）。最近完成研究中心小数张回测与第一期「风险驾驶舱」UI 升级（微观/宏观底牌条、K 线警戒线叠加、24H/72H/7D 多期限与双边先触赛跑、研究中心双路径权益曲线可视化）。VPS 实际版本、持续采集和 Telegram 真实投递仍待核实。
+**当前进度**　新平台已经可以在本机运行，交接副本通过 267 项离线测试（64 项平台测试 + 203 项旧算法回归）。最近完成研究中心小数张回测、第一期「风险驾驶舱」UI 升级，以及可选的云端 3 档 Bark 急涨急跌警报模块（`bark` worker 与 Podman `bark` profile，默认关闭、零凭据入库）。VPS 实际版本、持续采集和通知真实投递仍待核实。
 
 ## 直接交给 Antigravity 的开场提示
 
@@ -60,7 +60,7 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 | Web 和登录 | `settings.py`、`web/urls.py`、`web/views.py`、`web/origins.py`、根目录 `static/forms.js`。单管理员、密码与动态码、表单提交前刷新 CSRF 令牌。 |
 | 研究中心 | `web/templates/tools.html` → `web/views.py::jobs` → `workers/research.py::evaluate` → `domain/grid.py::replay`。每格张数大于 0、上限 100000、最多 10 位小数。按十进制字符串入库，计算使用 Decimal。0.125 张按 50% 单次成交上限模拟为 0.0625 张。该规则仅用于研究回测，风控中心仍使用原合约快照。 |
 | 采集 | `web/management/commands/worker.py`、`workers/collector.py`、`adapters/storage.py`。只读 OKX 公开 BTC/ETH 数据，滚动 24 小时请求上限 12,500。无交易账户接口。 |
-| 告警和 Telegram | `services/events.py`、`workers/monitor.py`、`workers/telegram.py`。原因改变时结束旧事件，过期通知不再投递。只有实际运行且心跳有效时才报告系统恢复。 |
+| 告警和通知 | `services/events.py`、`workers/monitor.py`、`workers/telegram.py`、`workers/bark.py`。原因改变时结束旧事件，过期通知不再投递；可选 `bark` profile 提供 15 秒只读 OKX 盘口三档急涨急跌/基差偏离 Bark 推送（默认关闭）。 |
 | 迁移与存储 | `web/models.py`、`web/migrations/`、`adapters/importer.py`、`web/management/commands/history_pack.py`。本地 SQLite，生产 PostgreSQL。原始凭证、封存与归一化研究数据分开存放。 |
 | 算法与文献 | 根目录 `src/development/` 保存旧算法和测试，`knowledge_base/` 保存研究文献。回测与前瞻实测分开解释。 |
 

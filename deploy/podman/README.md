@@ -28,6 +28,7 @@ podman-compose exec web python manage.py owner
 | research、monitor | 启动 | 等待 Web 健康检查通过。 |
 | collector | 可选 live | 只读公开行情。环境开关开启时自动申请采集，通过发布验签后开始请求。 |
 | telegram | 可选 telegram | 私聊指令与通知。 |
+| bark | 可选 bark | 15 秒轮询 OKX 公开盘口，三档急涨急跌与基差偏离 Bark 推送（默认关闭）。 |
 
 所有服务使用 Compose 默认网络，只有 Web 映射到宿主机。所有应用服务复用 web 构建的本地镜像。首次启动时查看 `podman-compose logs db web`，确认迁移已完成。数据库密码只在空目录初始化时写入数据库，单独修改 .env 不会更新现有数据库密码。
 
@@ -167,7 +168,9 @@ podman-compose --profile live --profile telegram up -d --force-recreate --no-dep
 
 网页中的“停止采集”对当前采集进程持续有效，重启进程会重新应用环境配置。长期停用请把 `MS_PUBLIC_OKX` 设为 `0`，保留 live 并按上面的命令重新创建 web 和 collector。确认显示“已停止”后可关闭 live。通知规则仍在网页单独保存。
 
-**Telegram**。配置个人专用机器人的 MS_BOT_TOKEN、正整数 MS_CHAT_ID 和 MS_TELEGRAM_ENABLED=1，再执行 `podman-compose --profile telegram up -d`。机器人会开始接收消息和发送待投递通知。要同时运行两项可选服务，在 .env 中设置 COMPOSE_PROFILES=live,telegram 后运行 `podman-compose up -d`。更改环境变量后应重建对应容器，操作前先检查采集意图和消息队列。
+**Telegram**。配置个人专用机器人的 MS_BOT_TOKEN、正整数 MS_CHAT_ID 和 MS_TELEGRAM_ENABLED=1，再执行 `podman-compose --profile telegram up -d`。机器人会开始接收消息和发送待投递通知。要同时运行多项可选服务，在 .env 中设置 COMPOSE_PROFILES=live,telegram,bark 后运行 `podman-compose up -d`。更改环境变量后应重建对应容器，操作前先检查采集意图和消息队列。
+
+**Bark 三档急警报**。默认关闭。仅需在服务器 `.env` 中设置 `MS_BARK_ENABLED=1`、`MS_BARK_URL=https://api.day.app/你的设备密钥`（可选填写 `MS_BARK_PRICE_LINES` 保命线与 `MS_BARK_TIER2_VOLUME` / `MS_BARK_TIER3_VOLUME`），并在 `COMPOSE_PROFILES` 加入 `bark`，然后执行 `podman-compose --profile bark up -d --build --force-recreate bark`。状态保存在宿主机 `.podman/runtime/bark_state.json`，仅使用只读公开 OKX 行情，不含任何交易密钥。
 
 ## 4. 持久化与升级
 

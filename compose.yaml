@@ -92,3 +92,18 @@ services:
       - "${MS_RUNTIME_MOUNT}"
     depends_on:
       web: {condition: service_healthy}
+
+  bark:
+    image: ${MS_IMAGE}
+    profiles: [bark]
+    command: ["bark"]
+    restart: ${MS_RESTART}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    volumes:
+      - "${MS_RUNTIME_MOUNT}"
+    depends_on:
+      web: {condition: service_healthy}

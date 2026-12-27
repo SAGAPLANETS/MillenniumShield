@@ -12,7 +12,26 @@
 
 ## 工程版本记录（基于真实提交与封箱证据）
 
-> 所有 `v1.0` 与 `v1.1` 里程碑均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+> 所有 `v1.0`、`v1.1` 与 `v1.2` 里程碑均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+
+---
+
+## `[v1.2.0]` — 2026-12-28 · 云端 7×24 三档 Bark 急涨急跌警报与 Podman `bark` Profile
+
+> 本版本将原本运行在本机 Windows 的 3 档急涨急跌与基差偏离 Bark 守护完整容器化并集成进平台，彻底解决本地电脑休眠导致的监控中断问题；默认关闭、零个人凭据入库，经隔离环境 **`267 / 267`** 全量回归与原 Ed25519 公钥（`bf3418e4...35001`）签名验签通过。
+
+### 核心新增
+- **新增第 5 个独立后台进程 `workers/bark.py`（默认关闭，仅公开只读 OKX 行情）**：
+  - 15 秒并行轮询 OKX 公开盘口（`ETH-USDT-SWAP`、`BTC-USDT-SWAP`），零交易所账户接口、零交易私钥；
+  - 完整保留 **3 档分级急警报**：1m / 5m / 15m / 1H / 4H 涨跌与振幅触发，1 档轻微提示（1 次）、2 档较严重预警（2 次，音量可配）、3 档急涨急跌红警（3 次重要告警）；
+  - **升档与方向反转无视冷却**：`1→2→3` 升档及 `UP↔DN` 反转即时穿透冷却；
+  - **纯基差偏离独立归因**：单独触发永续升水/贴水时明确标注「永续升水偏离 / 永续贴水偏离」，不误报为急涨/急跌；
+  - **三轨零延迟异常过滤**：交叉校验永续、现货与标记价及 1m 成交额，拦截单轨毛刺误报；
+  - **可选保命预警线（`MS_BARK_PRICE_LINES`）**：支持 `ETH>=1650:防守线,BTC<=45000@mark:下沿` 格式，边沿触发 + `0.15%` 回滞复位，无视波动冷却直达三档；
+  - **断联/恢复与推送中断补报**：连续拉取失败自动发出断联提醒并在恢复时补报，可选外部心跳 `MS_BARK_DEADMAN_URL`。
+- **Podman Compose 无缝集成**：新增 `bark` 服务（`profiles: [bark]`，保持 `read_only: true`、`cap_drop: [ALL]` 与 `no-new-privileges:true` 安全加固），状态持久化于 `.podman/runtime/bark_state.json`，只需在服务器 `.env` 填入 3 行配置即可启用。
+- **验收**：新增 [tests/test_bark.py](tests/test_bark.py) 7 项单元测试，全量回归 **`64 + 203 = 267 / 267 OK`**，零密钥泄露校验通过；已随 [Release `v1.2.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.2.0) 附上已签名 `MillenniumShield-podman.zip` 与 `MillenniumShield-linux.zip`。
+- **特别致谢**：衷心感谢 **KagetsuCey** 在 Web 平台架构、Podman 容器化部署方案及线上服务器托管运行上的大力支持与无私帮助！
 
 ---
 
