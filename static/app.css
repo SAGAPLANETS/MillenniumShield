@@ -11,3 +11,37 @@ button,select,input,.primary{background:#171e29;border:1px solid #303a48;color:i
 @media(max-width:1050px){:root{--rail:0px}aside{display:none;width:222px;box-shadow:20px 0 90px #0008}aside.visible{display:flex}.mobile{display:flex}.books{grid-template-columns:1fr}.quotes{display:flex;overflow:auto;scrollbar-width:thin}.quote{min-width:172px;flex:1}.content{padding-top:20px}}
 @media(max-width:760px){.split{display:block}.content{padding:18px 13px}header{padding:0 13px;gap:10px;height:58px}header time,.bell,footer span{display:none}header strong{font-size:14px}h1{font-size:20px}.sub{font-size:11px}.toolbar{flex-wrap:wrap;margin-bottom:15px}.card{padding:16px}.quote{min-width:161px;padding:11px}.spark{right:8px;width:37%}#priceChart{height:290px}.plot .row{flex-wrap:wrap}.plot .tabs{order:5;width:100%}.inline{gap:6px;flex-wrap:wrap}.inline select{font-size:12px;padding:8px}.square{padding:6px}.record{font-size:12px}.fields{grid-template-columns:1fr 1fr}.fields label{min-width:0}.fields button{grid-column:1/-1}.side .regime{padding:14px 0}article.card{padding:15px}footer{justify-content:center}}
 article h3[id]{scroll-margin-top:90px}article h3:target{color:var(--amber,#f6bc51)}
+.cockpit-strip,.job-paths,.job-kpis{display:grid;gap:10px;font-variant-numeric:tabular-nums}
+.cockpit-strip{grid-template-columns:repeat(6,minmax(0,1fr));margin-bottom:18px}
+.cockpit-strip>div,.job-paths>div,.job-kpis>div{min-width:0;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.cockpit-strip strong,.job-kpis strong{display:block;margin-top:4px}
+.cockpit-strip strong{font-size:16px}
+.cockpit-strip .basis-warn{border-color:var(--gold);color:var(--gold)}
+.pos-bar,.bar-track,.race-bar{height:8px;background:var(--line);border-radius:8px;overflow:hidden}
+.cockpit-strip .bar-track,.pos-bar{height:4px;margin-top:6px}
+.bar-fill{height:100%;background:var(--gold);border-radius:inherit}
+.horizon{display:grid;grid-template-columns:3em 1fr 5em minmax(19em,auto);align-items:center;gap:12px;margin-top:14px}
+.horizon strong:nth-of-type(2){text-align:right;color:var(--gold)}
+.race-bar{display:flex;height:14px;margin:18px 0 12px}
+.race-bar span{background:currentColor}
+.first-a,.job-paths>div+div>strong{color:var(--green)}
+.first-b{color:var(--red)}
+.neither,.raw-json summary{color:var(--muted)}
+.same-bar,.job-paths>div:first-child>strong{color:var(--gold)}
+.race-legend{display:flex;gap:6px 20px;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.job-paths,.job-kpis{margin:16px 0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.job-paths dl{margin:10px 0 0;gap:6px 12px;font-size:13px}
+.job-kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.job-chart{height:220px;width:100%}
+.raw-json{padding:10px 0 0;font-size:12px}
+.raw-json pre{max-height:26rem;overflow:auto;margin-bottom:0}
+@media(max-width:1250px){.cockpit-strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){
+ .cockpit-strip,.job-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .cockpit-strip>div,.job-kpis>div{padding:10px}
+ .cockpit-strip strong{font-size:14px}
+ .horizon{grid-template-columns:3em 1fr 5em;gap:4px 8px}
+ .horizon small{grid-column:1/-1}
+ .job-paths{grid-template-columns:1fr}
+ .race-legend{flex-direction:column}
+}

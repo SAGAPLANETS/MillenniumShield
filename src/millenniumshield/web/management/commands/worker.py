@@ -44,6 +44,8 @@ class Command(BaseCommand):
         role = opts["role"]
         module, period = ROLES[role]
         with lock(role):
+            if role == "collector" and not opts["once"]:
+                collector.apply_startup_intent()
             if role == "telegram":
                 Notice.objects.filter(status="发送中").update(status="结果未知")
             if role == "research":
@@ -57,6 +59,10 @@ class Command(BaseCommand):
                 except Exception as e:
                     failures += 1
                     reason = type(e).__name__
+                    if role == "collector" and isinstance(
+                        e, collector.CollectionConfigError
+                    ):
+                        reason = str(e)
                     if (
                         type(e) is ValueError
                         and role == "collector"
@@ -64,9 +70,7 @@ class Command(BaseCommand):
                         in (
                             "滚动预算耗尽",
                             "磁盘空间不足",
-                            "未配置 Linux 生产采集许可",
-                            "主机时钟未同步",
-                            "时钟偏差超限",
+                            "批次或版本变化",
                             "时钟阶跃",
                             "中断请求尚未核查",
                         )

@@ -9,5 +9,34 @@
 <div class="inline checks">{% for level in levels %}<label><input type="checkbox" name="levels" value="{{level}}" {% if level in selected %}checked{% endif %}>{{level}}</label>{% endfor %}</div>
 <div class="fields"><label>BTC 目标价<input name="BTC" value="{{control.options.target_BTC|default:'0'}}"></label><label>ETH 目标价<input name="ETH" value="{{control.options.target_ETH|default:'0'}}"></label><label>日报时间（0 到 23 时）<input name="hour" type="number" min="0" max="23" value="{% if control.options.report_hour == 0 %}0{% else %}{{control.options.report_hour|default:8}}{% endif %}"></label></div>
 {% if preview %}<p>本机预览为只读模式。管理操作需要管理员登录。</p>{% else %}<div class="fields"><label>管理员密码<input type="password" name="password" autocomplete="current-password" required></label><label>新的动态码<input name="otp" required autocomplete="one-time-code"></label></div>
-<div class="inline"><button class="primary" name="action" value="save">保存通知设置</button>{% if control.enabled %}<button name="action" value="stop">停止采集</button>{% else %}<button name="action" value="start">启用持续采集</button>{% endif %}</div>{% endif %}</form></section>
+<div class="inline">
+  <button class="primary" name="action" value="save">保存通知设置</button>
+  {% if control.enabled %}
+  <button name="action" value="stop" formnovalidate>停止采集</button>
+  {% else %}
+  <button name="action" value="start" formnovalidate {% if missing_permissions %}disabled aria-describedby="collection-blocked"{% endif %}>启用持续采集</button>
+  {% endif %}
+</div>
+<p>保存通知设置和启停采集分别生效，每次操作都需要管理员密码和新的动态码。启停采集只使用已保存的提醒规则。</p>
+{% if not missing_permissions %}
+<p class="amber">采集进程启动时将按环境配置自动申请采集。网页停止后，如需在重启后仍保持停止，请将 MS_PUBLIC_OKX 改为 0 并重新创建 Web 和采集容器。</p>
+{% endif %}
+{% if not control.enabled and missing_permissions %}
+<div class="info" id="collection-blocked">
+  <strong>持续采集未开放</strong>
+  <p>Web 尚未启用以下配置，通知设置仍可单独保存。</p>
+  {% for flag in missing_permissions %}<div><code>{{ flag }}</code></div>{% endfor %}
+  <p>确认允许访问 OKX 公开行情后，修改 .env 并重新创建 Web 和采集容器。</p>
+</div>
+{% endif %}
+{% if not control.enabled or control.state != '运行中' %}
+<details {% if control.enabled %}open{% endif %}>
+  <summary>采集预检 · {{ control.display_state }}</summary>
+  <p>Podman 部署请启用 live 配置并确认 collector 正在运行。采集进程会检查磁盘和发布签名。</p>
+  {% if not has_release_key %}<p class="amber">Web 未检测到发布公钥。请在已核对来源的部署目录运行 python3 scripts/init_compose.py，再重新创建 Web 和采集容器。</p>{% endif %}
+  <p>在部署目录运行以下命令可检查采集环境，检查过程不会请求行情。</p>
+  <code>podman-compose --profile live exec collector python manage.py check_collection</code>
+</details>
+{% endif %}
+{% endif %}</form></section>
 <section class="card"><h2>数据与封存状态</h2>{% for ds in datasets %}<div class="record"><code>{{ds.name|truncatechars:18}}</code><small>{{ds.digest|truncatechars:16}}</small><span>{{ds.evidence}}</span></div>{% endfor %}{% for b in batches %}<div class="record">{{b.day}} · {{b.state}} · {{b.manifest.requests|default:"—"}} 次请求</div>{% endfor %}</section><section class="card"><h2>六轨数据质量 · 最近七个封存日</h2><p>每十分钟核验一次 BTC、ETH 的 1H、4H、1D 数据。缺失时段计入分母，本项用于运行观察。</p>{% for day in quality %}<div class="record">{{day.day}}　就绪 {{day.ready}} / {{day.total}}　已测 {{day.observed}}　请求 {{day.requests}}</div>{% empty %}<p>新系统尚无完整封存日。</p>{% endfor %}</section><section class="card"><h2>管理日志</h2>{% for entry in audit %}<div class="record">{{entry.at|date:"Y/m/d H:i:s"}} · {{entry.action}} <small>{{entry.detail}}</small></div>{% empty %}<p>暂无变更</p>{% endfor %}</section>{% endif %}

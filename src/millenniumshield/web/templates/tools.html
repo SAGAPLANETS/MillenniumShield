@@ -1,8 +1,41 @@
 {% if tab == 'probability' and not m.empty %}<div class="split equal"><section class="card"><h2>{{asset}} 永续 · 参数设置</h2><p>最新小时收盘 {{m.price}} USDT</p>
 <form class="fields"><input type="hidden" name="source" value="{{src}}"><input type="hidden" name="asset" value="{{asset}}">
-<label>目标价格（USDT）<input required type="number" step="any" min="0.0001" name="target" value="{{target|default:m.price}}"></label><label>预测窗口（小时）<input required type="number" min="1" max="168" name="hours" value="{{hours|default:24}}"></label><button class="primary">重新计算</button></form>
+<label>目标价格（USDT）<input required type="number" step="any" min="0.0001" name="target" value="{{target|default:m.price}}"></label><label>对照警戒价（可选）<input type="number" step="any" min="0.0001" name="alt_target" value="{{alt_target|default:''}}"></label><label>预测窗口（小时）<input required type="number" min="1" max="168" name="hours" value="{{hours|default:24}}"></label><button class="primary">重新计算</button></form>
 <p>以连续闭合的小时线为样本，结合历史频率和几何布朗运动（GBM）估算窗口内至少一次触及目标价的概率。极端跳跃可能超出模型假设。</p></section>
-<section class="card"><h2>条件概率估算</h2>{% if analysis %}<div class="big">{{analysis.prob}}%</div><p>{{hours}} 小时内触达 {{target}} USDT · {{analysis.time}}</p><dl><dt>历史频率</dt><dd>{{analysis.empirical}}%</dd><dt>历史频率 95% 区间</dt><dd>{{analysis.ci.0}}% – {{analysis.ci.1}}%</dd><dt>非重叠样本</dt><dd>{{analysis.blocks}} 组</dd><dt>GBM 估算</dt><dd>{{analysis.gbm}}%</dd><dt>折算日波动率</dt><dd>{{analysis.sigma}}%</dd><dt>宏观风险窗口</dt><dd>{{analysis.macro}}</dd></dl>{% if analysis.coverage_warning %}<p class="amber">查询时间超出已知宏观日历，事件风险未知。</p>{% endif %}{% if not analysis.adequate %}<p class="amber">样本少于 30 组，请谨慎解读。</p>{% endif %}{% endif %}</section></div>{% endif %}
+<section class="card"><h2>条件概率估算</h2>{% if analysis %}<div class="big">{{analysis.prob}}%</div><p>{{hours}} 小时内触达 {{target}} USDT · {{analysis.time}}</p><dl><dt>历史频率</dt><dd>{{analysis.empirical}}%</dd><dt>历史频率 95% 区间</dt><dd>{{analysis.ci.0}}% – {{analysis.ci.1}}%</dd><dt>非重叠样本</dt><dd>{{analysis.blocks}} 组</dd><dt>GBM 估算</dt><dd>{{analysis.gbm}}%</dd><dt>折算日波动率</dt><dd>{{analysis.sigma}}%</dd><dt>宏观风险窗口</dt><dd>{{analysis.macro}}</dd></dl>{% if analysis.coverage_warning %}<p class="amber">查询时间超出已知宏观日历，事件风险未知。</p>{% endif %}{% if not analysis.adequate %}<p class="amber">样本少于 30 组，请谨慎解读。</p>{% endif %}{% endif %}</section></div>
+{% if horizons %}
+<section class="card"><h2>多期限触达对照</h2>
+  {% for h in horizons %}
+  <div class="horizon">
+    <strong>{{h.label}}</strong>
+    <div class="bar-track"><div class="bar-fill" style="width:{{h.prob|floatformat:'2u'}}%"></div></div>
+    <strong>{{h.prob}}%</strong>
+    <small>历史频率 {% if h.empirical != None %}{{h.empirical}}%{% else %}—{% endif %} · GBM {{h.gbm}}% · {{h.blocks}} 组</small>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% if race %}
+<section class="card"><h2>上下双边先触赛跑</h2>
+  {% if race.error %}<p class="amber">{{race.error}}</p>
+  {% else %}
+  <div class="race-bar" aria-hidden="true">
+    <span class="first-a" style="width:{{race.first_a_pct|floatformat:'2u'}}%"></span>
+    <span class="first-b" style="width:{{race.first_b_pct|floatformat:'2u'}}%"></span>
+    <span class="neither" style="width:{{race.neither_pct|floatformat:'2u'}}%"></span>
+    {% if race.same_bar_pct > 0 %}<span class="same-bar" style="width:{{race.same_bar_pct|floatformat:'2u'}}%"></span>{% endif %}
+  </div>
+  <div class="race-legend">
+    <span class="first-a">先触 {{race.target_a}} · {{race.first_a_pct}}%</span>
+    <span class="first-b">先触 {{race.target_b}} · {{race.first_b_pct}}%</span>
+    <span class="neither">均未触及 · {{race.neither_pct}}%</span>
+    {% if race.same_bar_pct > 0 %}<span class="same-bar">同一根 K 线触及 · {{race.same_bar_pct}}%</span>{% endif %}
+  </div>
+  <small>{{race.hours}} 小时 · {{race.windows}} 个窗口 · 历史无漂移滚动路径统计，不代表未来收益或交易指令</small>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
 {% if tab == 'risk' and not m.empty %}<section class="card"><h2>隔离保证金 · 纸面模拟</h2><p>采用 1.0 合约参数快照，价格、费率和滑点均为模拟假设。未连接真实账户。</p>
 <form class="fields four"><input type="hidden" name="source" value="{{src}}"><input type="hidden" name="asset" value="{{asset}}">
 <label>网格方向<select name="side"><option value="LONG_GRID">做多</option><option value="SHORT_GRID" {% if plan.side == 'SHORT_GRID' %}selected{% endif %}>做空</option><option value="NEUTRAL_GRID" {% if plan.side == 'NEUTRAL_GRID' %}selected{% endif %}>中性</option></select></label>
@@ -12,7 +45,26 @@
 {% if tab == 'research' %}<h1>离线研究</h1><p>固定使用多年研究库 · 历史回测不代表前瞻验证，所有结果与交易权限隔离。</p>
 <section class="card"><form class="fields four" action="/api/v1/research/jobs" method="post">{% csrf_token %}<input type="hidden" name="token" value="{{token}}">
 <label>研究任务<select name="kind">{% for k,v in kinds.items %}<option value="{{k}}">{{v}}</option>{% endfor %}</select></label><label>研究合约<select name="asset"><option>BTC</option><option>ETH</option></select></label><label>最近天数<input type="number" min="14" max="365" name="days" value="30"></label>
-<label>网格本金<input name="capital" value="5000"></label><label>杠杆<input name="leverage" value="2"></label><label>每格张数<input name="qty" value="2" type="number" min="2"></label><label>格距（%）<input name="spacing" value="1"></label>
+<label>网格本金<input name="capital" value="5000"></label><label>杠杆<input name="leverage" value="2"></label><label>每格张数（可填 0.1）<input name="qty" value="2" type="number" min="0.0000000001" max="100000" step="any" inputmode="decimal" required></label><label>格距（%）<input name="spacing" value="1"></label>
 <button class="primary" {% if preview %}disabled{% endif %}>提交后台任务</button></form>{% if preview %}<p>如需提交任务，请运行 Admin.cmd 并在 8798 端口登录。</p>{% endif %}</section>
-<section class="card"><div class="row"><h2>运行记录</h2><div class="spacer"></div><a href="/research/">刷新</a></div>{% for j in tasks %}<details><summary>#{{j.id}} · {{j.title}} · {{j.args.asset}} · {{j.created|date:"m-d H:i"}} · {{j.status}}</summary><pre>{{j.display}}</pre>{% if not preview and j.status == '等待' or not preview and j.status == '运行中' %}<form method="post" action="/api/v1/research/jobs">{% csrf_token %}<button name="cancel" value="{{j.id}}">取消任务</button></form>{% endif %}</details>{% empty %}<p>尚无研究任务</p>{% endfor %}</section>{% endif %}
+<section class="card"><div class="row"><h2>运行记录</h2><div class="spacer"></div><a href="/research/">刷新</a></div>{% for j in tasks %}<details><summary>#{{j.id}} · {{j.title}} · {{j.args.asset}}{% if j.kind == 'grid' %} · 每格 {{j.args.qty}} 张{% endif %} · {{j.created|date:"m-d H:i"}} · {{j.status}}</summary>
+{% if j.view %}
+  {% if j.view.paths %}
+  <div class="job-paths">
+    {% for path, pairs in j.view.paths %}
+    <div><strong>{{path}}</strong><dl>
+      {% for k, v in pairs %}<dt>{{k}}</dt><dd>{{v|default_if_none:"—"}}</dd>{% endfor %}
+    </dl></div>
+    {% endfor %}
+  </div>
+  <div class="job-chart" data-job-chart="{{j.view.chart_id}}"></div>
+  {{j.view.chart_data|json_script:j.view.chart_id}}
+  {% endif %}
+  {% if j.view.kpis %}
+  <div class="job-kpis">
+    {% for k, v in j.view.kpis %}<div><small>{{k}}</small><strong>{{v}}</strong></div>{% endfor %}
+  </div>
+  {% endif %}
+  <details class="raw-json"><summary>查看原始 JSON</summary><pre>{{j.display}}</pre></details>
+{% else %}<pre>{{j.display}}</pre>{% endif %}{% if not preview and j.status == '等待' or not preview and j.status == '运行中' %}<form method="post" action="/api/v1/research/jobs">{% csrf_token %}<button name="cancel" value="{{j.id}}">取消任务</button></form>{% endif %}</details>{% empty %}<p>尚无研究任务</p>{% endfor %}</section>{% endif %}
 {% if tab == 'knowledge' %}<div class="books"><section class="card directory"><h2>金融知识库</h2>{% for title in books %}<a href="?book={{forloop.counter0}}" class="{% if idx == forloop.counter0 %}selected{% endif %}">{{title}}</a>{% endfor %}</section><article class="card">{{article|safe}}</article></div>{% endif %}

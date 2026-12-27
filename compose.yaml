@@ -1,0 +1,94 @@
+services:
+  db:
+    image: ${MS_DB_IMAGE}
+    restart: ${MS_RESTART}
+    env_file: .env
+    volumes:
+      - "${MS_DB_MOUNT}"
+      - "./deploy/podman/init.sql:/docker-entrypoint-initdb.d/10-shield.sql:ro,Z"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "${PGDATABASE}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  web:
+    image: ${MS_IMAGE}
+    build: {context: ., dockerfile: Containerfile}
+    command: ["web"]
+    restart: ${MS_RESTART}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    volumes:
+      - "${MS_RUNTIME_MOUNT}"
+      - "${MS_IMPORT_MOUNT}"
+    ports: ["${MS_WEB_BIND}:${MS_WEB_PORT}:8780"]
+    healthcheck:
+      test: ["CMD", "python", "deploy/podman/health.py"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+    depends_on:
+      db: {condition: service_healthy}
+
+  research:
+    image: ${MS_IMAGE}
+    mem_limit: ${MS_RESEARCH_MEMORY}
+    command: ["research"]
+    restart: ${MS_RESTART}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    volumes:
+      - "${MS_RUNTIME_MOUNT}"
+    depends_on:
+      web: {condition: service_healthy}
+
+  monitor:
+    image: ${MS_IMAGE}
+    command: ["monitor"]
+    restart: ${MS_RESTART}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    volumes:
+      - "${MS_RUNTIME_MOUNT}"
+    depends_on:
+      web: {condition: service_healthy}
+
+  collector:
+    image: ${MS_IMAGE}
+    profiles: [live]
+    command: ["collector"]
+    restart: ${MS_RESTART}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    volumes:
+      - "${MS_RUNTIME_MOUNT}"
+    depends_on:
+      web: {condition: service_healthy}
+
+  telegram:
+    image: ${MS_IMAGE}
+    profiles: [telegram]
+    command: ["telegram"]
+    restart: ${MS_RESTART}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    volumes:
+      - "${MS_RUNTIME_MOUNT}"
+    depends_on:
+      web: {condition: service_healthy}

@@ -38,8 +38,7 @@ def mode():
     return "live" if s.enabled else "history"
 
 
-def candles(a, interval="1H", src="history", n=240, basis="TRADE", at=None):
-    asof = at or now()
+def _closed_bars(a, interval, src, basis, asof):
     if interval not in MS:
         raise ValueError("周期无效")
     q = Bar.objects.filter(
@@ -58,8 +57,13 @@ def candles(a, interval="1H", src="history", n=240, basis="TRADE", at=None):
         q = q.filter(source=src, received__lte=asof)
     else:
         raise ValueError("数据源无效")
+    return q.order_by("-ts", "-rev", "-id")
+
+
+def candles(a, interval="1H", src="history", n=240, basis="TRADE", at=None):
+    q = _closed_bars(a, interval, src, basis, at or now())
     data = {}
-    for b in q.order_by("-ts", "-rev", "-id")[: n * 2]:
+    for b in q[: n * 2]:
         if b.ts not in data:
             data[b.ts] = b
         if len(data) >= n:
@@ -75,10 +79,15 @@ def contiguous(rows, step):
 
 
 def summary(a, src, interval="1H", at=None):
-    rows = candles(a, interval, src, 240, at=at)
+    if interval not in MS:
+        raise ValueError("周期无效")
+    day_count = MS["1D"] // MS[interval]
+    rows = candles(a, interval, src, max(240, day_count), at=at)
     if not rows:
         return dict(asset=a, empty=True, trend="暂无数据")
     end = rows[-1].ts + MS[interval]
+    day = contiguous(rows[-day_count:], MS[interval])
+    rows = rows[-240:]
     segment = contiguous(rows, MS[interval])
     closes = [float(b.c) for b in segment]
     ref = next((b.c for b in rows if b.ts == rows[-1].ts - 86400000), None)
@@ -111,6 +120,8 @@ def summary(a, src, interval="1H", at=None):
         code=code,
         high=max(float(x.h) for x in rows[-24:]),
         low=min(float(x.l) for x in rows[-24:]),
+        high_24h=max(float(x.h) for x in day) if len(day) == day_count else None,
+        low_24h=min(float(x.l) for x in day) if len(day) == day_count else None,
         fresh=fresh,
         chart=[
             [b.ts, float(b.o), float(b.c), float(b.l), float(b.h), float(b.volume)]
@@ -119,12 +130,17 @@ def summary(a, src, interval="1H", at=None):
     )
 
 
-def extras(a, src, cutoff):
+def _points(a, src, cutoff):
     q = Point.objects.filter(asset=inst(a), ts__lte=cutoff)
     if src == "live":
         q = q.filter(source__startswith="live-", received__lte=dt(cutoff))
     else:
         q = q.filter(source=src)
+    return q.order_by("-ts", "-id")
+
+
+def extras(a, src, cutoff):
+    q = _points(a, src, cutoff)
     data = []
     for key, title in [
         ("TRADE", "最新成交"),
@@ -133,7 +149,7 @@ def extras(a, src, cutoff):
         ("PREDICTED_FUNDING", "预测费率"),
         ("SETTLED_FUNDING", "结算费率"),
     ]:
-        x = q.filter(kind=key).order_by("-ts").first()
+        x = q.filter(kind=key).first()
         if x:
             data.append(
                 (
@@ -145,6 +161,56 @@ def extras(a, src, cutoff):
                 )
             )
     return data
+
+
+def cockpit_metrics(a, src, m, cutoff):
+    points = _points(a, src, cutoff).values_list("value", flat=True)
+
+    def latest(kind):
+        return points.filter(kind=kind).first()
+
+    trade, mark = latest("TRADE"), latest("MARK")
+    if trade is None or mark is None:
+        asof = dt(cutoff)
+        bar = _closed_bars(a, "1H", src, "TRADE", asof).first()
+        trade = bar.c if bar else None
+        mark = (
+            _closed_bars(a, "1H", src, "MARK", asof)
+            .filter(ts=bar.ts, source=bar.source)
+            .values_list("c", flat=True)
+            .first()
+            if bar else None
+        )
+    basis = (
+        round(float((trade - mark) / mark * 10000), 2)
+        if trade is not None and mark else None
+    )
+    funding = latest("PREDICTED_FUNDING")
+    if funding is None:
+        funding = latest("SETTLED_FUNDING")
+    oi = latest("OI")
+    treasury = (
+        Point.objects.filter(asset="US10Y", kind="YIELD", ts__lte=cutoff)
+        .order_by("-ts", "-id")
+        .first()
+    )
+    high, low = m.get("high_24h", m["high"]), m.get("low_24h", m["low"])
+    pos = amplitude = None
+    if high is not None and low is not None and low > 0:
+        amplitude = round((high - low) / low * 100, 2)
+        pos = (m["price"] - low) / (high - low) * 100 if high > low else 50.0
+        pos = round(max(0.0, min(100.0, pos)), 1)
+    return dict(
+        basis_bps=basis,
+        basis_warn=basis is not None and abs(basis) >= 12,
+        funding_bps=round(float(funding) * 10000, 3) if funding is not None else None,
+        oi_value=f"{float(oi):,.0f}" if oi is not None else None,
+        range_24h_pct=amplitude,
+        pos_24h_pct=pos,
+        pos_label="—" if pos is None else "低位区间" if pos < 20 else "高位区间" if pos > 80 else "中位区间",
+        us10y=dict(value=round(float(treasury.value), 2), date=human(treasury.ts)[:10])
+        if treasury else None,
+    )
 
 
 def latest_trade(a):
@@ -164,12 +230,22 @@ def latest_trade(a):
     return p
 
 
+def _target_rows(a, src, hours, minimum=0):
+    rows = contiguous(candles(a, "1H", src, 8760), MS["1H"])
+    if len(rows) < max(minimum, hours + 1):
+        raise ValueError("连续小时线不足，暂不可估算")
+    end = dt(rows[-1].ts + MS["1H"])
+    if src == "live" and (
+        not summary(a, src).get("fresh") or now() - end > timedelta(minutes=62)
+    ):
+        raise ValueError("数据已过期，暂停实时估算")
+    return rows
+
+
 def price_target(a, src, target, hours):
     if hours not in range(1, 169) or not 0 < target <= 1e8:
         raise ValueError("价格或期限超出范围")
-    rows = contiguous(candles(a, "1H", src, 8760), MS["1H"])
-    if len(rows) < max(50, hours + 1):
-        raise ValueError("连续小时线不足，暂不可估算")
+    rows = _target_rows(a, src, hours, minimum=50)
     bars = [
         bp.OHLCBar(
             dt(b.ts), dt(b.ts + MS["1H"]), *map(float, [b.o, b.h, b.l, b.c, b.volume])
@@ -177,10 +253,6 @@ def price_target(a, src, target, hours):
         for b in rows
     ]
     end = bars[-1].close_at_utc
-    if src == "live" and (
-        not summary(a, src).get("fresh") or now() - end > timedelta(minutes=62)
-    ):
-        raise ValueError("数据已过期，暂停实时估算")
     report = bp.estimate_one_touch_probability(
         bars,
         end,
@@ -212,6 +284,63 @@ def price_target(a, src, target, hours):
         empirical=round(100 * e["independent_block_prob"], 2)
         if e["independent_block_prob"] is not None
         else None,
+    )
+
+
+def multi_horizon_targets(a, src, target, horizons=(24, 72, 168)):
+    results = []
+    for h in horizons:
+        try:
+            result = price_target(a, src, target, h)
+        except (ValueError, ArithmeticError):
+            continue
+        fields = ("prob", "empirical", "gbm", "blocks", "adequate")
+        results.append(dict(
+            hours=h, label="7D" if h == 168 else f"{h}H",
+            **{key: result[key] for key in fields},
+        ))
+    return results
+
+
+def dual_barrier_race(a, src, target_a, target_b, hours):
+    if hours not in range(1, 169) or not all(0 < t <= 1e8 for t in (target_a, target_b)):
+        raise ValueError("价格或期限超出范围")
+    rows = _target_rows(a, src, hours)
+    cur = rows[-1].c
+    a_price, b_price = D(str(target_a)), D(str(target_b))
+    lower, upper = sorted((a_price, b_price))
+    if not lower < cur < upper:
+        return {"error": "双边赛跑要求两个目标价分别位于现价上方和下方"}
+
+    stride = 1 if len(rows) <= 2000 else 2
+    starts = range(0, len(rows) - hours, stride)
+    high_first = low_first = same = neither = 0
+    for i in starts:
+        # Scale the barriers to each starting close before division to preserve ties.
+        hi = rows[i].c * upper / cur
+        lo = rows[i].c * lower / cur
+        for bar in rows[i + 1 : i + 1 + hours]:
+            up, down = bar.h >= hi, bar.l <= lo
+            if up and down:
+                same += 1
+            elif up:
+                high_first += 1
+            elif down:
+                low_first += 1
+            else:
+                continue
+            break
+        else:
+            neither += 1
+
+    def pct(count):
+        return round(count * 100 / len(starts), 2)
+
+    return dict(
+        target_a=target_a, target_b=target_b, hours=hours, windows=len(starts),
+        first_a_pct=pct(high_first if a_price == upper else low_first),
+        first_b_pct=pct(low_first if a_price == upper else high_first),
+        neither_pct=pct(neither), same_bar_pct=pct(same), cur_price=float(cur),
     )
 
 

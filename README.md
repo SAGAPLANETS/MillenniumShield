@@ -1,12 +1,12 @@
-# 🛡️ 千禧年之盾 · MillenniumShield `v1.1.0`
+# 🛡️ 千禧年之盾 · MillenniumShield `v1.1.1`
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.0)
-[![Tests](https://img.shields.io/badge/tests-229%2F229%20passing-brightgreen?style=flat-square)](#代码与验证)
+[![Release](https://img.shields.io/badge/release-v1.1.1-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.1)
+[![Tests](https://img.shields.io/badge/tests-260%2F260%20passing-brightgreen?style=flat-square)](#代码与验证)
 [![Stack](https://img.shields.io/badge/Python%203.13%20%7C%20Django%205.2-3776ab?style=flat-square)](#架构总览)
 [![History](https://img.shields.io/badge/history-1%2C059%2C797%20bars-6f42c1?style=flat-square)](#从旧版或独立数据包恢复)
 [![Safety](https://img.shields.io/badge/AUTO__TRADE-PROHIBITED-d73a49?style=flat-square)](#安全与认识论边界)
 
-> **快速直达**：[📦 下载 v1.1.0 部署包与数据包](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.0) · [📝 开发者日志（含作者的话）](CHANGELOG.md) · [📚 10 卷可证伪研究知识库](knowledge_base/README.md) · [🐧 Linux 生产部署手册](deploy/README.md) · [🔄 v1.0 → v1.1 迁移说明](docs/migration.md)
+> **快速直达**：[📦 下载 v1.1.0 部署包与数据包](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.1) · [📝 开发者日志（含作者的话）](CHANGELOG.md) · [📚 10 卷可证伪研究知识库](knowledge_base/README.md) · [🐳 Podman Compose 部署手册](deploy/podman/README.md) · [🐧 Linux 原生手册](deploy/README.md) · [🔄 v1.0 → v1.1 迁移说明](docs/migration.md)
 
 个人行情观察、微观结构风险监测与离线量化研究平台。默认仅在本机只读浏览历史数据，所有页面显式标明数据来源；**仅使用公开行情，不配置账户交易密钥，永不自动下单**。风险模拟与历史概率仅作研究参考，不代表真实账户结果。
 
@@ -14,14 +14,14 @@
 
 ## ✨ `v1.0.0 → v1.1.0` 升级一览（为什么是 1.1）
 
-| 升级维度 | `v1.0.0`（2026-12-24） | `v1.1.0`（2026-12-25 · 当前版本） |
+| 升级维度 | `v1.0.0`（2026-12-24） | `v1.1.1`（2026-12-27 · `v1.1.1` 当前版本） |
 | :--- | :--- | :--- |
-| **交互界面** | 命令行快捷脚本（`run.py`） | **8 大页面 Web 指挥中心**（总览 / 行情 / 概率 / 风控 / 告警 / 研究 / 知识 / 系统管理，桌面 + 手机端适配） |
+| **交互界面** | 命令行快捷脚本（`run.py`） | **8 大页面「风险驾驶舱」Web 指挥中心**（新增微观/宏观底牌条、K 线警戒线叠加、24H/72H/7D 多期限与双边先触赛跑、研究中心 ECharts 双路径权益曲线、小数张网格回测） |
 | **安全认证** | 本地命令行无鉴权 | **独立 `owner` 密码（≥12位）+ TOTP 双重认证 + 8 个一次性恢复码** + 敏感操作二次校验 |
 | **后台服务架构** | 单采集脚本 + 离线回放 | **4 个解耦守护进程**：`collector`（公开限额采集）/ `monitor`（告警状态机）/ `research`（任务队列）/ `telegram`（只读私聊机器人） |
 | **移动端交互** | 无内建机器人 | **双向私聊 Telegram 机器人**（`/status` `/price` `/risk` `/prob` `/alert` `/report`，默认关闭，仅本人私聊） |
 | **数据分层与迁移** | 独立 SQLite 文件 | **分层存储**（本地 SQLite / 生产 PostgreSQL），完整迁移 **`1,059,797` 条历史 K 线 + `40,087` 条其他观测**，支持 SHA-256 校验独立恢复 |
-| **部署交付能力** | 仅 Windows 本机运行 | **完整 Linux 单机部署包**（`MillenniumShield-linux.zip` + `systemd` 模板单元 + `Caddyfile` HTTPS + Ed25519 发布签名校验） |
+| **部署交付能力** | 仅 Windows 本机运行 | **Podman Compose + Linux 双部署包**（`MillenniumShield-podman.zip` / `MillenniumShield-linux.zip` + Nginx Stream TLS/`MS_CSRF_ORIGIN` + Windows DPAPI Ed25519 签名） |
 | **研究知识体系** | 6 篇定性提纲 | **10 卷可证伪研究知识库**（11 大宏观危机库 + 16 大极端事件与制度失效库 + 6 大基础支柱 + 汇率保卫战/黑天鹅专题 + 一键可复现脚本） |
 | **自动化验证** | 27 项核心单测 | **`229 / 229` 全量回归通过**（新版平台 26 项 + 旧版核心算法 203 项） |
 
@@ -70,7 +70,7 @@ flowchart LR
 全新空库支持两种恢复方式（均在项目根目录运行）：
 
 1. **从本机旧目录迁移**：在 PowerShell 7 运行 `./scripts/stage-v1.ps1 -Source 'H:\MillenniumShield_Unified'`，再执行 `.\Start.cmd`（自动核对文件摘要并跳过活跃 WAL，已导入数据集自动去重）。
-2. **从 GitHub Release `v1.1.0` 独立数据包恢复**：从 [Releases (`v1.1.0`)](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.0) 下载 `market-history.jsonl.gz` 与 `SHA256SUMS.txt` 放入 `dist/`，执行：
+2. **从 GitHub Release `v1.1.1` 独立数据包恢复**：从 [Releases (`v1.1.1`)](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.1) 下载 `market-history.jsonl.gz` 与 `SHA256SUMS.txt` 放入 `dist/`，执行：
 
 ```powershell
 python -m venv .venv
@@ -92,7 +92,7 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 - `src/development/`：完整保留并迁移的旧版核心量化模型、微观告警与审计算法（迁移边界见 [docs/migration.md](docs/migration.md)，旧版审计归档见 [docs/audits/](docs/audits/)）。
 - `knowledge_base/`：[10 卷研究级可证伪知识库](knowledge_base/README.md) 与一键复现统计脚本 [reproduce_kb_stats.py](knowledge_base/research_scripts/reproduce_kb_stats.py)。
 - `deploy/`：完整 Linux 单机生产部署配置（`systemd` 模板、`Caddyfile`、备份与回滚脚本及 [部署手册](deploy/README.md)）。
-- **全量回归测试（229 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台 `26/26 OK` + 旧版核心 `203/203 OK`）。
+- **全量回归测试（260 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与驾驶舱 `57/57 OK` + 旧版核心 `203/203 OK`）。
 - **重新构建发行包**：`.\.venv\Scripts\python.exe scripts/build_release.py`。
 
 ---

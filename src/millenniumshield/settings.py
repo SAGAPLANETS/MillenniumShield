@@ -2,32 +2,43 @@ import os
 import secrets
 from pathlib import Path
 
+from millenniumshield.web.origins import browser_origin
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(os.getenv("MS_DATA", ROOT / "data")).resolve()
 DATA.mkdir(exist_ok=True, parents=True)
 PROD = os.getenv("MS_PRODUCTION") == "1"
 SECRET_KEY = os.environ.get("MS_SECRET", "")
-if PROD and (
-    len(SECRET_KEY) < 50 or not os.getenv("MS_DOMAIN") or not os.getenv("PGDATABASE")
-):
-    raise RuntimeError("Production requires MS_SECRET, MS_DOMAIN and PGDATABASE")
+if PROD and (len(SECRET_KEY) < 50 or not os.getenv("PGDATABASE")):
+    raise RuntimeError("Production requires MS_SECRET and PGDATABASE")
 if not SECRET_KEY:
     key = DATA / ".django-key"
     if not key.exists():
         key.write_text(secrets.token_urlsafe(60))
     SECRET_KEY = key.read_text().strip()
 DEBUG = False
-ALLOWED_HOSTS = (
-    [os.environ["MS_DOMAIN"]]
-    if PROD
-    else ["localhost", "127.0.0.1", "[::1]", "testserver"]
-)
-if PROD:
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-    SECURE_SSL_REDIRECT = True
-    SECURE_HSTS_SECONDS = 86400
-    SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
+# Nginx stream passes the original HTTP request through unchanged.
+ALLOWED_HOSTS = ["*"]
+# A stream listener can terminate TLS without sending HTTP proxy headers.
+CSRF_TRUSTED_ORIGINS = []
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = False
+entry = os.getenv("MS_CSRF_ORIGIN", "").strip()
+if entry and (PROD or os.getenv("MS_PREVIEW") != "1"):
+    origin = browser_origin(entry)
+    if not origin:
+        raise RuntimeError(
+            "MS_CSRF_ORIGIN must be one HTTP or HTTPS origin, e.g. https://shield.example.com:18443"
+        )
+    CSRF_TRUSTED_ORIGINS = [origin]
+    SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = origin.startswith("https://")
+# Cookies for other apps on the same IP (including other forwarded ports)
+# must not replace the credentials issued for this application.
+SESSION_COOKIE_NAME = "millenniumshield_session"
+CSRF_COOKIE_NAME = "millenniumshield_csrf"
+CSRF_COOKIE_HTTPONLY = True
+CSRF_FAILURE_VIEW = "millenniumshield.web.views.csrf_failure"
 if not PROD and os.getenv("MS_PREVIEW") == "1":
+    ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]", "testserver"]
     SESSION_COOKIE_NAME = "ms_preview_session"
     CSRF_COOKIE_NAME = "ms_preview_csrf"
 SESSION_COOKIE_SAMESITE = "Strict"
@@ -106,5 +117,8 @@ LOGIN_URL = "/login/"
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
+    "loggers": {
+        "httpx": {"level": "WARNING"},
+        "httpcore": {"level": "WARNING"},
+    },
 }

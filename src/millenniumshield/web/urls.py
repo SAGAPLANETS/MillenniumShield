@@ -5,6 +5,7 @@ from . import views as v
 urlpatterns = [
     path("login/", v.signin),
     path("logout/", v.signout),
+    path("api/v1/csrf", v.csrf_token),
     path("api/v1/status", v.status),
     path("api/v1/alerts", v.alerts),
     path("api/v1/collection/intent", v.intent),

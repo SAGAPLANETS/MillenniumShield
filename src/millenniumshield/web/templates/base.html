@@ -1,11 +1,11 @@
-{% load static %}<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}} · 千禧年之盾</title><link rel="icon" href="/static/shield.svg"><link rel="stylesheet" href="/static/app.css"><script defer src="/static/vendor/echarts.min.js"></script><script defer src="/static/app.js"></script></head>
+{% load static %}<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}} · 千禧年之盾</title><link rel="icon" href="/static/shield.svg"><link rel="stylesheet" href="/static/app.css"><script defer src="/static/vendor/echarts.min.js"></script><script defer src="/static/app.js"></script><script defer src="/static/forms.js"></script></head>
 <body data-tab="{{tab}}" data-live="{% if src == 'live' %}1{% endif %}">
 <aside id="rail"><div class="brand"><img src="/static/shield.svg" alt=""><div>千禧年之盾<small>MILLENNIUM SHIELD</small></div></div>
 <nav>{% for k,v in nav.items %}{% if forloop.first %}<label>监控与分析</label>{% elif forloop.counter == 5 %}<label>研究与管理</label>{% endif %}<a href="{% if k == 'overview' %}/{% else %}/{{k}}/{% endif %}" class="{% if tab == k %}chosen{% endif %}"><i data-icon="{{k}}"></i>{{v}}{% if k == 'alerts' and active %}<b>{{active}}</b>{% endif %}</a>{% endfor %}</nav>
 <div class="foot"><div class="lock"><i data-icon="lock"></i> 自动交易已禁用</div>
 {% if preview %}<span>本机只读预览</span> · 管理请运行 Admin.cmd{% else %}<form method="post" action="/logout/">{% csrf_token %}管理员 <button class="plain">退出登录</button></form>{% endif %}</div></aside>
 <main><header><button class="mobile" id="menu" aria-label="导航"><i data-icon="menu"></i></button><strong>{{title}}</strong><div class="spacer"></div>
-<a class="state" href="/system/"><em class="{% if control.state == '运行中' %}green{% endif %}"></em>采集 · {{control.state}}</a><time>北京时间 &nbsp;{{clock|date:"m/d H:i:s"}}</time><a class="bell" href="/alerts/" aria-label="告警"><i data-icon="alerts"></i></a></header>
+<a class="state" href="/system/"><em class="{% if control.state == '运行中' %}green{% endif %}"></em>采集 · {{control.display_state}}</a><time>北京时间 &nbsp;{{clock|date:"m/d H:i:s"}}</time><a class="bell" href="/alerts/" aria-label="告警"><i data-icon="alerts"></i></a></header>
 <div class="content">
 {% for msg in messages %}<div class="info">{{msg}}</div>{% endfor %}
 {% if tab in 'overview,market,risk,probability,alerts' %}
@@ -20,10 +20,23 @@
 {% endif %}
 {% if m.empty %}<section class="card empty"><h2>暂无合格行情</h2><p>当前来源缺少闭合 K 线。切换至多年研究库或检查采集状态。</p><a href="?source=history">查看历史研究库 →</a></section>{% endif %}
 {% if tab == 'overview' or tab == 'market' %}{% if not m.empty %}
+<div class="cockpit-strip">
+  <div{% if cockpit.basis_warn %} class="basis-warn"{% endif %}><small>永续基差 · bps</small>
+    <strong>{% if cockpit.basis_bps != None %}{{cockpit.basis_bps|floatformat:2}}{% else %}—{% endif %}</strong></div>
+  <div><small>资金费率 · bps/8H</small>
+    <strong>{% if cockpit.funding_bps != None %}{{cockpit.funding_bps|floatformat:3}}{% else %}—{% endif %}</strong></div>
+  <div><small>持仓量 OI · 张</small><strong>{{cockpit.oi_value|default_if_none:"—"}}</strong></div>
+  <div><small>24H 振幅</small>
+    <strong>{% if cockpit.range_24h_pct != None %}{{cockpit.range_24h_pct|floatformat:2}}%{% else %}—{% endif %}</strong></div>
+  <div><small>区间分位 · {{cockpit.pos_label}}</small>{% if cockpit.pos_24h_pct != None %}<strong>{{cockpit.pos_24h_pct|floatformat:1}}%</strong>
+    <div class="bar-track"><div class="bar-fill" style="width:{{cockpit.pos_24h_pct|floatformat:'1u'}}%"></div></div>{% else %}<strong>—</strong>{% endif %}</div>
+  <div><small>美债 10Y 收益率</small>
+    <strong>{% if cockpit.us10y %}{{cockpit.us10y.value|floatformat:2}}% <small>{{cockpit.us10y.date}}</small>{% else %}—{% endif %}</strong></div>
+</div>
 <div class="split"><section class="card plot">
 <div class="row"><h2>{{asset}} / USDT</h2><span class="pill">永续</span><div class="spacer"></div>{% if tab == 'market' %}<div class="tabs">{% for x in intervals %}<a class="{% if x == interval %}selected{% endif %}" href="?asset={{asset}}&source={{src}}&interval={{x}}">{{x}}</a>{% endfor %}</div>{% else %}<a class="link" href="/market/?asset={{asset}}&source={{src}}">行情详情 ↗</a>{% endif %}</div>
 <div class="row legend">{{interval}} · 价格与成交量 <span class="amber">━ MA 7</span><span class="purple">━ MA 25</span></div>
-<div id="priceChart" aria-label="K 线和成交量图"></div>{{chart|json_script:"chart"}}</section>
+<div id="priceChart" aria-label="K 线和成交量图"></div>{{chart|json_script:"chart"}}{{overlays|json_script:"overlays"}}</section>
 <section class="card side"><div class="row"><i data-icon="risk"></i><h2>市场状态</h2></div><div class="regime"><span>{{m.code|default:"—"}}</span><h2>{{m.regime}}</h2><small>{{asset}} · {{interval}} 状态识别</small></div>
 <dl><dt>方向</dt><dd>{{m.trend}}</dd><dt>最近 24 根最高</dt><dd>{{m.high|floatformat:"2g"}}</dd><dt>最近 24 根最低</dt><dd>{{m.low|floatformat:"2g"}}</dd><dt>正式预测</dt><dd class="amber">弃权</dd></dl>
 <a class="primary full" href="/probability/?asset={{asset}}&source={{src}}">计算触达概率 &nbsp; →</a></section></div>

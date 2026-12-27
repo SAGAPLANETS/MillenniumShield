@@ -1,5 +1,6 @@
 dist/
 .build/
+.podman/
 .venv/
 .cache/
 .env*
@@ -12,5 +13,8 @@ __pycache__/
 .ruff_cache/
 *.log
 *.pem
+*.dpapi
+/release.sig
+/release.pub
 .idea/
 .vscode/

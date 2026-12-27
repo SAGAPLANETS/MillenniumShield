@@ -3,20 +3,20 @@
 import hashlib
 import os
 import shutil
-import subprocess
 import sys
 import time
 from datetime import timedelta
 from decimal import Decimal
 
 import httpx
+from cryptography.exceptions import InvalidSignature
 from django.conf import settings
 from django.db import transaction
 from django.utils.timezone import now
 
 from ..adapters.storage import raw, seal, verify_release
 from ..services.market import LIVE, MS, inst, stamp
-from ..web.models import Bar, Batch, Control, Point, Request
+from ..web.models import Audit, Bar, Batch, Control, Point, Request
 
 CAP = 12500
 # Seconds between requests per instrument. ~9,200 slots per 24h for two assets.
@@ -34,30 +34,59 @@ ROUTES = {
 }
 
 
+def missing_permissions():
+    missing = []
+    if not settings.PROD:
+        missing.append("MS_PRODUCTION=1")
+    if os.getenv("MS_PUBLIC_OKX") != "1":
+        missing.append("MS_PUBLIC_OKX=1")
+    return missing
+
+
+class CollectionConfigError(ValueError):
+    """Operator-facing configuration error. Never include credentials."""
+
+
+@transaction.atomic
+def apply_startup_intent():
+    """Apply the operator's environment once per long-running worker startup."""
+    control, _ = Control.objects.select_for_update().get_or_create(pk=1)
+    enabled = not missing_permissions()
+    if not enabled and not control.enabled:
+        return
+    control.enabled = enabled
+    control.epoch += 1
+    control.state = "等待预检" if enabled else "已停止"
+    control.heartbeat = now()
+    control.save(update_fields=["enabled", "epoch", "state", "heartbeat"])
+    Audit.objects.create(
+        action="环境配置请求启动采集" if enabled else "环境配置停止采集",
+        detail={"epoch": control.epoch},
+    )
+
+
 def preflight():
-    if (
-        not settings.PROD
-        or not sys.platform.startswith("linux")
-        or os.getenv("MS_PUBLIC_OKX") != "1"
-    ):
-        raise ValueError("未配置 Linux 生产采集许可")
+    missing = missing_permissions()
+    if missing:
+        raise CollectionConfigError("采集进程缺少配置 " + "、".join(missing))
+    if not sys.platform.startswith("linux"):
+        raise CollectionConfigError("采集进程需要 Linux 环境")
     if shutil.disk_usage(settings.DATA).free < 1024**3:
         raise ValueError("磁盘空间不足")
-    sync = subprocess.check_output(
-        ["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
-        timeout=5,
-        text=True,
-    )
-    if sync.strip() != "yes":
-        raise ValueError("主机时钟未同步")
-    tracking = (
-        subprocess.check_output(["chronyc", "-c", "tracking"], timeout=5, text=True)
-        .strip()
-        .split(",")
-    )
-    if tracking[-1] != "Normal" or not abs(float(tracking[4])) <= 0.25:
-        raise ValueError("时钟偏差超限")
-    return verify_release()
+    try:
+        return verify_release()
+    except InvalidSignature as exc:
+        raise CollectionConfigError("发布签名与当前版本或公钥不匹配") from exc
+    except FileNotFoundError as exc:
+        raise CollectionConfigError("缺少 release.sig 或签名所需的版本文件") from exc
+    except PermissionError as exc:
+        raise CollectionConfigError(
+            "无法读取发布签名或版本文件，请检查挂载权限"
+        ) from exc
+    except (KeyError, ValueError) as exc:
+        raise CollectionConfigError(
+            "请检查 MS_RELEASE_PUBLIC 和 release.sig 的格式"
+        ) from exc
 
 
 @transaction.atomic
@@ -169,7 +198,7 @@ def request_one(a, k, epoch, day):
     if a not in LIVE:
         raise ValueError("未知实时品种")
     route, _ = ROUTES[k]
-    params = dict(instId=inst(a))
+    params = {"instId": inst(a)}
     if k in MS:
         params.update(bar=k, limit=300 if k != "1m" else 20)
     if k in ("MARK", "OI"):

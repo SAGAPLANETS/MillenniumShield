@@ -8,6 +8,7 @@ import httpx
 from django.db import transaction
 from django.utils.timezone import localtime, now
 
+from ..services.events import collection_problem, event_text
 from ..services.market import (
     ASSETS,
     LIVE,
@@ -27,7 +28,7 @@ def query(text):
     src = mode()
     if cmd == "/status":
         t = localtime(c.heartbeat).strftime("%m-%d %H:%M") if c.heartbeat else "暂无"
-        return f"采集 · {c.state}  最近心跳 {t} 北京时间\n活动告警 {Event.objects.filter(ended=None).count()} · 交易禁用"
+        return f"采集 · {c.display_state}  最近心跳 {t} 北京时间\n活动告警 {Event.objects.filter(ended=None).count()} · 交易禁用"
     if cmd == "/alert":
         return (
             "\n".join(
@@ -125,6 +126,16 @@ def receive(u, chat):
 
 
 def dispatch(n, chat):
+    if n.event_id and n.event.code == "SYSTEM" and n.event.asset == "VPS":
+        ctl = Control.read()
+        problem = collection_problem(ctl, now())
+        if n.key.endswith(":1"):
+            current = problem and n.event.message == event_text("VPS", "SYSTEM", problem)
+        else:
+            current = ctl.enabled and not problem and ctl.state == "运行中"
+        if not current:
+            Notice.objects.filter(pk=n.pk, status="待发送").update(status="已过期")
+            return
     if (
         n.event_id
         and n.event.code not in ("GAP", "SYSTEM", "DISK")

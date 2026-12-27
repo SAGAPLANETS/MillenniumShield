@@ -5,14 +5,22 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from math import isfinite
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.db import transaction
 from django.http import Http404, HttpResponseForbidden, JsonResponse
+from django.middleware.csrf import (
+    REASON_BAD_ORIGIN,
+    REASON_CSRF_TOKEN_MISSING,
+    REASON_NO_CSRF_COOKIE,
+    get_token,
+)
 from django.shortcuts import redirect, render
 from django.utils.timezone import now
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_otp import login as otp_login
 from django_otp.plugins.otp_static.models import StaticDevice
@@ -23,14 +31,17 @@ from ..services.market import (
     ASSETS,
     LIVE,
     MS,
+    cockpit_metrics,
+    dual_barrier_race,
     extras,
     mode,
+    multi_horizon_targets,
     price_target,
     stamp,
     stress,
     summary,
 )
-from ..workers.collector import CAP
+from ..workers.collector import CAP, missing_permissions
 from ..workers.monitor import detect
 from ..workers.research import KINDS
 from .library import render_chapter
@@ -45,6 +56,7 @@ from .models import (
     Notice,
     Request,
 )
+from .origins import browser_origin
 
 NAV = {
     "overview": "总览仪表盘",
@@ -89,9 +101,7 @@ def private(fn):
 
 @transaction.atomic
 def check(req, password, token):
-    address = (
-        req.META.get("HTTP_X_REAL_IP") if settings.PROD else req.META.get("REMOTE_ADDR")
-    )
+    address = req.META.get("REMOTE_ADDR")
     guard, _ = LoginGuard.objects.select_for_update().get_or_create(
         tag=hashlib.sha256(str(address).encode()).hexdigest()
     )
@@ -119,6 +129,58 @@ def check(req, password, token):
     return False
 
 
+@never_cache
+@require_GET
+def csrf_token(req):
+    # Also needed before authentication. get_token masks the current secret
+    # and asks Django to set a cookie when the browser no longer has one.
+    return JsonResponse({"token": get_token(req)})
+
+
+@never_cache
+def csrf_failure(request, reason=""):
+    details = {}
+    if reason.startswith(REASON_BAD_ORIGIN.partition("%s")[0]):
+        code = "origin"
+        raw = request.META.get("HTTP_ORIGIN", "")
+        if raw == "null":
+            hint = "浏览器发送了空来源（null）。请在独立窗口直接打开登录页，检查隐私扩展或嵌入页面是否隐藏了来源。"
+        elif raw.startswith("https://") and not request.is_secure():
+            hint = (
+                "浏览器使用 HTTPS，后端收到 HTTP。若由代理终止 TLS，请确认地址栏中的入口属于本服务，"
+                "将其完整 HTTPS 来源（含非默认端口）填入 MS_CSRF_ORIGIN，再重建 Web 容器。"
+            )
+        else:
+            hint = "提交来源与后端地址不一致。请核对浏览器地址栏和转发链路是否保留了域名与外部端口。"
+        details = {
+            "origin": "null" if raw == "null" else browser_origin(raw) or "格式异常",
+            "backend": browser_origin(f"{request.scheme}://{request.get_host()}"),
+        }
+    elif reason == REASON_NO_CSRF_COOKIE or reason.startswith("CSRF cookie "):
+        code = "cookie"
+        hint = (
+            "浏览器没有返回有效的验证 Cookie。请允许本站使用 Cookie，再重新打开页面。"
+        )
+    elif reason == REASON_CSRF_TOKEN_MISSING:
+        code = "missing"
+        hint = "提交内容缺少表单令牌。请重新打开页面后再提交。"
+    else:
+        code = "stale"
+        hint = "表单验证信息已过期或不匹配。请重新打开页面，使用新的动态码提交。"
+    target = {
+        "/api/v1/collection/intent": "/system/",
+        "/api/v1/research/jobs": "/research/",
+        "/logout/": "/",
+    }.get(request.path, "/login/")
+    return render(
+        request,
+        "csrf_failure.html",
+        {"code": code, "hint": hint, "target": target, **details},
+        status=403,
+    )
+
+
+@never_cache
 @require_http_methods(["GET", "POST"])
 def signin(req):
     if not settings.PROD and os.getenv("MS_PREVIEW") == "1":
@@ -172,7 +234,7 @@ def status(req):
     c = Control.read()
     return JsonResponse(
         dict(
-            state=c.state,
+            state=c.display_state,
             enabled=c.enabled,
             heartbeat=c.heartbeat,
             active=Event.objects.filter(ended=None).count(),
@@ -189,40 +251,62 @@ def intent(req):
     d = req.POST
     try:
         k = key(d)
-        if Audit.objects.filter(key=k).exists():
+    except ValueError:
+        messages.error(req, "表单编号无效，请重新打开系统管理页面。")
+        return redirect("/system/")
+    if Audit.objects.filter(key=k).exists():
+        return redirect("/system/")
+    action = d.get("action")
+    if action == "start":
+        missing = missing_permissions()
+        if missing:
+            messages.error(req, "未启动采集。Web 缺少配置 " + "、".join(missing))
             return redirect("/system/")
-        if not check(req, d.get("password", ""), d.get("otp", "")):
-            messages.error(req, "身份复核失败，请使用新的动态码。")
+    elif action == "save":
+        options = {"levels": [x for x in LEVELS if x in d.getlist("levels")]}
+        try:
+            options["report_hour"] = num(d, "hour", 0, 23, 8, True)
+        except (InvalidOperation, ValueError):
+            messages.error(req, "通知设置未保存。日报时间须为 0 到 23 的整数。")
             return redirect("/system/")
-        c = Control.objects.select_for_update().get(pk=1)
-        before = [c.enabled, c.options]
-        action = d.get("action")
-        if action in ("start", "stop"):
-            if action == "start" and (
-                not settings.PROD or os.getenv("MS_PUBLIC_OKX") != "1"
-            ):
-                raise ValueError("未配置生产采集许可")
-            c.enabled = action == "start"
-            c.epoch += 1
-            c.state = "等待预检" if c.enabled else "已停止"
-            c.heartbeat = now()
-        elif action == "save":
-            c.options = dict(
-                levels=[x for x in LEVELS if x in d.getlist("levels")],
-                report_hour=num(d, "hour", 0, 23, 8, True),
-                **{"target_" + a: num(d, a, 0, 100000000, 0) for a in LIVE},
-            )
-        else:
-            raise ValueError("未知操作")
-        c.save(update_fields=["enabled", "epoch", "state", "options", "heartbeat"])
-        Audit.objects.create(
-            action=action,
-            detail=dict(before=before, after=[c.enabled, c.options]),
-            key=k,
-        )
-        messages.success(req, "设置已保存，实际采集状态以预检与心跳为准。")
-    except (InvalidOperation, ValueError):
-        messages.error(req, "设置未生效，请检查数值及采集许可。")
+        for asset in LIVE:
+            try:
+                options["target_" + asset] = num(d, asset, 0, 100000000, 0)
+            except (InvalidOperation, ValueError):
+                messages.error(
+                    req,
+                    f"通知设置未保存。{asset} 目标价须在 0 到 100000000 之间，最多 10 位小数。",
+                )
+                return redirect("/system/")
+    elif action != "stop":
+        messages.error(req, "未识别操作，请重新打开页面并点击对应按钮。")
+        return redirect("/system/")
+    password, otp = d.get("password", ""), d.get("otp", "").strip()
+    if not password or not otp:
+        messages.error(req, "请填写管理员密码和新的动态码。")
+        return redirect("/system/")
+    if not check(req, password, otp):
+        messages.error(req, "身份复核失败，请检查管理员密码并使用新的动态码。")
+        return redirect("/system/")
+    c = Control.objects.select_for_update().get(pk=1)
+    before = [c.enabled, c.options]
+    if action == "save":
+        c.options = options
+        c.save(update_fields=["options"])
+        message = "通知设置已保存。"
+    else:
+        c.enabled = action == "start"
+        c.epoch += 1
+        c.state = "等待预检" if c.enabled else "已停止"
+        c.heartbeat = now()
+        c.save(update_fields=["enabled", "epoch", "state", "heartbeat"])
+        message = "已提交启动请求，等待采集进程预检。" if c.enabled else "已停止采集。"
+    Audit.objects.create(
+        action=action,
+        detail={"before": before, "after": [c.enabled, c.options]},
+        key=k,
+    )
+    messages.success(req, message)
     return redirect("/system/")
 
 
@@ -241,12 +325,17 @@ def jobs(req):
         else:
             if d.get("kind") not in KINDS or d.get("asset") not in LIVE:
                 raise ValueError
+            try:
+                qty = num(d, "qty", Decimal("0.0000000001"), 100000)
+            except (ValueError, InvalidOperation):
+                messages.error(req, "每格张数须大于 0 且不超过 100000，最多 10 位小数。")
+                return redirect("/research/")
             fields = {
                 "asset": d["asset"],
                 "days": num(d, "days", 14, 365, 30, True),
                 "capital": num(d, "capital", 10, 10000000),
                 "leverage": num(d, "leverage", 1, 100),
-                "qty": num(d, "qty", 2, 100000, integer=True),
+                "qty": qty,
                 "spacing": num(d, "spacing", Decimal("0.05"), 10),
             }
             obj, created = Job.objects.get_or_create(
@@ -301,6 +390,39 @@ def context(req, tab):
     )
 
 
+def job_view(job):
+    result = job.result
+    if job.status != "完成" or not isinstance(result, dict):
+        return None
+    paths = ("先高后低", "先低后高")
+    if job.kind == "grid" and all(isinstance(result.get(p), dict) for p in paths):
+        keys = (
+            "状态", "期末权益", "已实现", "最大回撤百分比",
+            "手续费", "资金费", "成交次数", "期末张数",
+        )
+        return dict(
+            paths=[(p, [(k, result[p].get(k)) for k in keys]) for p in paths],
+            chart_id=f"job-chart-{job.pk}",
+            chart_data={
+                "high_first": result["先高后低"].get("权益抽样", []),
+                "low_first": result["先低后高"].get("权益抽样", []),
+            },
+        )
+    if job.kind in ("score", "macro", "counter"):
+        kpis = []
+        for key, value in result.items():
+            if key in ("类型", "数据", "品种", "假设", "备注"):
+                continue
+            if isinstance(value, dict):
+                for name, metric in value.items():
+                    if isinstance(metric, (str, int, float)):
+                        kpis.append((f"{key} · {name}", str(metric)))
+            elif isinstance(value, (str, int, float)):
+                kpis.append((key, str(value)))
+        return dict(kpis=kpis)
+
+
+@never_cache
 @private
 @require_GET
 def page(req, tab="overview"):
@@ -322,10 +444,22 @@ def page(req, tab="overview"):
         ctx.update(m=m, quotes=values, interval=frame, intervals=options)
         if not m.get("empty"):
             price = m["price"]
-            ctx.update(
-                chart=m["chart"],
-                extra=extras(a, src, stamp(now()) if src == "live" else m["ts"]),
-            )
+            cutoff = stamp(now()) if src == "live" else m["ts"]
+            ctx.update(chart=m["chart"], extra=extras(a, src, cutoff))
+            if tab in ("overview", "market"):
+                try:
+                    target_price = float(c.options.get("target_" + a))
+                except (ValueError, TypeError, OverflowError):
+                    target_price = 0
+                ctx.update(
+                    cockpit=cockpit_metrics(a, src, m, cutoff),
+                    overlays=dict(
+                        target_price=target_price
+                        if isfinite(target_price) and target_price > 0 else None,
+                        high_24h=m["high_24h"],
+                        low_24h=m["low_24h"],
+                    ),
+                )
             try:
                 if tab == "probability":
                     target = float(
@@ -340,6 +474,16 @@ def page(req, tab="overview"):
                     hours = num(d, "hours", 1, 168, 24, True)
                     ctx.update(target=target, hours=hours)
                     ctx["analysis"] = price_target(a, src, target, hours)
+                    ctx["horizons"] = multi_horizon_targets(a, src, target)
+                    if d.get("alt_target", "").strip():
+                        try:
+                            alt_target = num(d, "alt_target", Decimal("0.0001"), 10**8)
+                            ctx["alt_target"] = alt_target
+                            ctx["race"] = dual_barrier_race(
+                                a, src, target, float(alt_target), hours
+                            )
+                        except (ValueError, ArithmeticError):
+                            ctx["race"] = {"error": "无法计算双边赛跑，请检查对照警戒价及数据。"}
                 if tab == "risk":
                     vals = {
                         k: num(d, k, Decimal("0.01"), 1e8, default, k == "grids")
@@ -392,6 +536,7 @@ def page(req, tab="overview"):
         for j in tasks:
             j.display = json.dumps(j.result, indent=2, ensure_ascii=False)
             j.title = KINDS.get(j.kind)
+            j.view = job_view(j)
         ctx.update(kinds=KINDS, tasks=tasks)
     if tab == "system":
         from ..services.quality import report
@@ -399,6 +544,8 @@ def page(req, tab="overview"):
         ctx["quality"] = report()
         ctx.update(
             levels=LEVELS,
+            missing_permissions=missing_permissions(),
+            has_release_key=bool(os.getenv("MS_RELEASE_PUBLIC", "").strip()),
             selected=c.options.get("levels", LEVELS),
             batches=Batch.objects.order_by("-day")[:14],
             audit=Audit.objects.order_by("-pk")[:30],

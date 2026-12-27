@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils.timezone import now
 
@@ -42,22 +43,66 @@ class Runtime(TestCase):
                 with self.assertRaises(InvalidSignature):
                     verify_release()
 
-    def test_real_preflight_offline(self):
+    @override_settings(PROD=True)
+    def test_signed_release_without_host_services(self):
+        with override_settings(ROOT=self.root):
+            for name in ("manage.py", "requirements.lock"):
+                (self.root / name).write_bytes(b"test")
+            testkey = Ed25519PrivateKey.generate()
+            with (
+                patch.dict(
+                    os.environ,
+                    MS_PUBLIC_OKX="1",
+                    MS_RELEASE_PUBLIC=testkey.public_key().public_bytes_raw().hex(),
+                ),
+                patch.object(collector.sys, "platform", "linux"),
+                patch.object(
+                    collector.shutil, "disk_usage", return_value=Mock(free=10**11)
+                ),
+                patch.object(collector, "request_one") as dispatch,
+            ):
+                collector.apply_startup_intent()
+                with self.assertRaisesRegex(
+                    collector.CollectionConfigError, "release.sig"
+                ):
+                    collector.once()
+                dispatch.assert_not_called()
+                (self.root / "release.sig").write_text(testkey.sign(bundle()).hex())
+                self.assertEqual(
+                    collector.preflight(), hashlib.sha256(bundle()).hexdigest()
+                )
+                collector.once()
+                self.assertEqual(Control.read().state, "运行中")
+                self.assertEqual(dispatch.call_count, 2 * len(collector.ROUTES))
+
+    @override_settings(PROD=True)
+    def test_worker_applies_environment_only_on_continuous_startup(self):
+        from millenniumshield.web.management.commands import worker
+
         with (
-            override_settings(PROD=True),
             patch.dict(os.environ, MS_PUBLIC_OKX="1"),
-            patch.object(collector.sys, "platform", "linux"),
-            patch.object(
-                collector.subprocess,
-                "check_output",
-                side_effect=["yes", "ref,host,1,ts,1.0,Normal"],
-            ),
-            patch.object(
-                collector.shutil, "disk_usage", return_value=Mock(free=10**11)
-            ),
+            patch.object(collector, "once") as cycle,
+            patch.object(worker.time, "sleep", side_effect=KeyboardInterrupt),
         ):
-            with self.assertRaisesRegex(ValueError, "时钟偏差"):
-                collector.preflight()
+            call_command("worker", "collector", once=True)
+            self.assertFalse(Control.read().enabled)
+            with self.assertRaises(KeyboardInterrupt):
+                call_command("worker", "collector")
+            self.assertTrue(Control.read().enabled)
+            self.assertEqual(Control.read().state, "等待预检")
+            self.assertEqual(cycle.call_count, 2)
+        with patch.dict(os.environ, MS_PUBLIC_OKX="0"):
+            collector.apply_startup_intent()
+            self.assertFalse(Control.read().enabled)
+            self.assertEqual(Control.read().state, "已停止")
+            self.assertEqual(Control.read().epoch, 2)
+
+    @override_settings(PROD=False)
+    def test_no_autostart_in_development(self):
+        with patch.dict(os.environ, MS_PUBLIC_OKX="1"):
+            collector.apply_startup_intent()
+        self.assertFalse(Control.read().enabled)
+        self.assertFalse(Request.objects.exists())
 
     def test_24h_budget(self):
         self.assertLessEqual(
@@ -84,7 +129,7 @@ class Runtime(TestCase):
             ]
             for i in range(1, 154)
         ]
-        content = json.dumps(dict(code="0", data=rows)).encode()
+        content = json.dumps({"code": "0", "data": rows}).encode()
         folder = raw(day)
         folder.mkdir(parents=True)
         path = folder / f"{q.pk}.json"

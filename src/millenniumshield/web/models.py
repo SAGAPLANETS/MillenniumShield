@@ -14,6 +14,18 @@ class Control(m.Model):
     options = m.JSONField(default=dict)
     cursor = m.BigIntegerField(default=0)
 
+    @property
+    def display_state(self):
+        # A still-running collector from an earlier deployment can write this again.
+        if self.state in {
+            "暂停 · 主机校时记录不可用",
+            "暂停 · 主机校时记录过期或时钟阶跃",
+            "暂停 · 主机时钟未同步",
+            "暂停 · 时钟偏差超限",
+        }:
+            return "暂停 · 检测到旧版校时检查，请重建 collector 容器"
+        return self.state
+
     @classmethod
     def read(cls):
         return cls.objects.get_or_create(pk=1)[0]

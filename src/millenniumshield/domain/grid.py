@@ -1,6 +1,5 @@
 """Single-account long-grid replay. Two explicit intrabar path hypotheses."""
 
-from decimal import ROUND_DOWN
 from decimal import Decimal as D
 
 from development.step08.track_c_stress import get_contract_spec, lookup_tier
@@ -27,11 +26,13 @@ def replay(
         or any(r.ts != m.ts for r, m in zip(rows, marks))
     ):
         raise ValueError("标记价未完整对齐")
-    if not (0 < fill <= 1 and 0 < step < D(".15") and qty >= 1 and 0 < leverage <= 100):
+    qty = D(str(qty))
+    if not qty.is_finite() or not 0 < qty <= 100000:
+        raise ValueError("每格张数须大于 0 且不超过 100000")
+    if not (0 < fill <= 1 and 0 < step < D(".15") and 0 < leverage <= 100):
         raise ValueError("网格参数无效")
-    q = (qty * fill / spec.min_sz).to_integral_value(rounding=ROUND_DOWN) * spec.min_sz
-    if not q:
-        raise ValueError("部分成交小于最小张数")
+    # Research models proportional fills without rounding to exchange order lots.
+    q = qty * fill
     tick = spec.tick_sz
     base = rows[0].o
     levels = [

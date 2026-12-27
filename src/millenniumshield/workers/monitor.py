@@ -7,7 +7,7 @@ from django.utils.timezone import localtime, now
 from development.collectors.step03_public_calendar import load_calendar_events
 from development.step10.rest_alert_monitor import evaluate_microstructure
 
-from ..services.events import allowed, transition
+from ..services.events import allowed, collection_problem, transition
 from ..services.market import LIVE, candles, dt, inst, stamp, summary
 from ..web.models import Control, Notice, Point
 
@@ -74,9 +74,20 @@ def detect(asset, src, at):
 
 def once():
     s = Control.read()
+    t = now()
+    problem = collection_problem(s, t)
+    failed = problem is not None
+    transition(
+        "VPS",
+        "SYSTEM",
+        failed,
+        "系统",
+        problem or s.state,
+        live=True,
+        notify_recovery=s.enabled and s.state == "运行中",
+    )
     if not s.enabled:
         return
-    t = now()
     transition(
         "VPS",
         "DISK",
@@ -85,12 +96,6 @@ def once():
         "磁盘检查",
         live=True,
     )
-    failed = (
-        not s.heartbeat
-        or t - s.heartbeat > timedelta(minutes=4)
-        or s.state.startswith("暂停")
-    )
-    transition("VPS", "SYSTEM", failed, "系统", s.state, live=True)
     for a in LIVE:
         latest = (
             Point.objects.filter(

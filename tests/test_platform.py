@@ -191,6 +191,41 @@ class ShieldTests(TestCase):
         )
         self.assertTrue(r["summary"]["risk_blocked"])
 
+    @patch("millenniumshield.web.views.verified", return_value=True)
+    def test_fractional_grid_job(self, _verified):
+        rows = self.seed()
+        for row in rows:
+            row.pk = None
+            row.basis = "MARK"
+        Bar.objects.bulk_create(rows)
+        url = "/api/v1/research/jobs"
+        fields = {
+            "kind": "grid", "asset": "BTC", "days": 14,
+            "capital": 5000, "leverage": 2, "spacing": 1,
+        }
+        page = self.client.get("/research/")
+        self.assertContains(page, 'step="any"')
+        for invalid in ("0", "-0.5", "NaN", "Infinity", "0.00000000001", "100001"):
+            self.client.post(url, {**fields, "token": uuid.uuid4(), "qty": invalid})
+        self.assertFalse(Job.objects.exists())
+        self.client.post(url, {**fields, "token": uuid.uuid4(), "qty": "0.125"})
+        self.assertEqual(Job.objects.get().args["qty"], "0.125")
+        research.once()
+        job = Job.objects.get()
+        self.assertEqual(job.status, "完成", job.result)
+        self.assertEqual(job.result["每格张数"], "0.125")
+        for path in ("先高后低", "先低后高"):
+            self.assertGreater(job.result[path]["成交次数"], 0)
+            self.assertGreater(job.result[path]["手续费"], 0)
+
+    def test_grid_half_fill_is_fractional(self):
+        rows = [Bar(ts=0, o=D(100), h=D(100), l=D(99), c=D(99))]
+        for asset in ("BTC", "ETH"):
+            for qty in (D("0.0000000001"), D("0.01"), D("0.1"), D("0.5"), 1, 2):
+                result = replay(inst(asset), rows, rows, {}, 5000, 2, qty, D(".01"), True)
+                self.assertEqual(result["成交次数"], 1)
+                self.assertEqual(result["期末张数"], float(D(qty) / 2))
+
     def test_grid_boundaries(self):
         rows = self.seed()
         with self.assertRaises(ValueError):

@@ -16,6 +16,19 @@ if($('#quotes')){
 }
 if($('#chart')){
  const bars=JSON.parse($('#chart').textContent),chart=echarts.init($('#priceChart'));
+ const lines=[];
+ if($('#overlays')){
+  const {target_price,high_24h,low_24h}=JSON.parse($('#overlays').textContent);
+  const addLine=(yAxis,formatter,color='#7d8ba2',position='insideStartTop')=>{
+   if(Number.isFinite(yAxis)&&yAxis>0)lines.push({
+    yAxis,lineStyle:{color,type:'dashed',opacity:color==='#7d8ba2' ? .55 : 1},
+    label:{formatter,color,position,fontSize:11,backgroundColor:'#131923db',padding:2}
+   });
+  };
+  addLine(target_price,'目标警戒 '+target_price,'#f1ba58','insideEndTop');
+  addLine(high_24h,'24H高');
+  addLine(low_24h,'24H低');
+ }
  const dt=t=>new Date(t+28800000).toISOString().slice(5,16).replace('T',' ');
  const axis={type:'category',data:bars.map(b=>dt(b[0])),axisLine:{show:false},axisTick:{show:false},axisLabel:{show:false}};
  const ma=n=>bars.map((x,i)=>i<n-1?null:bars.slice(i-n+1,i+1).reduce((a,b)=>a+b[2],0)/n);
@@ -25,9 +38,39 @@ if($('#chart')){
   dataZoom:[{type:'inside',xAxisIndex:[0,1],start:Math.max(0,100-9000/bars.length),end:100,minValueSpan:8}],
   axisPointer:{link:[{xAxisIndex:'all'}]},tooltip:{trigger:'axis',confine:true,backgroundColor:'#10151ef6',borderColor:'#384454',textStyle:{color:'#f2f4fa'},formatter:p=>{
     const b=bars[p[0].dataIndex];return dt(b[0])+' 北京时间<br>开 '+b[1]+'　收 '+b[2]+'<br>高 '+b[4]+'　低 '+b[3]+'<br>量 '+b[5]}},
-  series:[{type:'candlestick',data:bars.map(b=>b.slice(1,5)),itemStyle:{color:green,color0:red,borderColor:green,borderColor0:red}},
+  series:[{type:'candlestick',data:bars.map(b=>b.slice(1,5)),itemStyle:{color:green,color0:red,borderColor:green,borderColor0:red},
+   markLine:{symbol:['none','none'],silent:true,data:lines}},
   ...[7,25].map((n,i)=>({type:'line',data:ma(n),symbol:'none',lineStyle:{width:1.25,color:i?'#ac94f9':'#e7b458'}})),
   {type:'bar',xAxisIndex:1,yAxisIndex:1,data:bars.map(b=>({value:b[5],itemStyle:{color:(b[2]>=b[1]?green:red)+'88'}}))}]});
  new ResizeObserver(()=>chart.resize()).observe($('#priceChart'));
 }
+document.querySelectorAll('.job-chart[data-job-chart]').forEach(el=>{
+ const details=el.closest('details');
+ let chart;
+ function render(){
+  if((details&&!details.open)||!el.clientWidth)return;
+  if(chart){chart.resize();return}
+  const node=document.getElementById(el.dataset.jobChart);
+  if(!node)return;
+  const data=JSON.parse(node.textContent);
+  const high_first=Array.isArray(data.high_first)?data.high_first:[];
+  const low_first=Array.isArray(data.low_first)?data.low_first:[];
+  const count=Math.max(high_first.length,low_first.length);
+  if(!count){el.style.display='none';return}
+  chart=echarts.init(el);
+  chart.setOption({
+   animation:false,color:['#f1ba58',green],
+   legend:{textStyle:{color:'#c7d1df'}},
+   tooltip:{trigger:'axis',confine:true,renderMode:'richText'},
+   grid:{top:38,left:8,right:14,bottom:6,containLabel:true},
+   xAxis:{type:'category',boundaryGap:false,data:Array.from({length:count},(_,i)=>i+1),
+    axisLabel:{color:'#98a5b9'},axisTick:{show:false}},
+   yAxis:{type:'value',scale:true,splitNumber:4,axisLabel:{color:'#98a5b9'},splitLine:{lineStyle:{color:'#252c38'}}},
+   series:[{name:'先高后低',type:'line',data:high_first},{name:'先低后高',type:'line',data:low_first}]
+  });
+ }
+ if(details)details.addEventListener('toggle',render);
+ new ResizeObserver(render).observe(el);
+ render();
+});
 if(document.body.dataset.live&&['overview','market','alerts'].includes(document.body.dataset.tab))setInterval(()=>{if(!document.hidden&&!document.activeElement.closest('form'))location.reload()},60000);

@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils.timezone import now
 
@@ -23,8 +25,28 @@ def allowed(level):
     return level in Control.read().options.get("levels", LEVELS)
 
 
+def collection_problem(control, at):
+    if not control.enabled:
+        return None
+    if control.state.startswith("暂停"):
+        return control.display_state
+    if not control.heartbeat or at - control.heartbeat > timedelta(minutes=4):
+        return "未收到近期心跳，请检查 collector 容器"
+    return None
+
+
+def event_text(asset, code, detail):
+    return f"{asset} · {LABELS.get(code, code)} · {detail}"
+
+
+def finish(event):
+    event.ended = now()
+    event.save(update_fields=["ended"])
+    Notice.objects.filter(event=event, status="待发送").update(status="已过期")
+
+
 @transaction.atomic
-def transition(asset, code, active, level, detail, *, live):
+def transition(asset, code, active, level, detail, *, live, notify_recovery=True):
     if not live or active is None:
         return
     e = (
@@ -32,19 +54,24 @@ def transition(asset, code, active, level, detail, *, live):
         .filter(asset=asset, code=code, ended=None)
         .first()
     )
+    text = event_text(asset, code, detail)
+    # A new preflight failure supersedes the old cause, without implying recovery.
+    if active and e and code == "SYSTEM" and e.message != text:
+        finish(e)
+        e = None
     if bool(e) == active:
         return
-    text = f"{asset} · {LABELS.get(code, code)} · {detail}"
     if active:
         e = Event.objects.create(asset=asset, code=code, message=text, level=level)
     else:
-        e.ended = now()
-        e.save(update_fields=["ended"])
-        Notice.objects.filter(event=e, status="待发送").update(status="已过期")
+        finish(e)
+        if not notify_recovery:
+            return
     if allowed(level):
         Notice.objects.get_or_create(
             key=f"event:{e.pk}:{int(active)}",
-            defaults=dict(
-                event=e, text=f"【{level if active else '恢复'}】{text}  #{e.pk}"
-            ),
+            defaults={
+                "event": e,
+                "text": f"【{level if active else '恢复'}】{text}  #{e.pk}",
+            },
         )
