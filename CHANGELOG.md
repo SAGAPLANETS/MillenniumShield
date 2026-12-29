@@ -12,11 +12,20 @@
 
 ## 工程版本记录（基于真实提交与封箱证据）
 
-> 从 `v1.0` 到 `v1.4` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+> 从 `v1.0` 到 `v1.5` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
 
 ---
 
-## v1.4.0 · 盾牌综合研判与繁體中文（本地构建）
+## [v1.5.0](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.0) · 双尺度市场天气与网格草稿
+
+- 总览页增加 24H–72H 短时天气和 7D–30D 中长展望，展示两个尺度的共振、背离和风险差异。行情不足时单独降级。
+- 风控中心增加短时与长周期网格草稿，可一键更新沙盘与压力测算。保留研究中心小数张支持。
+- 修复概率分析的宏观窗口枚举显示，支持简体中文、繁體中文、英语和日语。没有新增数据库迁移或外部依赖。
+- 全量回归通过 307 项，包括平台与界面 104 项和旧版核心 203 项。
+
+---
+
+## [v1.4.0](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.4.0) · 盾牌综合研判与繁體中文
 
 - 总览页新增只读「盾牌综合研判」，按趋势、24 小时位置、资金费率、永续基差和未来 72 小时宏观事件展示五种情景及依据。保留正式预测弃权和禁止自动交易的限制。
 - 区间分位条和研判卡共用 25% 与 75% 分界。非实时行情单独标注，缺少分位时不判定方向共振。

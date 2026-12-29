@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal as D
+from math import isfinite, log, sqrt
+from statistics import fmean, stdev
 
 from django.conf import settings
 from django.utils.timezone import now
@@ -287,6 +289,154 @@ def shield_posture(summary_data, cockpit_data, upcoming_events):
         risk_flag="elevated" if hazards or upcoming_events else "normal",
         reasons=reasons[:3],
     )
+
+
+_WEATHER = {
+    "BULLISH_ALIGN": "sunny_up",
+    "RANGE_NEUTRAL": "cloudy_range",
+    "BEARISH_ALIGN": "overcast_down",
+    "CONFLICT_WAIT": "wind_conflict",
+    "DEFENSIVE": "storm_defensive",
+}
+
+
+def _sigma(rows, periods):
+    """Sample volatility of close-to-close log returns, scaled to periods."""
+    closes = [float(row.c) for row in rows]
+    returns = [log(b / a) for a, b in zip(closes, closes[1:])]
+    return stdev(returns) * sqrt(periods) * 100
+
+
+def _price_box(rows):
+    low = min(float(row.l) for row in rows)
+    high = max(float(row.h) for row in rows)
+    pos = (float(rows[-1].c) - low) * 100 / (high - low) if high > low else 50
+    return dict(low=low, high=high, position_pct=round(pos, 1))
+
+
+def _climate(asset, src, clock, end):
+    # Never stitch resolutions together or use a bar closing after the hourly snapshot.
+    candidates = []
+    for interval, per_day in (("1D", 1), ("4H", 6)):
+        step = MS[interval]
+        rows = candles(asset, interval, src, 30 * per_day + 2, at=clock)
+        rows = contiguous([b for b in rows if b.ts + step <= end], step)
+        if len(rows) < 14 * per_day + 1 or end - (rows[-1].ts + step) >= step:
+            continue
+        if any(not 0 < b.l <= b.c <= b.h for b in rows):
+            continue
+        candidates.append((len(rows) // per_day, interval, per_day, rows))
+        if len(rows) >= 30 * per_day:
+            break
+    if not candidates:
+        return dict(weather="unavailable", sigma_pct=None)
+
+    days, interval, n, rows = max(candidates, key=lambda item: item[0])
+    boxes = {d: _price_box(rows[-d * n:]) for d in (7, 14, 30) if days >= d}
+    slow_days = 25 if days >= 25 else 14
+    fast = fmean(float(b.c) for b in rows[-7 * n:])
+    slow = fmean(float(b.c) for b in rows[-slow_days * n:])
+    spread = (fast / slow - 1) * 100
+    daily7 = _sigma(rows[-7 * n - 1:], n)
+    daily14 = _sigma(rows[-14 * n - 1:], n)
+    # Require a material MA gap and confirmation from the 14-day range.
+    threshold = max(0.5, daily14 * 0.5)
+    position = boxes[14]["position_pct"]
+    if max(daily7, daily14) >= 6:
+        weather = "storm_defensive"
+    elif spread >= threshold and position >= 50:
+        weather = "sunny_up"
+    elif spread <= -threshold and position <= 50:
+        weather = "overcast_down"
+    else:
+        weather = "cloudy_range"
+    return dict(
+        weather=weather, interval=interval, boxes=boxes, slow_days=slow_days,
+        ma_spread_pct=spread, daily_7d_pct=daily7, daily_14d_pct=daily14,
+        sigma_pct=daily14 * sqrt(14), asof=human(rows[-1].ts + MS[interval]),
+    )
+
+
+def _weather_relation(short, long, posture):
+    if "unavailable" in (short, long):
+        return "insufficient"
+    if short == long:
+        return "aligned"
+    if "storm_defensive" in (short, long):
+        return "risk_split"
+    if short == "wind_conflict":
+        if long == "overcast_down" and posture.get("position_zone") == "low":
+            return "low_conflict"
+        if long == "sunny_up" and posture.get("position_zone") == "high":
+            return "high_conflict"
+        return "mixed"
+    if "cloudy_range" in (short, long):
+        return "mixed"
+    return "divergent"
+
+
+def multi_horizon_forecast(asset, src, short_posture, upcoming, *, at=None):
+    """Two descriptive horizons. All volatility and position values are percentages."""
+    clock = at or now()
+    rows = contiguous(candles(asset, "1H", src, 73, at=clock), MS["1H"])
+    end = rows[-1].ts + MS["1H"] if rows else stamp(clock)
+    price = float(rows[-1].c) if rows else None
+    short = dict(weather="unavailable", sigma_pct=None, events=len(upcoming))
+    if len(rows) >= 49 and all(0 < b.l <= b.c <= b.h for b in rows):
+        weather = _WEATHER[short_posture["stance"]]
+        if any(0 < event["hours"] <= 24 for event in upcoming):
+            weather = "storm_defensive"
+        short.update(
+            weather=weather, sigma_pct=_sigma(rows, 48), hours=len(rows) - 1,
+            position_pct=_price_box(rows[-24:])["position_pct"],
+        )
+    long = _climate(asset, src, clock, end)
+    return dict(
+        asset=asset, source=src, price=price, short=short, long=long,
+        relation=_weather_relation(short["weather"], long["weather"], short_posture),
+    )
+
+
+def grid_drafts(asset, src, forecast):
+    """Offline reference bands. Spacing is reported after count and price rounding."""
+    if (asset, src) != (forecast["asset"], forecast["source"]):
+        raise ValueError("数据源无效")
+    price = forecast["price"]
+    result = {"short": [], "long": []}
+    for horizon, drafts in result.items():
+        data = forecast[horizon]
+        sigma = data["sigma_pct"]
+        if not price or not sigma or not isfinite(sigma) or sigma <= 0:
+            continue
+        short = horizon == "short"
+        weather = data["weather"]
+        side = {"sunny_up": "long", "overcast_down": "short"}.get(weather, "neutral")
+        bias = {"long": 0.10, "short": -0.10, "neutral": 0}[side]
+        caution = weather in ("wind_conflict", "storm_defensive")
+        # (style, sigma multiplier, target spacing in percent, leverage)
+        if short:
+            styles = (("regular", 1.1, 0.7, 2 if caution else 3), ("defensive", 1.8, 0.85, 2))
+        else:
+            styles = (("regular", 1.3, 1.7, 1 if caution else 2), ("wide", 2.0, 2.4, 1))
+            boxes = data["boxes"]
+            recent, outer = boxes[14], boxes.get(30, boxes[14])
+            # Clamp the common scale, preserving the wider stress band.
+            floor = 0.35 * (recent["high"] - recent["low"]) / price * 100
+            ceiling = (outer["high"] - outer["low"]) / price * 100
+            sigma = min(max(sigma, floor), ceiling)
+        for style, multiplier, spacing, leverage in styles:
+            radius = min(0.85, multiplier * sigma / 100)
+            lower = round(price * (1 - radius * (1 - bias)), 2)
+            upper = round(price * (1 + radius * (1 + bias)), 2)
+            if not 0 < lower < price < upper:
+                continue
+            width = (upper - lower) / price * 100
+            count = max(10 if short else 12, min(40 if short else 50, round(width / spacing)))
+            drafts.append(dict(
+                style=style, direction=side, lower=lower, upper=upper, leverage=leverage,
+                grids=count, spacing_pct=width / count, width_pct=width,
+            ))
+    return result
 
 
 def latest_trade(a):

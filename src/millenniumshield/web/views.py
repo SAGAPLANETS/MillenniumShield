@@ -27,8 +27,8 @@ from django_otp import login as otp_login
 from django_otp.plugins.otp_static.models import StaticDevice
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
-from ..services.events import LEVELS
 from .. import __version__
+from ..services.events import LEVELS
 from ..services.market import (
     ASSETS,
     LIVE,
@@ -36,7 +36,9 @@ from ..services.market import (
     cockpit_metrics,
     dual_barrier_race,
     extras,
+    grid_drafts,
     mode,
+    multi_horizon_forecast,
     multi_horizon_targets,
     price_target,
     shield_posture,
@@ -511,8 +513,7 @@ def job_view(job):
         return dict(kpis=kpis)
 
 
-def posture_panel(m, cockpit, upcoming, tr):
-    result = shield_posture(m, cockpit, upcoming)
+def posture_panel(result, cockpit, tr):
     dimensions = []
     for key in ("trend_signal", "position_zone", "sentiment", "risk_flag"):
         value = result[key]
@@ -527,6 +528,33 @@ def posture_panel(m, cockpit, upcoming, tr):
     )
 
 
+def weather_panels(ctx):
+    m, cockpit, tr = ctx["m"], ctx.get("cockpit", {}), ctx["tr"]
+    events = ctx["upcoming"]
+    posture = shield_posture(m, cockpit, events)
+    forecast = multi_horizon_forecast(
+        m["asset"], ctx["src"], posture, events, at=ctx["clock"]
+    )
+    if ctx["tab"] == "overview":
+        ctx["posture"] = posture_panel(posture, cockpit, tr)
+        ctx["relation"] = tr["relation_" + forecast["relation"]]
+    drafts = grid_drafts(m["asset"], ctx["src"], forecast) if ctx["tab"] == "risk" else {}
+    panels = {}
+    for period in ("short", "long"):
+        data = forecast[period]
+        state = data["weather"]
+        cards = []
+        for draft in drafts.get(period, []):
+            cards.append(dict(**draft, title=tr["draft_" + draft["style"]], bias=tr[draft["direction"]]))
+        panels[period] = dict(
+            **data, period=period, title=tr["weather_" + period],
+            label=tr[period + "_" + state], scaled=tr["sigma_" + period],
+            warning=tr["wait_" + period] if state in ("wind_conflict", "storm_defensive") else "",
+            drafts=cards,
+        )
+    ctx["weather"] = panels
+
+
 @never_cache
 @private
 @require_GET
@@ -537,7 +565,7 @@ def page(req, tab="overview"):
     d = req.GET
     a, src, c = ctx["asset"], ctx["src"], ctx["control"]
     hourly = {}
-    if tab == "overview":
+    if tab in ("overview", "risk"):
         ctx["upcoming"] = upcoming_events(ctx["clock"])
     if tab in ("overview", "market", "probability", "risk"):
         options = ["1H", "4H", "1D"] if src == "history" else list(MS)
@@ -545,7 +573,7 @@ def page(req, tab="overview"):
         if frame not in options:
             frame = "1H"
         values = [
-            summary(x, src, frame)
+            summary(x, src, frame, ctx["clock"])
             for x in (ctx["assets"] if tab == "overview" else [a])
         ]
         if frame == "1H":
@@ -557,17 +585,20 @@ def page(req, tab="overview"):
             ctx["sparks"] = [
                 {"chart": q.get("chart", [])[-30:], "change": q.get("change")} for q in values
             ]
+        if m.get("empty") and tab == "risk":
+            weather_panels(ctx)
         if not m.get("empty"):
             price = m["price"]
-            cutoff = stamp(now()) if src == "live" else m["ts"]
+            cutoff = stamp(ctx["clock"]) if src == "live" else m["ts"]
             ctx.update(chart=m["chart"], extra=extras(a, src, cutoff))
+            if tab in ("overview", "market", "risk"):
+                ctx["cockpit"] = cockpit_metrics(a, src, m, cutoff)
             if tab in ("overview", "market"):
                 try:
                     target_price = float(c.options.get("target_" + a))
                 except (ValueError, TypeError, OverflowError):
                     target_price = 0
                 ctx.update(
-                    cockpit=cockpit_metrics(a, src, m, cutoff),
                     overlays=dict(
                         target_price=target_price
                         if isfinite(target_price) and target_price > 0 else None,
@@ -575,8 +606,8 @@ def page(req, tab="overview"):
                         low_24h=m["low_24h"],
                     ),
                 )
-                if tab == "overview":
-                    ctx["posture"] = posture_panel(m, ctx["cockpit"], ctx["upcoming"], ctx["tr"])
+            if tab in ("overview", "risk"):
+                weather_panels(ctx)
             try:
                 if tab == "probability":
                     target = float(

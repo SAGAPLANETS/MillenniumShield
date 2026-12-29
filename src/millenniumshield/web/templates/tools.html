@@ -38,11 +38,51 @@
 {% endif %}
 {% endif %}
 {% if tab == "risk" %}
+{% if weather %}
+<section class="card drafts" id="grid-drafts">
+  <h2>{{ tr.drafts_title }} · {{ asset }}</h2>
+  <div class="draft-tabs" role="group" aria-label="{{ tr.drafts_title }}">
+    <button type="button" data-period="short" aria-controls="draft-short" aria-pressed="true">⚡ {{ tr.grid_short }}</button>
+    <button type="button" data-period="long" aria-controls="draft-long" aria-pressed="false">🏔 {{ tr.grid_long }}</button>
+  </div>
+  {% for panel in weather.values %}
+  <div id="draft-{{ panel.period }}" data-draft-panel="{{ panel.period }}"{% if not forloop.first %} hidden{% endif %}>
+    <div class="draft-summary" data-weather="{{ panel.weather }}">
+      <strong class="weather-badge">{{ panel.label }}</strong>
+      {% if panel.sigma_pct != None %}<span>{{ panel.scaled }} · {{ panel.sigma_pct|floatformat:2 }}%</span>{% endif %}
+      {% if not m.fresh %}<small>{{ tr.posture_snapshot }}</small>{% endif %}
+    </div>
+    {% if panel.warning %}<p class="amber">{{ panel.warning }}</p>{% endif %}
+    <div class="draft-grid">
+    {% for draft in panel.drafts %}
+      <article>
+        <h3>{{ draft.title }}</h3>
+        <dl>
+          <dt>{{ tr.direction }}</dt><dd>{{ draft.bias }}</dd>
+          <dt>{{ tr.lower }}</dt><dd>{{ draft.lower|floatformat:2 }} USDT</dd>
+          <dt>{{ tr.upper }}</dt><dd>{{ draft.upper|floatformat:2 }} USDT</dd>
+          <dt>{{ tr.grids }}</dt><dd>{{ draft.grids }}</dd>
+          <dt>{{ tr.draft_spacing }}</dt><dd>{{ draft.spacing_pct|floatformat:2 }}%</dd>
+          <dt>{{ tr.leverage }}</dt><dd>{{ draft.leverage }}×</dd>
+          <dt>{{ tr.draft_width }}</dt><dd>{{ draft.width_pct|floatformat:2 }}%</dd>
+        </dl>
+        <button type="button" data-fill-sandbox data-direction="{{ draft.direction }}"
+          data-lower="{{ draft.lower|floatformat:'2u' }}" data-upper="{{ draft.upper|floatformat:'2u' }}"
+          data-grids="{{ draft.grids }}" data-leverage="{{ draft.leverage }}">{{ tr.draft_fill }}</button>
+      </article>
+    {% empty %}<p>{{ tr.draft_missing }} {{ tr.weather_samples }}</p>{% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  <small>{{ tr.draft_disclaimer }}</small>
+</section>
+{% endif %}
 <section class="card" id="grid-sandbox" data-price="{{ m.price|default:'' }}" data-asset="{{ asset }}">
   <h2>{{ tr.sandbox }} · {{ asset }}</h2>
+  <div role="status" id="draft-status" data-pending="{{ tr.draft_refresh }}" data-done="{{ tr.draft_applied }}" data-error="{{ tr.draft_error }}"></div>
   <p>{{ tr.offline }} <code>AUTO_TRADE=PROHIBITED</code></p>
   <div class="fields">
-    <label>{{ tr.direction }}<select id="sandbox-direction" name="direction"><option value="short">{{ tr.short }}</option><option value="long">{{ tr.long }}</option></select></label>
+    <label>{{ tr.direction }}<select id="sandbox-direction" name="direction"><option value="short">{{ tr.short }}</option><option value="long">{{ tr.long }}</option><option value="neutral">{{ tr.neutral }}</option></select></label>
     <label>{{ tr.lower }} (USDT)<input id="sandbox-lower" name="lower" type="number" min="0" step="any"></label>
     <label>{{ tr.upper }} (USDT)<input id="sandbox-upper" name="upper" type="number" min="0" step="any"></label>
     <label>{{ tr.leverage }} (×)<input id="sandbox-leverage" name="leverage" type="number" min="1" step="any"></label>
@@ -55,11 +95,11 @@
 </section>
 {% endif %}
 {% if tab == 'risk' and not m.empty %}<section class="card"><h2>{{ tr.paper }}</h2><p>{{ tr.paper_hint }}</p>
-<form class="fields four"><input type="hidden" name="source" value="{{src}}"><input type="hidden" name="asset" value="{{asset}}">
+<form id="stress-form" class="fields four"><input type="hidden" name="source" value="{{src}}"><input type="hidden" name="asset" value="{{asset}}">
 <label>{{ tr.direction }}<select name="side"><option value="LONG_GRID">{{ tr.long }}</option><option value="SHORT_GRID" {% if plan.side == 'SHORT_GRID' %}selected{% endif %}>{{ tr.short }}</option><option value="NEUTRAL_GRID" {% if plan.side == 'NEUTRAL_GRID' %}selected{% endif %}>{{ tr.neutral }}</option></select></label>
 <label>{{ tr.reference }}<input type="number" step="any" name="price" value="{{plan.price|default:m.price}}" required></label><label>{{ tr.lower }}<input type="number" step="any" name="lower" value="{{plan.lower}}" required></label><label>{{ tr.upper }}<input type="number" step="any" name="upper" value="{{plan.upper}}" required></label>
-<label>{{ tr.margin_usdt }}<input name="margin" value="{{plan.margin}}" required></label><label>{{ tr.leverage }}<input name="lev" value="{{plan.lev}}" required></label><label>{{ tr.grids }}<input name="grids" value="{{plan.grids}}" required></label><label>{{ tr.qty }}<input name="size" value="{{plan.size}}" required></label><button class="primary">{{ tr.run_stress }}</button></form></section>
-{% if stress %}<section class="card"><h2>{{ tr.scenarios }}</h2><p class="amber">{% if stress.summary.risk_blocked %}{{ tr.risk_blocked }}{% elif stress.summary.any_exit_now or stress.summary.verdict == "WARN_TIGHT_BUFFER" %}{{ tr.tight }}{% else %}{{ tr.clear }}{% endif %} · {{ tr.min_equity }} {{stress.summary.worst_net_equity_usdt}} USDT</p><div class="scroll"><table><thead><tr><th>{{ tr.scenario }}</th><th>{{ tr.bias }}</th><th>{{ tr.mark }}</th><th>{{ tr.initial_margin }}</th><th>{{ tr.estimated_liq }}</th><th>{{ tr.equity }}</th><th>{{ tr.drawdown }}</th></tr></thead><tbody>{% for r in stress.scenarios %}<tr><td>{{r.scenario|ui:lang}}</td><td>{{r.direction|ui:lang}}</td><td>{{r.stress_mark_price}}</td><td>{{r.initial_margin_usdt}}</td><td>{{r.estimated_liquidation_price|default:"—"}}</td><td>{{r.net_equity_usdt}}</td><td>{{r.drawdown_pct}}%</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}{% endif %}
+<label>{{ tr.margin_usdt }}<input name="margin" value="{{plan.margin}}" required></label><label>{{ tr.leverage }}<input name="lev" value="{{plan.lev}}" required></label><label>{{ tr.grids }}<input name="grids" value="{{plan.grids}}" required></label><label>{{ tr.whole_qty }}<input type="number" min="1" step="1" name="size" value="{{plan.size}}" required></label><button class="primary">{{ tr.run_stress }}</button></form></section>
+<div id="stress-results">{% if stress %}<section class="card"><h2>{{ tr.scenarios }}</h2><p class="amber">{% if stress.summary.risk_blocked %}{{ tr.risk_blocked }}{% elif stress.summary.any_exit_now or stress.summary.verdict == "WARN_TIGHT_BUFFER" %}{{ tr.tight }}{% else %}{{ tr.clear }}{% endif %} · {{ tr.min_equity }} {{stress.summary.worst_net_equity_usdt}} USDT</p><div class="scroll"><table><thead><tr><th>{{ tr.scenario }}</th><th>{{ tr.bias }}</th><th>{{ tr.mark }}</th><th>{{ tr.initial_margin }}</th><th>{{ tr.estimated_liq }}</th><th>{{ tr.equity }}</th><th>{{ tr.drawdown }}</th></tr></thead><tbody>{% for r in stress.scenarios %}<tr><td>{{r.scenario|ui:lang}}</td><td>{{r.direction|ui:lang}}</td><td>{{r.stress_mark_price}}</td><td>{{r.initial_margin_usdt}}</td><td>{{r.estimated_liquidation_price|default:"—"}}</td><td>{{r.net_equity_usdt}}</td><td>{{r.drawdown_pct}}%</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}</div>{% endif %}
 {% if tab == 'research' %}<h1>{{ tr.offline_research }}</h1><p>{{ tr.research_hint }}</p>
 <section class="card"><form class="fields four" action="/api/v1/research/jobs" method="post">{% csrf_token %}<input type="hidden" name="token" value="{{token}}">
 <label>{{ tr.job_type }}<select name="kind">{% for k,v in kinds.items %}<option value="{{k}}">{{v|ui:lang}}</option>{% endfor %}</select></label><label>{{ tr.contract }}<select name="asset"><option>BTC</option><option>ETH</option></select></label><label>{{ tr.days }}<input type="number" min="14" max="365" name="days" value="30"></label>

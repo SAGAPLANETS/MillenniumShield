@@ -190,7 +190,7 @@ _VALUES = {
     "SINGLE_RAIL_ANOMALY": ("Single-feed anomaly", "単一系列の異常"),
     "DATA_FAULT": ("Data error", "データ異常"),
     "CLEAR": ("No events in the window", "該当イベントなし"),
-    "HORIZON_EVENT": ("Event within forecast horizon", "予測期間内にイベントあり"),
+    "HORIZON_EVENT": ("Macro event in horizon", "期間内に重要指標あり"),
     "LIVE_EVENT_WINDOW": ("Event in progress", "イベント進行中"),
     "PRE_EVENT_CAUTION": ("Pre-event caution", "イベント前の警戒期間"),
     "POST_EVENT_COOLDOWN": ("Post-event cooldown", "イベント後の様子見期間"),
@@ -277,6 +277,14 @@ _PREFIXES = {
 
 
 _CATALOGS = {"en": _EN, "ja": _JA, HANT: zh_hant.VALUES}
+_ZH_WINDOWS = {
+    "CLEAR": "窗口内无宏观事件",
+    "HORIZON_EVENT": "窗口内含宏观事件",
+    "LIVE_EVENT_WINDOW": "宏观事件进行中",
+    "PRE_EVENT_CAUTION": "事件前警戒期",
+    "POST_EVENT_COOLDOWN": "事件后冷却期",
+    "DISABLED": "已停用",
+}
 
 
 def _translate(text, lang):
@@ -294,6 +302,8 @@ def _translate(text, lang):
 @register.filter
 def ui(value, lang):
     """Translate display values without changing the underlying service data."""
+    if lang == "zh" and isinstance(value, str):
+        return _ZH_WINDOWS.get(value, value)
     if lang not in _CATALOGS or value is None:
         return value
     text = str(value)

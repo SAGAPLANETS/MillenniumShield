@@ -177,3 +177,37 @@ html:is(:lang(en),:lang(ja)) .fields label,html:is(:lang(en),:lang(ja)) .record{
  [data-tab="overview"] #priceChart{flex:1 0 305px;min-height:0}
  [data-tab="overview"] .split:has(.posture){grid-template-columns:minmax(0,1fr) clamp(285px,29%,400px)}
 }
+
+.weather-pair,.draft-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
+.weather-pair{grid-template-columns:1fr;gap:7px;margin:9px 0}
+[data-weather]{--weather:var(--gold)}
+[data-weather="sunny_up"]{--weather:var(--green)}
+[data-weather="overcast_down"],[data-weather="storm_defensive"]{--weather:var(--red)}
+[data-weather="unavailable"]{--weather:var(--muted)}
+.weather-card,.draft-grid article{padding:12px 16px;border-radius:9px;background:var(--surface);min-width:0}
+.weather-card{border-left:3px solid var(--weather);padding:8px 10px}
+.weather-card details{margin:5px 0 0;padding:5px 0 0;font-size:12px}
+.weather-card summary{color:var(--text)}
+.weather-badge{display:block;color:var(--weather);font-size:14px;line-height:1.4;margin:3px 0}
+[data-weather="sunny_up"] .weather-badge::before{content:"☀  "}
+[data-weather="cloudy_range"] .weather-badge::before{content:"⛅  "}
+[data-weather="overcast_down"] .weather-badge::before{content:"☁  "}
+[data-weather="wind_conflict"] .weather-badge::before{content:"≋  "}
+[data-weather="storm_defensive"] .weather-badge::before{content:"⚡  "}
+.weather-relation{font-size:13px;color:var(--text);margin:8px 0}
+.posture h3,.draft-grid h3{font-size:14px}
+.draft-tabs,.draft-summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.draft-tabs button[aria-pressed=true]{background:var(--tint);border-color:var(--gold);color:var(--gold);font-weight:600}
+.drafts [hidden]{display:none}
+.draft-summary .weather-badge{background:var(--surface);padding:4px 9px;border-radius:6px;border-left:3px solid currentColor}
+.draft-grid article{display:flex;flex-direction:column;overflow-wrap:anywhere;border:1px solid var(--line)}
+.draft-grid dl{gap:7px 10px;margin:10px 0 16px;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
+.draft-grid button{margin-top:auto;background:var(--panel);color:var(--gold)}
+.draft-grid p{grid-column:1/-1}
+#draft-status:not(:empty){margin-top:8px;color:var(--gold)}
+#stress-results{min-width:0}
+@media(max-width:760px){
+ .draft-grid{grid-template-columns:minmax(0,1fr)}
+ .draft-tabs button{flex:1 1 145px;font-size:13px}
+ .draft-grid article{padding:12px}
+}

@@ -90,8 +90,31 @@
 <dl><dt>{{ tr.bias }}</dt><dd>{{m.trend|ui:lang}}</dd><dt>{{ tr.high_24 }}</dt><dd>{{m.high|floatformat:"2g"}}</dd><dt>{{ tr.low_24 }}</dt><dd>{{m.low|floatformat:"2g"}}</dd><dt>{{ tr.forecast }}</dt><dd class="amber">{{ tr.abstain }}</dd></dl>
 {% if posture %}
 <section class="posture" data-stance="{{ posture.stance }}" aria-labelledby="posture-title">
-  <h2 id="posture-title">{{ tr.posture_title }}</h2>
-  <strong class="posture-badge">{{ posture.label }}</strong>
+  <h2 id="posture-title">{{ tr.weather_title }}</h2>
+  <div class="weather-pair">
+    {% for panel in weather.values %}
+    <div class="weather-card" data-weather="{{ panel.weather }}">
+      <small>{{ panel.title }}</small>
+      <strong class="weather-badge">{{ panel.label }}</strong>
+      {% if panel.sigma_pct != None %}<small>{{ panel.scaled }} · {{ panel.sigma_pct|floatformat:2 }}%</small>{% endif %}
+      {% if panel.period == "long" and panel.boxes %}
+        <small>{{ tr.range_position }} · 14D {{ panel.boxes.14.position_pct }}%</small>
+        <details><summary>{{ panel.interval }} · MA7 / MA{{ panel.slow_days }}</summary>
+          <small>{{ tr.as_of }} {{ panel.asof }} {{ tr.bjt }}</small>
+          <small>{{ tr.ma_spread }} · {{ panel.ma_spread_pct|floatformat:2 }}%</small>
+          {% for days,box in panel.boxes.items %}<small>{{ days }}D · {{ box.low|floatformat:2 }}–{{ box.high|floatformat:2 }} · {{ box.position_pct }}%</small>{% endfor %}
+          <small>{{ tr.daily_vol }} · 7D {{ panel.daily_7d_pct|floatformat:2 }}% / 14D {{ panel.daily_14d_pct|floatformat:2 }}%</small>
+          <small>{{ tr.weather_rules }}</small>
+        </details>
+      {% elif panel.period == "short" and panel.hours %}
+        <small>{{ tr.range_position }} · 24H {{ panel.position_pct }}%</small>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="weather-relation">{{ relation }}</p>
+  {% if weather.short.weather == "unavailable" or weather.long.weather == "unavailable" %}<small>{{ tr.weather_samples }}</small>{% endif %}
+  <h3>{{ tr.posture_title }} · <strong class="posture-badge">{{ posture.label }}</strong></h3>
   <dl class="posture-dimensions">
     {% for label,value in posture.dimensions %}
       <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>

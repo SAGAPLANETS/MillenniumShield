@@ -1,7 +1,7 @@
-# 🛡️ 千禧年之盾 · MillenniumShield `v1.4.0`
+# 🛡️ 千禧年之盾 · MillenniumShield `v1.5.0`
 
-[![Release](https://img.shields.io/badge/version-v1.4.0-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-297%2F297%20passing-brightgreen?style=flat-square)](#代码结构与验证)
+[![Release](https://img.shields.io/badge/version-v1.5.0-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
+[![Tests](https://img.shields.io/badge/tests-307%2F307%20passing-brightgreen?style=flat-square)](#代码结构与验证)
 [![Stack](https://img.shields.io/badge/Python%203.13%20%7C%20Django%205.2-3776ab?style=flat-square)](#架构总览)
 [![History](https://img.shields.io/badge/history-1%2C059%2C797%20bars-6f42c1?style=flat-square)](#从旧版或独立数据包恢复)
 [![Safety](https://img.shields.io/badge/AUTO__TRADE-PROHIBITED-d73a49?style=flat-square)](#安全与认识论边界)
@@ -12,13 +12,30 @@
 
 ---
 
-## 🌐 v1.4.0 · 盾牌综合研判与四语指挥中心
+## 🌐 v1.5.0 · 双尺度市场天气与网格草稿
 
 默认显示简体中文。在登录页或指挥中心顶部选择 **中文 / 繁體中文 / EN / 日本語**，浏览器会记住你的选择。研究结果、告警和管理日志按所选语言显示，原始记录保持不变。知识库目录支持四种语言，章节正文保留简体中文。
 
 - **繁體中文** — 選擇 **繁體中文** 或開啟 `/?lang=zh-Hant`。行情、研判依據、圖表、研究結果和警示紀錄均以繁體中文顯示。知識庫章節保留簡體中文原文。
 - **English** — Select **EN** or open `/?lang=en`. The dashboard, charts, research results, and alert history use English. Library chapters remain in Simplified Chinese.
 - **日本語** — 画面上部の **日本語** を選ぶか、`/?lang=ja` を開いてください。チャート、分析結果、アラート履歴も日本語で表示されます。ライブラリの本文は簡体字中国語のままです。
+
+### 市场天气预报
+
+总览页并列展示两个周期的规则判断。它们描述已闭合行情，不给出未来涨跌概率。只使用当前标的和所选数据源，不跨缺口拼接 K 线。
+
+| 时间尺度 | 计算依据 | 数据不足时 |
+| --- | --- | --- |
+| 24H–72H 短时天气 | 沿用盾牌综合研判。用最近 48–72 个小时对数收益率的样本标准差乘以 √48，得到 48H 波动率。 | 少于 49 根连续闭合小时线时，保留已有状态和风险提示，暂停短时天气和草稿。 |
+| 7D–30D 中长展望 | 独立使用日线或 4H 线。对照 7、14 和 30 日高低点，比较 7 日与 25 日均价。数据不足 25 日时改用 14 日均价。 | 少于 15 根连续日线且少于 85 根连续 4H 线时，暂停中长展望和周期比较。只展示已覆盖的区间。 |
+
+中长周期均线差的绝对值须达到 0.5% 和 14 日样本折算日波动率一半中的较大值，且 14 日区间位置在均线方向对应的半区。其余情况显示箱体震荡。7 日或 14 日样本折算日波动率达到 6% 时，优先显示高波动雷雨。点击均线一行可核对实际取样周期、均线差、价格区间和波动率。
+
+### 网格周期参考草稿
+
+风控中心的两个标签分别提供常规和防守草稿。短时以 48H 波动率的 1.1 倍和 1.8 倍作为半宽，格数限制为 10–40。长周期以 14D 波动率的 1.3 倍和 2 倍作为半宽，格数限制为 12–50。长周期波动尺度下限为 14 日相对振幅的 35%，上限为 30 日相对振幅，缺少 30 日数据时改用 14 日。相对振幅以小时收盘价为分母。半宽上限为 85%，方向偏移为半宽的 10%。页面显示按实际格数折算的间距。
+
+选择「一键填入沙盘」会清空手动强平价，更新方向、区间、杠杆、格数和缓冲条，并向本站提交只读的压力测算请求。风控压力模型按整数张测算，研究中心仍支持小数张。草稿只供离线模拟，不构成投资建议，不连接交易账户或自动下单。
 
 ### 盾牌综合研判
 
@@ -33,7 +50,7 @@
 
 ### 下载与校验
 
-下方链接指向 GitHub 已发布的最新版本。使用本地 v1.4.0 时，请使用同一批次 `dist/` 下的部署包和校验文件。
+下方链接指向 GitHub 已发布的最新版本。使用本地 v1.5.0 时，请使用同一批次 `dist/` 下的部署包和校验文件。
 
 按部署方式下载同一行的两个文件，在下载目录运行对应命令。部署请使用下表中的签名包。GitHub 自动生成的源码归档不含 `release.sig` 和 `release.pub`。
 
@@ -42,22 +59,22 @@
 | [Podman Compose](deploy/podman/README.md) | [MillenniumShield-podman.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-podman.zip) | [SHA256SUMS-podman.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS-podman.txt) | `sha256sum -c SHA256SUMS-podman.txt` |
 | [Linux 原生](deploy/README.md) | [MillenniumShield-linux.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-linux.zip) | [SHA256SUMS.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS.txt) | `sha256sum -c SHA256SUMS.txt` |
 
-从 v1.3.0 升级到 v1.4.0无需新增数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 用户保留 `.env` 和 `.podman/`，更新代码后运行 `python3 scripts/init_compose.py` 并按手册重建已启用的服务。沿用原 Ed25519 发布公钥，已有匹配的 `MS_RELEASE_PUBLIC` 无需更换。
+从 v1.4.0 升级到 v1.5.0 无需新增数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 用户保留 `.env` 和 `.podman/`，更新代码后运行 `python3 scripts/init_compose.py` 并按手册重建已启用的服务。沿用原 Ed25519 发布公钥，已有匹配的 `MS_RELEASE_PUBLIC` 无需更换。
 
 ---
 
-## ✨ `v1.0.0 → v1.4.0` 升级一览
+## ✨ `v1.0.0 → v1.5.0` 升级一览
 
-| 升级维度 | `v1.0.0`（2026-12-24） | `v1.4.0` |
+| 升级维度 | `v1.0.0`（2026-12-24） | `v1.5.0` |
 | :--- | :--- | :--- |
-| **交互界面** | 命令行快捷脚本（`run.py`） | **简中、繁中、英文、日文 Web 指挥中心**（盾牌综合研判、微观/宏观底牌条、K 线警戒线叠加、24H/72H/7D 多期限与双边先触赛跑、研究中心 ECharts 双路径权益曲线、小数张网格回测） |
+| **交互界面** | 命令行快捷脚本（`run.py`） | **简中、繁中、英文、日文 Web 指挥中心**（双尺度天气、网格周期草稿、盾牌综合研判、微观/宏观底牌条、K 线警戒线叠加、24H/72H/7D 多期限与双边先触赛跑、研究中心 ECharts 双路径权益曲线、小数张网格回测） |
 | **安全认证** | 本地命令行无鉴权 | **独立 `owner` 密码（≥12位）+ TOTP 双重认证 + 8 个一次性恢复码** + 敏感操作二次校验 |
 | **后台服务架构** | 单采集脚本 + 离线回放 | **5 个解耦守护进程**：`collector`（公开限额采集）/ `monitor`（告警状态机）/ `research`（任务队列）/ `telegram`（只读私聊机器人）/ **`bark`（15 秒 3 档急涨急跌云端警报）** |
 | **移动端推送与交互** | 无内建机器人 | **双向私聊 Telegram 机器人 + 云端 3 档 Bark 急涨急跌/基差偏离/保命线推送**（均默认关闭，零凭据入库，服务器 7×24 运行不受本地休眠影响） |
 | **数据分层与迁移** | 独立 SQLite 文件 | **分层存储**（本地 SQLite / 生产 PostgreSQL），完整迁移 **`1,059,797` 条历史 K 线 + `40,087` 条其他观测**，支持 SHA-256 校验独立恢复 |
 | **部署交付能力** | 仅 Windows 本机运行 | **Podman Compose + Linux 双部署包**（`MillenniumShield-podman.zip` / `MillenniumShield-linux.zip` + Nginx Stream TLS/`MS_CSRF_ORIGIN` + Windows DPAPI Ed25519 签名） |
 | **研究知识体系** | 6 篇定性提纲 | **10 卷可证伪研究知识库**（11 大宏观危机库 + 16 大极端事件与制度失效库 + 6 大基础支柱 + 汇率保卫战/黑天鹅专题 + 一键可复现脚本） |
-| **自动化验证** | 27 项核心单测 | **`297 / 297` 全量回归通过**（平台与界面测试 94 项 + 旧版核心算法 203 项） |
+| **自动化验证** | 27 项核心单测 | **`307 / 307` 全量回归通过**（平台与界面测试 104 项 + 旧版核心算法 203 项） |
 
 ---
 
@@ -126,7 +143,7 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 - `src/development/`：完整保留并迁移的旧版核心量化模型、微观告警与审计算法（迁移边界见 [docs/migration.md](docs/migration.md)，旧版审计归档见 [docs/audits/](docs/audits/)）。
 - `knowledge_base/`：[10 卷研究级可证伪知识库](knowledge_base/README.md) 与一键复现统计脚本 [reproduce_kb_stats.py](knowledge_base/research_scripts/reproduce_kb_stats.py)。
 - `deploy/`：完整 Podman Compose 容器部署与 Linux 原生部署方案（[Podman 手册](deploy/podman/README.md) / [Linux 原生手册](deploy/README.md)）。
-- **全量回归测试（297 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与 Bark 守护 `94/94 OK` + 旧版核心 `203/203 OK`）。
+- **全量回归测试（307 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与 Bark 守护 `104/104 OK` + 旧版核心 `203/203 OK`）。
 - **重新构建发行包**：`.\.venv\Scripts\python.exe scripts/build_release.py`。
 
 ---

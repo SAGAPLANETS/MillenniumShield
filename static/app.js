@@ -1,6 +1,15 @@
 const $=s=>document.querySelector(s);
 const icons={overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',market:'M5 3v3m0 9v4M3 6h4v9H3zM12 7v3m0 7v4m-2-11h4v7h-4zM19 2v3m0 7v5m-2-12h4v7h-4z',probability:'M3 19h18 M4 16C10 16 8 5 12 5S14 16 20 16M12 9v10',risk:'M12 2 3 6v6q1 6 9 10 8-4 9-10V6zM8 12l3 3 5-6',alerts:'M4 17h16l-2-3V9a6 6 0 1 0-12 0v5zM10 20q2 3 4 0',research:'M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 14h8',knowledge:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',system:'M3 6h4m4 0h10M7 4h4v4H7zM3 17h10m4 0h4m-8-2h4v4h-4z',lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3',refresh:'M20 11a8 8 0 1 0-2 7M20 5v6h-6',menu:'M3 6h18M3 12h18M3 18h18'};
-document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML='<svg viewBox="0 0 24 24"><path d="'+icons[el.dataset.icon]+'"/></svg>');
+function svgElement(name,attrs){
+ const node=document.createElementNS('http://www.w3.org/2000/svg',name);
+ for(const [attr,value] of Object.entries(attrs)) node.setAttribute(attr,value);
+ return node;
+}
+document.querySelectorAll('[data-icon]').forEach(el=>{
+ const svg=svgElement('svg',{viewBox:'0 0 24 24'});
+ svg.append(svgElement('path',{d:icons[el.dataset.icon]}));
+ el.replaceChildren(svg);
+});
 if($('#menu')) $('#menu').onclick=()=>$('#rail').classList.toggle('visible');
 document.addEventListener('click',e=>{if(!e.target.closest('#menu,aside'))$('#rail')?.classList.remove('visible')});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#rail')?.classList.remove('visible')});
@@ -69,7 +78,9 @@ if($('#quotes')){
  document.querySelectorAll('.spark').forEach(el=>{
  const q=quotes[el.dataset.index],v=q.chart.slice(-30).map(b=>b[2]),lo=Math.min(...v),range=Math.max(...v)-lo||1;
  const pts=v.map((x,i)=>i*99/(v.length-1||1)+','+(33-29*(x-lo)/range)).join(' ');
- el.innerHTML='<svg viewBox="0 0 100 36" preserveAspectRatio="none"><polyline points="'+pts+'" fill="none" stroke="'+(q.change<0?red:green)+'" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+ const svg=svgElement('svg',{viewBox:'0 0 100 36',preserveAspectRatio:'none'});
+ svg.append(svgElement('polyline',{points:pts,fill:'none',stroke:q.change<0?red:green,'stroke-width':1.8,'stroke-linejoin':'round'}));
+ el.replaceChildren(svg);
  });
 }
 if($('#chart')){
@@ -158,12 +169,15 @@ if(sandbox){
  function renderSandbox(){
   const short=input('direction').value==='short';
   const [lo,hi,lev,margin,ref]=['lower','upper','leverage','margin','liquidation'].map(k=>input(k).valueAsNumber);
+  const neutral=input('direction').value==='neutral';
   const estimate=price*(1+(short?1:-1)/lev);
   const liq=input('liquidation').value===''?estimate:ref;
-  input('liquidation').placeholder=Number.isFinite(estimate)&&estimate>=0?String(fmt(estimate)):'—';
+  input('liquidation').placeholder=neutral&&lev>=1
+    ?fmt(estimate)+' / '+fmt(price*(1+1/lev))
+    :Number.isFinite(estimate)&&estimate>=0?String(fmt(estimate)):'—';
   metrics.replaceChildren();
   marker.hidden=true;
-  const buffer=(liq-price)*(short?1:-1)*100/price;
+  const buffer=(neutral?Math.abs(liq-price):(liq-price)*(short?1:-1))*100/price;
   const distance=Math.min(Math.abs(price-lo),Math.abs(price-hi))*100/price;
   if(!(price>0&&lo>0&&hi>lo&&lev>=1&&margin>0&&liq>=0)||
      ![buffer,distance,margin*lev].every(Number.isFinite)||input('liquidation').validity.badInput){
@@ -188,4 +202,60 @@ if(sandbox){
  sandbox.addEventListener('input',renderSandbox);
  sandbox.addEventListener('change',renderSandbox);
  renderSandbox();
+ const drafts=$('#grid-drafts'), form=$('#stress-form');
+ if(drafts){
+  const tabs=drafts.querySelectorAll('[data-period]');
+  tabs.forEach(tab=>tab.addEventListener('click',()=>{
+   tabs.forEach(other=>other.setAttribute('aria-pressed',String(tab===other)));
+   drafts.querySelectorAll('[data-draft-panel]').forEach(panel=>{
+    panel.hidden=panel.dataset.draftPanel!==tab.dataset.period;
+   });
+  }));
+  const feedback=$('#draft-status'), results=$('#stress-results');
+  let pending;
+  function invalidate(){
+   pending?.abort();
+   if(pending) results.replaceChildren();
+   feedback.textContent='';
+  }
+  form?.addEventListener('input',event=>{
+   if(event.target.name==='margin') input('margin').value=event.target.value;
+   invalidate();
+  });
+  sandbox.addEventListener('input',invalidate);
+  drafts.querySelectorAll('[data-fill-sandbox]').forEach(button=>button.addEventListener('click',async()=>{
+   invalidate();
+   const draft=button.dataset;
+   for(const k of ['direction','lower','upper','leverage']) input(k).value=draft[k];
+   input('liquidation').value='';
+   renderSandbox();
+   const values={side:draft.direction.toUpperCase()+'_GRID',price,lower:draft.lower,
+    upper:draft.upper,grids:draft.grids,lev:draft.leverage,margin:input('margin').value};
+   for(const [key,value] of Object.entries(values)) form.elements.namedItem(key).value=value;
+   feedback.textContent=feedback.dataset.pending;
+   results.replaceChildren();
+   if(!form.reportValidity()){
+    feedback.textContent=feedback.dataset.error;
+    return;
+   }
+   sandbox.scrollIntoView({block:'nearest'});
+   const controller=new AbortController();
+   pending=controller;
+   // Reuse the authenticated, read-only stress calculation. Never show an older response.
+   try{
+    const query=new URLSearchParams(new FormData(form));
+    query.set('lang',root.lang);
+    const response=await fetch(location.pathname+'?'+query,{signal:controller.signal,mode:'same-origin',redirect:'error'});
+    if(!response.ok) throw new Error();
+    const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+    const section=doc.querySelector('#stress-results > section');
+    if(!section) throw new Error();
+    if(controller.signal.aborted) return;
+    results.replaceChildren(document.importNode(section,true));
+    feedback.textContent=feedback.dataset.done;
+   }catch{
+    if(!controller.signal.aborted) feedback.textContent=feedback.dataset.error;
+   }
+  }));
+ }
 }
