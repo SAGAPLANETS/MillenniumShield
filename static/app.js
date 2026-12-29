@@ -1,11 +1,65 @@
 const $=s=>document.querySelector(s);
 const icons={overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',market:'M5 3v3m0 9v4M3 6h4v9H3zM12 7v3m0 7v4m-2-11h4v7h-4zM19 2v3m0 7v5m-2-12h4v7h-4z',probability:'M3 19h18 M4 16C10 16 8 5 12 5S14 16 20 16M12 9v10',risk:'M12 2 3 6v6q1 6 9 10 8-4 9-10V6zM8 12l3 3 5-6',alerts:'M4 17h16l-2-3V9a6 6 0 1 0-12 0v5zM10 20q2 3 4 0',research:'M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 14h8',knowledge:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',system:'M3 6h4m4 0h10M7 4h4v4H7zM3 17h10m4 0h4m-8-2h4v4h-4z',lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3',refresh:'M20 11a8 8 0 1 0-2 7M20 5v6h-6',menu:'M3 6h18M3 12h18M3 18h18'};
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML='<svg viewBox="0 0 24 24"><path d="'+icons[el.dataset.icon]+'"/></svg>');
-$('#menu').onclick=()=>$('#rail').classList.toggle('visible');
-document.addEventListener('click',e=>{if(!e.target.closest('#menu,aside'))$('#rail').classList.remove('visible')});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#rail').classList.remove('visible')});
+if($('#menu')) $('#menu').onclick=()=>$('#rail').classList.toggle('visible');
+document.addEventListener('click',e=>{if(!e.target.closest('#menu,aside'))$('#rail')?.classList.remove('visible')});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#rail')?.classList.remove('visible')});
 document.querySelectorAll('[data-filter] select').forEach(s=>s.onchange=()=>s.form.submit());
-const green='#36ceb1',red='#fc717c';
+const root=document.documentElement;
+const chartText=root.lang==='ja' ? {
+ target:'アラート価格',high24:'24時間高値',low24:'24時間安値',zone:'北京時間',
+ open:'始値',close:'終値',high:'高値',low:'安値',volume:'出来高',
+ highFirst:'高値先行',lowFirst:'安値先行'
+} : root.lang==='en' ? {
+ target:'Alert price',high24:'24h high',low24:'24h low',zone:'Beijing time',
+ open:'Open',close:'Close',high:'High',low:'Low',volume:'Volume',
+ highFirst:'High first',lowFirst:'Low first'
+} : {
+ target:'目标警戒',high24:'24H高',low24:'24H低',zone:'北京时间',
+ open:'开',close:'收',high:'高',low:'低',volume:'量',
+ highFirst:'先高后低',lowFirst:'先低后高'
+};
+const toggles=document.querySelectorAll('#theme-toggle,[data-theme-toggle]');
+const charts=[];
+function applyTheme(theme){
+ root.dataset.theme=theme;
+ toggles.forEach(button=>button.setAttribute('aria-pressed',String(theme==='light')));
+ charts.forEach(refresh=>refresh());
+}
+let initial='dark';
+try{if(localStorage.getItem('ms_theme')==='light') initial='light'}catch{}
+applyTheme(initial);
+toggles.forEach(button=>button.addEventListener('click',()=>{
+ applyTheme(root.dataset.theme==='dark'?'light':'dark');
+ try{localStorage.setItem('ms_theme',root.dataset.theme)}catch{}
+}));
+
+function themedChart(chart,options){
+ function refresh(){
+  const style=getComputedStyle(root);
+  const color=name=>style.getPropertyValue('--'+name).trim();
+  const text=color('text'), muted=color('muted'), line=color('line'), panel=color('panel');
+  options.textStyle={color:text};
+  if(options.legend) options.legend.textStyle={color:text};
+  Object.assign(options.tooltip,{backgroundColor:panel,borderColor:line,textStyle:{color:text}});
+  for(const axis of [options.xAxis,options.yAxis].flat()){
+   if(axis.axisLabel) axis.axisLabel.color=muted;
+   axis.axisLine={...axis.axisLine,lineStyle:{color:line}};
+   if(axis.splitLine?.lineStyle) axis.splitLine.lineStyle.color=line;
+  }
+  for(const mark of options.series[0].markLine?.data||[]){
+   mark.label.backgroundColor=panel;
+   mark.label.color=mark.lineStyle.color=mark.lineStyle.opacity===1?color('gold'):muted;
+  }
+  options.color=[color('gold'),color('green')];
+  chart.setOption(options);
+  // Preserve the user's zoom window on subsequent palette updates.
+  delete options.dataZoom;
+ }
+ charts.push(refresh);
+ refresh();
+}
+const green='#10b981',red='#ef4444';
 if($('#quotes')){
  const quotes=JSON.parse($('#quotes').textContent);
  document.querySelectorAll('.spark').forEach(el=>{
@@ -25,19 +79,21 @@ if($('#chart')){
     label:{formatter,color,position,fontSize:11,backgroundColor:'#131923db',padding:2}
    });
   };
-  addLine(target_price,'目标警戒 '+target_price,'#f1ba58','insideEndTop');
-  addLine(high_24h,'24H高');
-  addLine(low_24h,'24H低');
+  addLine(target_price,chartText.target+' '+target_price,'#f1ba58','insideEndTop');
+  addLine(high_24h,chartText.high24);
+  addLine(low_24h,chartText.low24);
  }
  const dt=t=>new Date(t+28800000).toISOString().slice(5,16).replace('T',' ');
  const axis={type:'category',data:bars.map(b=>dt(b[0])),axisLine:{show:false},axisTick:{show:false},axisLabel:{show:false}};
  const ma=n=>bars.map((x,i)=>i<n-1?null:bars.slice(i-n+1,i+1).reduce((a,b)=>a+b[2],0)/n);
- chart.setOption({animation:false,grid:[{left:4,right:79,top:12,height:'64%'},{left:4,right:79,top:'76%',height:'14%'}],
+ themedChart(chart,{animation:false,grid:[{left:4,right:79,top:12,height:'64%'},{left:4,right:79,top:'76%',height:'14%'}],
   xAxis:[axis,{...axis,gridIndex:1,axisLabel:{show:true,color:'#8e9aaf',fontSize:10,hideOverlap:true,formatter:x=>x.slice(0,5)+' '+x.slice(6)}}],
   yAxis:[{scale:true,position:'right',splitNumber:5,axisLabel:{color:'#97a4ba',fontSize:11},splitLine:{lineStyle:{color:'#252d39',type:'dashed'}}},{gridIndex:1,show:false}],
   dataZoom:[{type:'inside',xAxisIndex:[0,1],start:Math.max(0,100-9000/bars.length),end:100,minValueSpan:8}],
   axisPointer:{link:[{xAxisIndex:'all'}]},tooltip:{trigger:'axis',confine:true,backgroundColor:'#10151ef6',borderColor:'#384454',textStyle:{color:'#f2f4fa'},formatter:p=>{
-    const b=bars[p[0].dataIndex];return dt(b[0])+' 北京时间<br>开 '+b[1]+'　收 '+b[2]+'<br>高 '+b[4]+'　低 '+b[3]+'<br>量 '+b[5]}},
+    const b=bars[p[0].dataIndex],t=chartText;
+    return dt(b[0])+' '+t.zone+'<br>'+t.open+' '+b[1]+'　'+t.close+' '+b[2]+
+     '<br>'+t.high+' '+b[4]+'　'+t.low+' '+b[3]+'<br>'+t.volume+' '+b[5]}},
   series:[{type:'candlestick',data:bars.map(b=>b.slice(1,5)),itemStyle:{color:green,color0:red,borderColor:green,borderColor0:red},
    markLine:{symbol:['none','none'],silent:true,data:lines}},
   ...[7,25].map((n,i)=>({type:'line',data:ma(n),symbol:'none',lineStyle:{width:1.25,color:i?'#ac94f9':'#e7b458'}})),
@@ -58,7 +114,7 @@ document.querySelectorAll('.job-chart[data-job-chart]').forEach(el=>{
   const count=Math.max(high_first.length,low_first.length);
   if(!count){el.style.display='none';return}
   chart=echarts.init(el);
-  chart.setOption({
+  themedChart(chart,{
    animation:false,color:['#f1ba58',green],
    legend:{textStyle:{color:'#c7d1df'}},
    tooltip:{trigger:'axis',confine:true,renderMode:'richText'},
@@ -66,7 +122,7 @@ document.querySelectorAll('.job-chart[data-job-chart]').forEach(el=>{
    xAxis:{type:'category',boundaryGap:false,data:Array.from({length:count},(_,i)=>i+1),
     axisLabel:{color:'#98a5b9'},axisTick:{show:false}},
    yAxis:{type:'value',scale:true,splitNumber:4,axisLabel:{color:'#98a5b9'},splitLine:{lineStyle:{color:'#252c38'}}},
-   series:[{name:'先高后低',type:'line',data:high_first},{name:'先低后高',type:'line',data:low_first}]
+   series:[{name:chartText.highFirst,type:'line',data:high_first},{name:chartText.lowFirst,type:'line',data:low_first}]
   });
  }
  if(details)details.addEventListener('toggle',render);
@@ -74,3 +130,57 @@ document.querySelectorAll('.job-chart[data-job-chart]').forEach(el=>{
  render();
 });
 if(document.body.dataset.live&&['overview','market','alerts'].includes(document.body.dataset.tab))setInterval(()=>{if(!document.hidden&&!document.activeElement.closest('form'))location.reload()},60000);
+
+const sandbox=$('#grid-sandbox');
+if(sandbox){
+ const price=Number(sandbox.dataset.price);
+ const status=$('#sandbox-status'), bar=$('#sandbox-bar'), metrics=$('#sandbox-metrics');
+ const input=name=>sandbox.querySelector('[name="'+name+'"]');
+ const labels={
+  zh:['区间内','承压','危险','强平缓冲','距最近边界','名义价值','暂无价格','请检查参数'],
+  ja:['レンジ内','要警戒','危険','清算までの余裕率','最も近いレンジ境界まで','想定元本','価格データがありません','入力値を確認してください'],
+  en:['In range','Under pressure','Danger','Liquidation buffer','Distance to nearest bound','Notional value','No price available','Check your inputs']
+ }[root.lang] || [];
+ const marker=document.createElement('span');
+ bar.append(marker);
+ const fmt=value=>Number(value.toPrecision(8));
+ if(price>0){
+  input('lower').value=fmt(price*.9);
+  input('upper').value=fmt(price*1.1);
+  input('leverage').value=3;
+  input('margin').value=1000;
+ }
+ function renderSandbox(){
+  const short=input('direction').value==='short';
+  const [lo,hi,lev,margin,ref]=['lower','upper','leverage','margin','liquidation'].map(k=>input(k).valueAsNumber);
+  const estimate=price*(1+(short?1:-1)/lev);
+  const liq=input('liquidation').value===''?estimate:ref;
+  input('liquidation').placeholder=Number.isFinite(estimate)&&estimate>=0?String(fmt(estimate)):'—';
+  metrics.replaceChildren();
+  marker.hidden=true;
+  const buffer=(liq-price)*(short?1:-1)*100/price;
+  const distance=Math.min(Math.abs(price-lo),Math.abs(price-hi))*100/price;
+  if(!(price>0&&lo>0&&hi>lo&&lev>=1&&margin>0&&liq>=0)||
+     ![buffer,distance,margin*lev].every(Number.isFinite)||input('liquidation').validity.badInput){
+   status.textContent=labels[price>0?7:6];
+   sandbox.dataset.level='invalid';
+   return;
+  }
+  const level=buffer<=5?2:buffer<=10||price<lo||price>hi||distance<=2?1:0;
+  sandbox.dataset.level=['safe','warning','danger'][level];
+  status.textContent=labels[level];
+  marker.hidden=false;
+  marker.style.left=Math.max(0,Math.min(1,(price-lo)/(hi-lo)))*100+'%';
+  [buffer.toFixed(2)+'%',distance.toFixed(2)+'%',(margin*lev).toFixed(2)+' USDT'].forEach((value,i)=>{
+   const cell=document.createElement('div'), label=document.createElement('small'), number=document.createElement('strong');
+   label.textContent=labels[i+3];
+   number.textContent=value;
+   cell.append(label,number);
+   metrics.append(cell);
+  });
+ }
+ status.setAttribute('aria-live','polite');
+ sandbox.addEventListener('input',renderSandbox);
+ sandbox.addEventListener('change',renderSandbox);
+ renderSandbox();
+}

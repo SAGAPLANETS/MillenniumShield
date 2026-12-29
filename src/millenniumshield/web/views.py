@@ -2,7 +2,7 @@ import hashlib
 import json
 import os
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from math import isfinite
@@ -19,6 +19,7 @@ from django.middleware.csrf import (
     get_token,
 )
 from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.timezone import now
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -44,6 +45,8 @@ from ..services.market import (
 from ..workers.collector import CAP, missing_permissions
 from ..workers.monitor import detect
 from ..workers.research import KINDS
+from development.collectors.step03_public_calendar import load_calendar_events
+from .i18n import LANGUAGES, get_tr, resolve_lang
 from .library import render_chapter
 from .models import (
     Audit,
@@ -58,16 +61,100 @@ from .models import (
 )
 from .origins import browser_origin
 
-NAV = {
-    "overview": "总览仪表盘",
-    "market": "行情中心",
-    "probability": "概率分析",
-    "risk": "风控中心",
-    "alerts": "告警中心",
-    "research": "研究中心",
-    "knowledge": "知识中心",
-    "system": "系统管理",
-}
+NAV = ("overview", "market", "probability", "risk", "alerts", "research", "knowledge", "system")
+
+
+@never_cache
+@require_GET
+def set_lang(request, code):
+    target = request.GET.get("next", "/")
+    if not (
+        target.startswith("/")
+        and not target.startswith("//")
+        and "\\" not in target
+        and url_has_allowed_host_and_scheme(target, allowed_hosts=set())
+    ):
+        target = "/"
+    return remember_language(redirect(target), code)
+
+
+def remember_language(response, code):
+    # A direct ?lang= link should survive navigation and form redirects too.
+    if code in LANGUAGES:
+        response.set_cookie("ms_lang", code, max_age=365 * 86400, path="/", samesite="Lax")
+    return response
+
+
+def language_context(request):
+    lang = resolve_lang(request)
+    query = request.GET.copy()
+    query.pop("lang", None)
+    return dict(lang=lang, tr=get_tr(lang), next_path=request.path + ("?" + query.urlencode() if query else ""))
+
+
+def bark_status():
+    """Expose only display fields from the local worker snapshot."""
+    try:
+        with (settings.DATA / "bark_state.json").open("rb") as stream:
+            raw = stream.read(1_048_577)
+        state = json.loads(raw) if len(raw) <= 1_048_576 else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(state, dict) or not isinstance(state.get("last_snapshots"), list):
+        return None
+
+    def number(value):
+        if type(value) in (int, float) and -1e12 < value < 1e12:
+            return value
+        return None
+
+    rows = []
+    for snap in state["last_snapshots"]:
+        if not isinstance(snap, dict) or snap.get("inst") not in ("BTC-USDT-SWAP", "ETH-USDT-SWAP"):
+            continue
+        integrity = snap.get("quote_integrity")
+        if not isinstance(integrity, str) or any(c in integrity for c in (":", "//", "\\", ".")):
+            integrity = "—"
+        rows.append(dict(
+            asset=snap["inst"][:3],
+            moves=[number(snap.get(f"move_{unit}_pct")) for unit in ("1m", "5m", "15m", "1h", "4h")],
+            basis=number(snap.get("basis_bps")),
+            integrity=integrity[:64],
+        ))
+        if len(rows) == 2:
+            break
+    try:
+        poll = datetime.fromisoformat(state["last_poll"]).isoformat(timespec="seconds")
+    except (TypeError, KeyError, ValueError):
+        poll = "—"
+    return dict(poll=poll, rows=rows) if rows else None
+
+
+def upcoming_events(clock):
+    path = settings.DATA / "calendar.json"
+    try:
+        if not path.is_file() or path.stat().st_size > 1_048_576:
+            return []
+        events = load_calendar_events(path)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return []
+    upcoming = []
+    for event in events:
+        try:
+            at = datetime.fromisoformat(event.scheduled_at_utc.replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                continue
+            at = at.astimezone(UTC)
+        except (ValueError, OverflowError):
+            continue
+        hours = (at - clock).total_seconds() / 3600
+        if 0 < hours <= 72:
+            upcoming.append(dict(
+                kind=event.event_type[:64], hours=hours,
+                utc=at.strftime("%Y-%m-%d %H:%M"),
+                bjt=(at + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M"),
+            ))
+    return sorted(upcoming, key=lambda item: item["hours"])
 
 
 def preview(req):
@@ -92,8 +179,8 @@ def private(fn):
     def call(req, *args, **kwargs):
         if not (verified(req) or preview(req)):
             if req.path.startswith("/api/"):
-                return JsonResponse({"error": "请登录"}, status=401)
-            return redirect("/login/")
+                return JsonResponse({"error": get_tr(resolve_lang(req))["sign_in_required"]}, status=401)
+            return remember_language(redirect("/login/"), req.GET.get("lang"))
         return fn(req, *args, **kwargs)
 
     return call
@@ -140,33 +227,27 @@ def csrf_token(req):
 @never_cache
 def csrf_failure(request, reason=""):
     details = {}
+    language = language_context(request)
+    tr = language["tr"]
     if reason.startswith(REASON_BAD_ORIGIN.partition("%s")[0]):
         code = "origin"
         raw = request.META.get("HTTP_ORIGIN", "")
         if raw == "null":
-            hint = "浏览器发送了空来源（null）。请在独立窗口直接打开登录页，检查隐私扩展或嵌入页面是否隐藏了来源。"
+            hint = tr["csrf_null"]
         elif raw.startswith("https://") and not request.is_secure():
-            hint = (
-                "浏览器使用 HTTPS，后端收到 HTTP。若由代理终止 TLS，请确认地址栏中的入口属于本服务，"
-                "将其完整 HTTPS 来源（含非默认端口）填入 MS_CSRF_ORIGIN，再重建 Web 容器。"
-            )
+            hint = tr["csrf_tls"]
         else:
-            hint = "提交来源与后端地址不一致。请核对浏览器地址栏和转发链路是否保留了域名与外部端口。"
+            hint = tr["csrf_host"]
         details = {
-            "origin": "null" if raw == "null" else browser_origin(raw) or "格式异常",
+            "origin": "null" if raw == "null" else browser_origin(raw) or tr["invalid"],
             "backend": browser_origin(f"{request.scheme}://{request.get_host()}"),
         }
     elif reason == REASON_NO_CSRF_COOKIE or reason.startswith("CSRF cookie "):
-        code = "cookie"
-        hint = (
-            "浏览器没有返回有效的验证 Cookie。请允许本站使用 Cookie，再重新打开页面。"
-        )
+        code, hint = "cookie", tr["csrf_cookie"]
     elif reason == REASON_CSRF_TOKEN_MISSING:
-        code = "missing"
-        hint = "提交内容缺少表单令牌。请重新打开页面后再提交。"
+        code, hint = "missing", tr["csrf_missing"]
     else:
-        code = "stale"
-        hint = "表单验证信息已过期或不匹配。请重新打开页面，使用新的动态码提交。"
+        code, hint = "stale", tr["csrf_stale"]
     target = {
         "/api/v1/collection/intent": "/system/",
         "/api/v1/research/jobs": "/research/",
@@ -175,7 +256,7 @@ def csrf_failure(request, reason=""):
     return render(
         request,
         "csrf_failure.html",
-        {"code": code, "hint": hint, "target": target, **details},
+        {**language, "code": code, "hint": hint, "target": target, **details},
         status=403,
     )
 
@@ -184,12 +265,12 @@ def csrf_failure(request, reason=""):
 @require_http_methods(["GET", "POST"])
 def signin(req):
     if not settings.PROD and os.getenv("MS_PREVIEW") == "1":
-        return HttpResponseForbidden("请运行 Admin.cmd 后访问 http://127.0.0.1:8798/")
+        return HttpResponseForbidden(get_tr(resolve_lang(req))["preview_login"])
     if req.method == "POST":
         if check(req, req.POST.get("password", ""), req.POST.get("otp", "").strip()):
             return redirect("/")
-        messages.error(req, "登录失败，请检查凭据或稍后再试。")
-    return render(req, "login.html")
+        messages.error(req, get_tr(resolve_lang(req))["failed"])
+    return remember_language(render(req, "login.html", language_context(req)), req.GET.get("lang"))
 
 
 @require_POST
@@ -353,7 +434,9 @@ def jobs(req):
 
 def context(req, tab):
     c = Control.read()
-    sources = {"history": "多年研究库", "live": "实时采集"}
+    language = language_context(req)
+    tr = language["tr"]
+    sources = {"history": tr["history"], "live": tr["live"]}
     meta = json.loads(
         (settings.ROOT / "docs/audits/V1_0_CLOSEOUT_SUMMARY.json").read_text(
             encoding="utf8"
@@ -361,7 +444,7 @@ def context(req, tab):
     )
     ids = {r["run_id"]: r["day"] for r in meta["completed_7_days"]}
     for x in Dataset.objects.exclude(name="history").order_by("imported"):
-        sources[x.name] = ids.get(x.name, x.name[:8]) + " 封存"
+        sources[x.name] = ids.get(x.name, x.name[:8]) + " " + tr["archive"]
     src = req.GET.get("source", mode())
     if src not in sources:
         raise Http404
@@ -370,9 +453,11 @@ def context(req, tab):
     if a not in assets:
         a = "BTC"
     return dict(
-        nav=NAV,
+        **language,
+        nav={key: tr[key] for key in NAV},
+        bark=bark_status(),
         tab=tab,
-        title=NAV[tab],
+        title=tr[tab],
         control=c,
         sources=sources,
         src=src,
@@ -431,6 +516,9 @@ def page(req, tab="overview"):
     ctx = context(req, tab)
     d = req.GET
     a, src, c = ctx["asset"], ctx["src"], ctx["control"]
+    hourly = {}
+    if tab == "overview":
+        ctx["upcoming"] = upcoming_events(ctx["clock"])
     if tab in ("overview", "market", "probability", "risk"):
         options = ["1H", "4H", "1D"] if src == "history" else list(MS)
         frame = d.get("interval", "1H") if tab == "market" else "1H"
@@ -440,8 +528,15 @@ def page(req, tab="overview"):
             summary(x, src, frame)
             for x in (ctx["assets"] if tab == "overview" else [a])
         ]
+        if frame == "1H":
+            hourly = {q["asset"]: q for q in values}
         m = next(x for x in values if x["asset"] == a)
         ctx.update(m=m, quotes=values, interval=frame, intervals=options)
+        if tab == "overview":
+            # Sparklines need only price history and change, not internal regime labels.
+            ctx["sparks"] = [
+                {"chart": q.get("chart", [])[-30:], "change": q.get("change")} for q in values
+            ]
         if not m.get("empty"):
             price = m["price"]
             cutoff = stamp(now()) if src == "live" else m["ts"]
@@ -504,6 +599,7 @@ def page(req, tab="overview"):
                 ctx["error"] = (
                     "无法计算。请检查区间、合约参数、数据新鲜度及连续样本量。"
                 )
+    ctx["ticker"] = [hourly.get(symbol) or summary(symbol, src) for symbol in ("BTC", "ETH")]
     if tab in ("overview", "alerts"):
         events = Event.objects.order_by("-started")
         ctx.update(
@@ -520,7 +616,6 @@ def page(req, tab="overview"):
                 )["completed_7_days"]
                 if x["run_id"] == src
             )
-            from datetime import datetime
 
             ctx["snapshot"] = detect(a, src, datetime.fromisoformat(end))
     if tab == "knowledge":
@@ -534,7 +629,6 @@ def page(req, tab="overview"):
     if tab == "research":
         tasks = list(Job.objects.order_by("-pk")[:30])
         for j in tasks:
-            j.display = json.dumps(j.result, indent=2, ensure_ascii=False)
             j.title = KINDS.get(j.kind)
             j.view = job_view(j)
         ctx.update(kinds=KINDS, tasks=tasks)
@@ -553,4 +647,4 @@ def page(req, tab="overview"):
             budget=Request.objects.filter(at__gte=now() - timedelta(hours=24)).count(),
             cap=CAP,
         )
-    return render(req, "base.html", ctx)
+    return remember_language(render(req, "base.html", ctx), req.GET.get("lang"))

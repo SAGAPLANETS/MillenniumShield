@@ -1,48 +1,98 @@
-{% load static %}<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}} · 千禧年之盾</title><link rel="icon" href="/static/shield.svg"><link rel="stylesheet" href="/static/app.css"><script defer src="/static/vendor/echarts.min.js"></script><script defer src="/static/app.js"></script><script defer src="/static/forms.js"></script></head>
+{% load static ui %}<!doctype html><html lang="{{ lang }}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}} · {{ tr.brand }}</title><link rel="icon" href="/static/shield.svg"><link rel="stylesheet" href="/static/app.css"><script defer src="/static/vendor/echarts.min.js"></script><script defer src="/static/app.js"></script><script defer src="/static/forms.js"></script></head>
 <body data-tab="{{tab}}" data-live="{% if src == 'live' %}1{% endif %}">
-<aside id="rail"><div class="brand"><img src="/static/shield.svg" alt=""><div>千禧年之盾<small>MILLENNIUM SHIELD</small></div></div>
-<nav>{% for k,v in nav.items %}{% if forloop.first %}<label>监控与分析</label>{% elif forloop.counter == 5 %}<label>研究与管理</label>{% endif %}<a href="{% if k == 'overview' %}/{% else %}/{{k}}/{% endif %}" class="{% if tab == k %}chosen{% endif %}"><i data-icon="{{k}}"></i>{{v}}{% if k == 'alerts' and active %}<b>{{active}}</b>{% endif %}</a>{% endfor %}</nav>
-<div class="foot"><div class="lock"><i data-icon="lock"></i> 自动交易已禁用</div>
-{% if preview %}<span>本机只读预览</span> · 管理请运行 Admin.cmd{% else %}<form method="post" action="/logout/">{% csrf_token %}管理员 <button class="plain">退出登录</button></form>{% endif %}</div></aside>
-<main><header><button class="mobile" id="menu" aria-label="导航"><i data-icon="menu"></i></button><strong>{{title}}</strong><div class="spacer"></div>
-<a class="state" href="/system/"><em class="{% if control.state == '运行中' %}green{% endif %}"></em>采集 · {{control.display_state}}</a><time>北京时间 &nbsp;{{clock|date:"m/d H:i:s"}}</time><a class="bell" href="/alerts/" aria-label="告警"><i data-icon="alerts"></i></a></header>
+<aside id="rail"><div class="brand"><img src="/static/shield.svg" alt=""><div>{{ tr.brand }}<small>MILLENNIUM SHIELD</small></div></div>
+<nav>{% for k,v in nav.items %}{% if forloop.first %}<label>{{ tr.monitor }}</label>{% elif forloop.counter == 5 %}<label>{{ tr.manage }}</label>{% endif %}<a href="{% if k == 'overview' %}/{% else %}/{{k}}/{% endif %}" class="{% if tab == k %}chosen{% endif %}"><i data-icon="{{k}}"></i>{{v}}{% if k == 'alerts' and active %}<b>{{active}}</b>{% endif %}</a>{% endfor %}</nav>
+<div class="foot"><div class="lock"><i data-icon="lock"></i> {{ tr.trade_off }}</div>
+{% if preview %}<span>{{ tr.preview }}</span> · {{ tr.admin_hint }}{% else %}<form method="post" action="/logout/">{% csrf_token %}{{ tr.admin }} <button class="plain">{{ tr.logout }}</button></form>{% endif %}</div></aside>
+<main>
+<div class="row top-ticker" role="region" aria-label="{{ tr.ticker }}">
+  {% for q in ticker %}
+    <span><strong>{{ q.asset }}</strong> {{ q.price|floatformat:"2g"|default:"—" }}
+      {% if q.change != None %}<small class="{% if q.change < 0 %}down{% else %}up{% endif %}">{{ q.change|floatformat:2 }}%</small>{% endif %}
+    </span>
+  {% endfor %}
+  <a class="pill" href="/system/">{{ tr.collector }} · {% if control.enabled and control.state == "运行中" %}{{ tr.live }}{% else %}{{ tr.history }}{% endif %}</a>
+  <span class="pill">{% if bark %}Bark {{ tr.online }} · {{ bark.poll }}{% else %}{{ tr.bark_off }}{% endif %}</span>
+  <div class="spacer"></div>
+  {% include "preferences.html" %}
+</div>
+<header><button class="mobile" id="menu" aria-label="{{ tr.navigation }}"><i data-icon="menu"></i></button><strong>{{title}}</strong><div class="spacer"></div>
+<a class="state" href="/system/"><em class="{% if control.state == '运行中' %}green{% endif %}"></em>{{ tr.collector }} · {{control.display_state|ui:lang}}</a><time>{{ tr.bjt }} &nbsp;{{clock|date:"m/d H:i:s"}}</time><a class="bell" href="/alerts/" aria-label="{{ tr.alert_link }}"><i data-icon="alerts"></i></a></header>
 <div class="content">
-{% for msg in messages %}<div class="info">{{msg}}</div>{% endfor %}
+{% for msg in messages %}<div class="info">{{msg|ui:lang}}</div>{% endfor %}
 {% if tab in 'overview,market,risk,probability,alerts' %}
-<div class="toolbar"><div><h1>{% if tab == 'overview' %}市场总览{% elif tab == 'market' %}行情图表{% elif tab == 'risk' %}网格压力测试{% elif tab == 'probability' %}目标价触达概率{% else %}告警与投递{% endif %}</h1>
-<div class="sub">{% if src != 'live' %}<span class="amber">历史回放</span> · {% elif not m.fresh and tab != 'alerts' %}<span class="amber">等待新数据</span> · {% endif %}{% if m.asof %}截至 {{m.asof}} 北京时间{% else %}实时告警与历史回放分开记录{% endif %}</div></div>
-<form class="inline" method="get" data-filter>{% if tab != 'overview' %}<select aria-label="合约" name="asset">{% for x in assets %}<option {% if x == asset %}selected{% endif %}>{{x}}</option>{% endfor %}</select>{% else %}<input type="hidden" name="asset" value="{{asset}}">{% endif %}
-<select name="source" aria-label="数据来源">{% for k,v in sources.items %}<option value="{{k}}" {% if k == src %}selected{% endif %}>{{v}}</option>{% endfor %}</select><button class="square" aria-label="刷新"><i data-icon="refresh"></i></button></form></div>
+<div class="toolbar"><div><h1>{% if tab == 'overview' %}{{ tr.market_overview }}{% elif tab == 'market' %}{{ tr.charts }}{% elif tab == 'risk' %}{{ tr.stress_test }}{% elif tab == 'probability' %}{{ tr.touch_title }}{% else %}{{ tr.deliveries }}{% endif %}</h1>
+<div class="sub">{% if src != 'live' %}<span class="amber">{{ tr.replay }}</span> · {% elif not m.fresh and tab != 'alerts' %}<span class="amber">{{ tr.waiting }}</span> · {% endif %}{% if m.asof %}{{ tr.as_of }} {{m.asof}} {{ tr.bjt }}{% else %}{{ tr.separate }}{% endif %}</div></div>
+<form class="inline" method="get" data-filter>
+  {% if request.GET.lang %}<input type="hidden" name="lang" value="{{ lang }}">{% endif %}
+  <select name="asset" aria-label="{{ tr.asset }}">
+    {% if tab == 'overview' %}
+      {% for q in quotes %}
+        <option value="{{ q.asset }}"{% if q.asset == asset %} selected{% endif %}>{{ q.asset }} / USDT{% if not q.empty %} · {{ q.price|floatformat:"2u" }}{% if q.change != None %} ({% if q.change > 0 %}+{% endif %}{{ q.change|floatformat:"2u" }}%){% endif %}{% endif %}</option>
+      {% endfor %}
+    {% else %}
+      {% for x in assets %}<option{% if x == asset %} selected{% endif %}>{{ x }}</option>{% endfor %}
+    {% endif %}
+  </select>
+  <select name="source" aria-label="{{ tr.source }}">{% for k,v in sources.items %}<option value="{{k}}" {% if k == src %}selected{% endif %}>{{v}}</option>{% endfor %}</select>
+  <button class="square" aria-label="{{ tr.refresh }}"><i data-icon="refresh"></i></button>
+</form></div>
 {% endif %}
-{% if tab == 'overview' %}<div class="quotes">{% for q in quotes %}<a class="card quote {% if asset == q.asset %}focus{% endif %}" href="?asset={{q.asset}}&source={{src}}">
-<div class="row"><b class="coin {{q.asset}}">{% if q.asset == 'BTC' %}₿{% elif q.asset == 'ETH' %}◆{% elif q.asset == 'SOL' %}≋{% elif q.asset == 'XAU' %}Au{% else %}Ag{% endif %}</b><strong>{{q.asset}}</strong><small>/ USDT</small></div>
-{% if q.empty %}<p>暂无数据</p>{% else %}<div class="num">{{q.price|floatformat:"2g"}}</div><div class="row"><span class="{% if q.change < 0 %}down{% else %}up{% endif %}">{% if q.change != None %}{% if q.change > 0 %}+{% endif %}{{q.change|floatformat:2}}%{% else %}—{% endif %}</span><small>24h</small><span class="spark" data-index="{{forloop.counter0}}"></span></div>{% endif %}</a>{% endfor %}</div>{{quotes|json_script:"quotes"}}
+{% if tab == 'overview' %}
+{% if upcoming %}
+<section class="card amber macro-calendar">
+  <h2 class="amber">{{ tr.calendar }}</h2>
+  {% for ev in upcoming %}
+    <div class="row"><strong>{{ ev.kind|ui:lang }}</strong><span>{{ ev.bjt }} {{ tr.bjt }}</span><span>{{ ev.utc }} UTC</span><b class="amber">{{ tr.remaining }} {{ ev.hours|floatformat:1 }}h</b></div>
+  {% endfor %}
+</section>
 {% endif %}
-{% if m.empty %}<section class="card empty"><h2>暂无合格行情</h2><p>当前来源缺少闭合 K 线。切换至多年研究库或检查采集状态。</p><a href="?source=history">查看历史研究库 →</a></section>{% endif %}
+<details class="asset-panel">
+  <summary>
+    <span class="current-quote">
+      {% for q in quotes %}{% if q.asset == asset %}{% include "quote.html" %}{% endif %}{% endfor %}
+    </span>
+    <span class="asset-toggle">
+      <span class="expand">{{ tr.all_assets }} ({{ assets|length }})</span>
+      <span class="collapse">{{ tr.collapse_assets }}</span>
+    </span>
+  </summary>
+  <div class="quotes">
+    {% for q in quotes %}
+      <a class="card quote{% if asset == q.asset %} focus{% endif %}" href="?asset={{ q.asset }}&amp;source={{ src|urlencode }}{% if request.GET.lang %}&amp;lang={{ lang }}{% endif %}"{% if asset == q.asset %} aria-current="true"{% endif %}>
+        {% include "quote.html" %}
+      </a>
+    {% endfor %}
+  </div>
+</details>
+{{ sparks|json_script:"quotes" }}
+{% endif %}
+{% if m.empty %}<section class="card empty"><h2>{{ tr.no_prices }}</h2><p>{{ tr.no_candles }}</p><a href="?source=history">{{ tr.view_history }} →</a></section>{% endif %}
 {% if tab == 'overview' or tab == 'market' %}{% if not m.empty %}
 <div class="cockpit-strip">
-  <div{% if cockpit.basis_warn %} class="basis-warn"{% endif %}><small>永续基差 · bps</small>
+  <div{% if cockpit.basis_warn %} class="basis-warn"{% endif %}><small>{{ tr.perp_basis }} · bps</small>
     <strong>{% if cockpit.basis_bps != None %}{{cockpit.basis_bps|floatformat:2}}{% else %}—{% endif %}</strong></div>
-  <div><small>资金费率 · bps/8H</small>
+  <div><small>{{ tr.funding }} · bps/8H</small>
     <strong>{% if cockpit.funding_bps != None %}{{cockpit.funding_bps|floatformat:3}}{% else %}—{% endif %}</strong></div>
-  <div><small>持仓量 OI · 张</small><strong>{{cockpit.oi_value|default_if_none:"—"}}</strong></div>
-  <div><small>24H 振幅</small>
+  <div><small>{{ tr.oi }}</small><strong>{{cockpit.oi_value|default_if_none:"—"}}</strong></div>
+  <div><small>{{ tr.range_24h }}</small>
     <strong>{% if cockpit.range_24h_pct != None %}{{cockpit.range_24h_pct|floatformat:2}}%{% else %}—{% endif %}</strong></div>
-  <div><small>区间分位 · {{cockpit.pos_label}}</small>{% if cockpit.pos_24h_pct != None %}<strong>{{cockpit.pos_24h_pct|floatformat:1}}%</strong>
+  <div><small>{{ tr.range_position }} · {{cockpit.pos_label|ui:lang}}</small>{% if cockpit.pos_24h_pct != None %}<strong>{{cockpit.pos_24h_pct|floatformat:1}}%</strong>
     <div class="bar-track"><div class="bar-fill" style="width:{{cockpit.pos_24h_pct|floatformat:'1u'}}%"></div></div>{% else %}<strong>—</strong>{% endif %}</div>
-  <div><small>美债 10Y 收益率</small>
+  <div><small>{{ tr.us_yield }}</small>
     <strong>{% if cockpit.us10y %}{{cockpit.us10y.value|floatformat:2}}% <small>{{cockpit.us10y.date}}</small>{% else %}—{% endif %}</strong></div>
 </div>
 <div class="split"><section class="card plot">
-<div class="row"><h2>{{asset}} / USDT</h2><span class="pill">永续</span><div class="spacer"></div>{% if tab == 'market' %}<div class="tabs">{% for x in intervals %}<a class="{% if x == interval %}selected{% endif %}" href="?asset={{asset}}&source={{src}}&interval={{x}}">{{x}}</a>{% endfor %}</div>{% else %}<a class="link" href="/market/?asset={{asset}}&source={{src}}">行情详情 ↗</a>{% endif %}</div>
-<div class="row legend">{{interval}} · 价格与成交量 <span class="amber">━ MA 7</span><span class="purple">━ MA 25</span></div>
-<div id="priceChart" aria-label="K 线和成交量图"></div>{{chart|json_script:"chart"}}{{overlays|json_script:"overlays"}}</section>
-<section class="card side"><div class="row"><i data-icon="risk"></i><h2>市场状态</h2></div><div class="regime"><span>{{m.code|default:"—"}}</span><h2>{{m.regime}}</h2><small>{{asset}} · {{interval}} 状态识别</small></div>
-<dl><dt>方向</dt><dd>{{m.trend}}</dd><dt>最近 24 根最高</dt><dd>{{m.high|floatformat:"2g"}}</dd><dt>最近 24 根最低</dt><dd>{{m.low|floatformat:"2g"}}</dd><dt>正式预测</dt><dd class="amber">弃权</dd></dl>
-<a class="primary full" href="/probability/?asset={{asset}}&source={{src}}">计算触达概率 &nbsp; →</a></section></div>
-{% if tab == 'market' %}<section class="card"><h2>行情快照及衍生品</h2><p>仅展示当前来源中实际记录的指标，请注意时间差。</p>{% for name,val,at in extra %}<div class="record"><span>{{name}}</span><strong>{{val}}</strong><small>{{at}}</small></div>{% empty %}<p>缺少匹配的快照或衍生品记录。</p>{% endfor %}</section>{% endif %}
+<div class="row"><h2>{{asset}} / USDT</h2><span class="pill">{{ tr.perp }}</span><div class="spacer"></div>{% if tab == 'market' %}<div class="tabs">{% for x in intervals %}<a class="{% if x == interval %}selected{% endif %}" href="?asset={{asset}}&source={{src}}&interval={{x}}">{{x}}</a>{% endfor %}</div>{% else %}<a class="link" href="/market/?asset={{asset}}&source={{src}}">{{ tr.market_detail }} ↗</a>{% endif %}</div>
+<div class="row legend">{{interval}} · {{ tr.price_volume }} <span class="amber">━ MA 7</span><span class="purple">━ MA 25</span></div>
+<div id="priceChart" aria-label="{{ tr.candle_chart }}"></div>{{chart|json_script:"chart"}}{{overlays|json_script:"overlays"}}</section>
+<section class="card side"><div class="row"><i data-icon="risk"></i><h2>{{ tr.regime }}</h2></div><div class="regime"><span>{{m.code|default:"—"}}</span><h2>{{m.regime|ui:lang}}</h2><small>{{asset}} · {{interval}} {{ tr.classification }}</small></div>
+<dl><dt>{{ tr.bias }}</dt><dd>{{m.trend|ui:lang}}</dd><dt>{{ tr.high_24 }}</dt><dd>{{m.high|floatformat:"2g"}}</dd><dt>{{ tr.low_24 }}</dt><dd>{{m.low|floatformat:"2g"}}</dd><dt>{{ tr.forecast }}</dt><dd class="amber">{{ tr.abstain }}</dd></dl>
+<a class="primary full" href="/probability/?asset={{asset}}&source={{src}}">{{ tr.compute_touch }} &nbsp; →</a></section></div>
+{% if tab == 'market' %}<section class="card"><h2>{{ tr.snapshots }}</h2><p>{{ tr.snapshot_hint }}</p>{% for name,val,at in extra %}<div class="record"><span>{{name|ui:lang}}</span><strong>{{val}}</strong><small>{{at}}</small></div>{% empty %}<p>{{ tr.no_snapshot }}</p>{% endfor %}</section>{% endif %}
 {% endif %}{% endif %}
-{% if error %}<div class="info">{{error}}</div>{% endif %}
+{% if error %}<div class="info">{{error|ui:lang}}</div>{% endif %}
+{% if tab == 'overview' %}{% include "bark.html" %}{% endif %}
 {% include "tools.html" %}{% include "operations.html" %}
-<footer>千禧年之盾 &nbsp; / &nbsp; 研究与风险监测 <span>北京时间 · 只读行情 · 禁止交易</span></footer>
+<footer>{{ tr.brand }} &nbsp; / &nbsp; {{ tr.research_risk }} <span>{{ tr.bjt }} · {{ tr.read_only }}</span></footer>
 </div></main></body></html>

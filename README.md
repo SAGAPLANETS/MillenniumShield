@@ -1,7 +1,7 @@
-# 🛡️ 千禧年之盾 · MillenniumShield `v1.2.0`
+# 🛡️ 千禧年之盾 · MillenniumShield
 
 [![Release](https://img.shields.io/badge/release-v1.2.0-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.2.0)
-[![Tests](https://img.shields.io/badge/tests-267%2F267%20passing-brightgreen?style=flat-square)](#代码结构与验证)
+[![Tests](https://img.shields.io/badge/tests-285%2F285%20passing-brightgreen?style=flat-square)](#代码结构与验证)
 [![Stack](https://img.shields.io/badge/Python%203.13%20%7C%20Django%205.2-3776ab?style=flat-square)](#架构总览)
 [![History](https://img.shields.io/badge/history-1%2C059%2C797%20bars-6f42c1?style=flat-square)](#从旧版或独立数据包恢复)
 [![Safety](https://img.shields.io/badge/AUTO__TRADE-PROHIBITED-d73a49?style=flat-square)](#安全与认识论边界)
@@ -14,7 +14,7 @@
 
 ## ✨ `v1.0.0 → v1.2.0` 升级一览
 
-| 升级维度 | `v1.0.0`（2026-12-24） | `v1.2.0`（2026-12-28 · 当前版本） |
+| 升级维度 | `v1.0.0`（2026-12-24） | `v1.2.0`（2026-12-28 · 已发布） |
 | :--- | :--- | :--- |
 | **交互界面** | 命令行快捷脚本（`run.py`） | **8 大页面「风险驾驶舱」Web 指挥中心**（微观/宏观底牌条、K 线警戒线叠加、24H/72H/7D 多期限与双边先触赛跑、研究中心 ECharts 双路径权益曲线、小数张网格回测） |
 | **安全认证** | 本地命令行无鉴权 | **独立 `owner` 密码（≥12位）+ TOTP 双重认证 + 8 个一次性恢复码** + 敏感操作二次校验 |
@@ -53,11 +53,15 @@ flowchart LR
 
 ### 八大页面速览
 
+`main` 分支的登录页和 Web 指挥中心支持简体中文、英语和日语。默认使用简体中文，点击页面顶部的 **中文 / EN / 日本語** 可切换语言，浏览器会记住选择。也可以通过 `/?lang=en` 或 `/?lang=ja` 直接进入对应语言的界面。
+
+研究结果、告警记录和管理日志按界面语言显示，原始记录保持不变。知识库目录随界面切换，章节正文保留中文原文。
+
 | 页面 | 功能说明 |
 | :--- | :--- |
-| **总览仪表盘 / 行情中心** | 切换品种、多年研究库与旧版现场批次，查看收盘价、成交量及均线（北京时间显示） |
+| **总览仪表盘 / 行情中心** | 下拉切换品种，展开查看全部行情卡片。查看宏观日历、Bark 监控状态、K 线和成交量（北京时间） |
 | **概率分析** | 设置目标价与期限，对比历史样本频率与解析模型估计，显式标注有效独立样本与拒答原因 |
-| **风控中心** | 调整假设参数进行压力测试（不读取交易所真实持仓，无下单接口） |
+| **风控中心** | 通过网格沙盘查看清算缓冲与区间边界，调整假设参数进行压力测试（不读取真实持仓，无下单接口） |
 | **告警中心** | 核对事件触发、恢复及通知投递记录（历史回放绝不触发实时推送） |
 | **研究中心** | 管理员可提交/取消 BTC、ETH 四类离线回放任务，追踪参数、样本截止时间与结果 |
 | **知识中心** | 站内阅读 [10 卷可证伪研究知识库](knowledge_base/README.md)（含 40+ 跨章案例锚点跳转） |
@@ -92,7 +96,7 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 - `src/development/`：完整保留并迁移的旧版核心量化模型、微观告警与审计算法（迁移边界见 [docs/migration.md](docs/migration.md)，旧版审计归档见 [docs/audits/](docs/audits/)）。
 - `knowledge_base/`：[10 卷研究级可证伪知识库](knowledge_base/README.md) 与一键复现统计脚本 [reproduce_kb_stats.py](knowledge_base/research_scripts/reproduce_kb_stats.py)。
 - `deploy/`：完整 Podman Compose 容器部署与 Linux 原生部署方案（[Podman 手册](deploy/podman/README.md) / [Linux 原生手册](deploy/README.md)）。
-- **全量回归测试（267 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与 Bark 守护 `64/64 OK` + 旧版核心 `203/203 OK`）。
+- **全量回归测试（285 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与 Bark 守护 `82/82 OK` + 旧版核心 `203/203 OK`）。
 - **重新构建发行包**：`.\.venv\Scripts\python.exe scripts/build_release.py`。
 
 ---

@@ -1,22 +1,24 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="{{ lang }}" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>提交未通过验证 · 千禧年之盾</title>
+  <title>{{ tr.csrf }} · {{ tr.brand }}</title>
   <link rel="stylesheet" href="/static/app.css">
-</head>
+<script defer src="/static/app.js"></script></head>
 <body class="login">
   <section class="card">
-    <div class="brand"><img src="/static/shield.svg" alt="">千禧年之盾</div>
-    <h1>本次操作未执行</h1>
+    {% include "preferences.html" %}
+
+    <div class="brand"><img src="/static/shield.svg" alt="">{{ tr.brand }}</div>
+    <h1>{{ tr.blocked }}</h1>
     <p>{{ hint }}</p>
     {% if origin %}
-    <p>浏览器 Origin<br><code>{{ origin }}</code></p>
-    <p>后端协议与 Host<br><code>{{ backend|default:"格式异常" }}</code></p>
+    <p>{{ tr.origin }}<br><code>{{ origin }}</code></p>
+    <p>{{ tr.backend }}<br><code>{{ backend|default:tr.invalid }}</code></p>
     {% endif %}
     <p><small>403 · CSRF / {{ code }}</small></p>
-    <a class="link" href="{{ target }}">重新打开页面 →</a>
+    <a class="link" href="{{ target }}">{{ tr.retry }} →</a>
   </section>
 </body>
 </html>

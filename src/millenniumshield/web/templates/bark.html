@@ -1,0 +1,18 @@
+{% load ui %}
+<section class="card bark-status">
+  <h2>{{ tr.bark_title }}</h2>
+  {% if bark %}
+  <p>{{ tr.poll }} · {{ bark.poll }}</p>
+  <table>
+    <thead><tr><th>{{ tr.asset }}</th><th>1m</th><th>5m</th><th>15m</th><th>1H</th><th>4H</th><th>{{ tr.basis }} (bps)</th><th>{{ tr.integrity }}</th></tr></thead>
+    <tbody>
+    {% for row in bark.rows %}
+      <tr><th scope="row">{{ row.asset }}</th>
+        {% for move in row.moves %}<td>{% if move != None %}{{ move|floatformat:2 }}%{% else %}—{% endif %}</td>{% endfor %}
+        <td>{{ row.basis|floatformat:2|default:"—" }}</td><td>{{row.integrity|ui:lang}}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>{{ tr.bark_empty }}</p>{% endif %}
+</section>

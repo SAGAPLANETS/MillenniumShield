@@ -1,0 +1,14 @@
+<span class="row quote-pair">
+  <b class="coin {{ q.asset }}" aria-hidden="true">{% if q.asset == 'BTC' %}₿{% elif q.asset == 'ETH' %}◆{% elif q.asset == 'SOL' %}≋{% elif q.asset == 'XAU' %}Au{% elif q.asset == 'XAG' %}Ag{% else %}{{ q.asset|first }}{% endif %}</b>
+  <strong>{{ q.asset }}</strong><small>/ USDT</small>
+</span>
+{% if q.empty %}
+  <small>{{ tr.no_data }}</small>
+{% else %}
+  <span class="num">{{ q.price|floatformat:"2g" }}</span>
+  <span class="row quote-move">
+    <span class="{% if q.change < 0 %}down{% else %}up{% endif %}">{% if q.change != None %}{% if q.change > 0 %}+{% endif %}{{ q.change|floatformat:2 }}%{% else %}—{% endif %}</span>
+    <small>24h</small>
+  </span>
+  <span class="spark" data-index="{{ forloop.counter0 }}" aria-hidden="true"></span>
+{% endif %}

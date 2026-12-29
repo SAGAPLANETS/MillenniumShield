@@ -3,6 +3,7 @@ from django.urls import path
 from . import views as v
 
 urlpatterns = [
+    path("lang/<str:code>/", v.set_lang, name="set_lang"),
     path("login/", v.signin),
     path("logout/", v.signout),
     path("api/v1/csrf", v.csrf_token),

@@ -1,0 +1,6 @@
+<div class="row preferences">
+  <a lang="zh" href="/lang/zh/?next={{ next_path|urlencode }}"{% if lang == 'zh' %} class="selected" aria-current="true"{% endif %}>中文</a>
+  <a lang="en" href="/lang/en/?next={{ next_path|urlencode }}"{% if lang == 'en' %} class="selected" aria-current="true"{% endif %}>EN</a>
+  <a lang="ja" href="/lang/ja/?next={{ next_path|urlencode }}"{% if lang == 'ja' %} class="selected" aria-current="true"{% endif %}>日本語</a>
+  <button type="button" id="theme-toggle" data-theme-toggle aria-label="{{ tr.theme }}">{{ tr.dark }} / {{ tr.light }}</button>
+</div>
