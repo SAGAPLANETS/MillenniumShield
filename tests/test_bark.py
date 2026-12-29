@@ -161,8 +161,11 @@ class BarkWorkerTests(SimpleTestCase):
         hit2 = bark.check_once(cfg, st, dry_run=True, injected_snapshots=[_snap(swap=1651.0, spot=1651.0, mark=1651.0)], now_ts_override=t0 + 60)
         self.assertEqual((len(hit2), hit2[0]["type"]), (1, "PRICE_LINE"))
 
-    def test_offline_failure_and_recovery_alerts(self):
+    @patch.object(bark, "fetch_snapshot")
+    def test_offline_failure_and_recovery_alerts(self, fetch):
         cfg = copy.deepcopy(bark.DEFAULT_CONFIG)
+        # Only ETH has an injected failure. Keep the other feed deterministic and offline.
+        fetch.return_value = _snap(inst="BTC-USDT-SWAP", ccy="BTC")
         cfg["offline_monitor"]["consecutive_failures_to_alert"] = 3
         st = {}
         t0 = 4_000_000.0
@@ -172,6 +175,7 @@ class BarkWorkerTests(SimpleTestCase):
                 [],
             )
         off = bark.check_once(cfg, st, dry_run=True, injected_errors={"ETH-USDT-SWAP": "timeout"}, now_ts_override=t0 + 30)
+        self.assertEqual([c.args[0] for c in fetch.call_args_list], ["BTC-USDT-SWAP"] * 3)
         self.assertEqual((len(off), off[0]["type"], off[0]["tier"]), (1, "MONITOR_OFFLINE", 1))
         rec = bark.check_once(cfg, st, dry_run=True, injected_snapshots=[_snap()], now_ts_override=t0 + 60)
         self.assertEqual((len(rec), rec[0]["type"], rec[0]["tier"]), (1, "MONITOR_RECOVERED", 1))

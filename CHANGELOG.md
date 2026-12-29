@@ -12,7 +12,31 @@
 
 ## 工程版本记录（基于真实提交与封箱证据）
 
-> 所有 `v1.0`、`v1.1` 与 `v1.2` 里程碑均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+> 从 `v1.0` 到 `v1.3` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+
+---
+
+## [v1.3.0](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.3.0) — 2026-12-29 · 三语指挥中心与交互式网格沙盘
+
+### 新增
+
+- 登录页和 8 个 Web 页面支持简体中文、英语和日语。语言选择会保留当前页面与筛选条件，浏览器记住语言和深浅主题偏好。
+- 总览按品种显示价格、24 小时涨跌幅和迷你走势。下拉框可直接切换品种，展开面板可查看全部行情卡片。
+- 总览展示未来 72 小时内的日历事件及倒计时。总览和告警中心可查看 Bark 最近轮询时间、各周期价格变动、基差和行情完整性。
+- 风控中心增加交互式网格沙盘。调整方向、价格区间、杠杆和保证金，即可查看清算缓冲、距最近边界的距离及名义价值。沙盘在浏览器内计算，不连接账户。
+
+### 修复
+
+- 补齐市场局面、采集预检、研究结果、告警与投递历史、管理日志及表单错误的英日文显示。研究 JSON 和历史消息仅翻译展示副本，保留原始记录。
+- 修复 K 线提示、24 小时高低点、目标价标线与权益曲线图例混用语言的问题。知识库目录随界面切换，章节正文保留简体中文。
+- 修复中等宽度下行情卡片横向滚动、窄屏选择框显示和图表切换主题时的渲染问题。
+- Bark 断联与恢复测试改用模拟 BTC 行情，避免真实价格波动干扰 ETH 断联断言。生产告警逻辑保持不变。
+
+### 升级与验证
+
+- 从 v1.2.0 升级无需新增数据库迁移。保留既有配置及数据，沿用原 Ed25519 公钥。自动交易继续禁用，`AUTO_TRADE=PROHIBITED`。
+- [全量回归](scripts/regression.py) 通过 285 项，包括平台测试 82 项和核心测试 203 项。另用 Chromium 对英语和日语各检查 8 个页面、6 种宽度和 2 种主题。
+- [下载签名部署包与校验文件](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.3.0) · [查看与 v1.2.0 的差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.2.0...v1.3.0)
 
 ---
 
