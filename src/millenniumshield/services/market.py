@@ -163,6 +163,16 @@ def extras(a, src, cutoff):
     return data
 
 
+def _position_zone(pos):
+    if pos is None:
+        return "unknown"
+    if pos <= 25:
+        return "low"
+    if pos >= 75:
+        return "high"
+    return "mid"
+
+
 def cockpit_metrics(a, src, m, cutoff):
     points = _points(a, src, cutoff).values_list("value", flat=True)
 
@@ -207,9 +217,75 @@ def cockpit_metrics(a, src, m, cutoff):
         oi_value=f"{float(oi):,.0f}" if oi is not None else None,
         range_24h_pct=amplitude,
         pos_24h_pct=pos,
-        pos_label="—" if pos is None else "低位区间" if pos < 20 else "高位区间" if pos > 80 else "中位区间",
+        pos_label={"low": "低位区间", "mid": "中位区间", "high": "高位区间", "unknown": "—"}[
+            _position_zone(pos)
+        ],
         us10y=dict(value=round(float(treasury.value), 2), date=human(treasury.ts)[:10])
         if treasury else None,
+    )
+
+
+def shield_posture(summary_data, cockpit_data, upcoming_events):
+    """Classify one snapshot without fetching data or issuing a forecast."""
+    trend = {"偏强": "bullish", "偏弱": "bearish"}.get(summary_data.get("trend"), "neutral")
+    zone = _position_zone(cockpit_data.get("pos_24h_pct"))
+    funding = cockpit_data.get("funding_bps")
+    basis = cockpit_data.get("basis_bps")
+    shorts = (funding is not None and funding <= -0.2) or (basis is not None and basis <= -10)
+    longs = (funding is not None and funding >= 1.5) or (basis is not None and basis >= 12)
+    # A single label cannot express opposing extremes. Keep both flags for the decision.
+    sentiment = "short_crowded" if shorts else "long_crowded" if longs else "balanced"
+    hazards = []
+    if summary_data.get("code") == "R4":
+        hazards.append("shock")
+    if cockpit_data.get("basis_warn"):
+        hazards.append("basis_alert")
+    near_event = any(0 < event["hours"] <= 24 for event in upcoming_events)
+    if near_event:
+        hazards.append("event_near")
+
+    if hazards:
+        stance = "DEFENSIVE"
+        reasons = hazards + ["risk_first"]
+    elif trend == "neutral":
+        stance = "RANGE_NEUTRAL"
+        reasons = ["no_direction", "range_study"]
+    else:
+        bullish = trend == "bullish"
+        conflicts = []
+        if zone == "unknown":
+            conflicts.append("missing_range")
+        elif bullish and zone == "high":
+            conflicts.append("at_top")
+        elif not bullish and zone == "low":
+            conflicts.append("at_bottom")
+        if shorts and longs:
+            conflicts.append("opposing")
+        elif bullish and longs:
+            conflicts.append("crowded_longs")
+        elif not bullish and shorts:
+            conflicts.append("crowded_shorts")
+
+        if conflicts:
+            stance = "CONFLICT_WAIT"
+            reasons = ["uptrend" if bullish else "downtrend", *conflicts]
+        else:
+            stance = "BULLISH_ALIGN" if bullish else "BEARISH_ALIGN"
+            reasons = ["up_room" if bullish else "down_room"]
+            if funding is None and basis is None:
+                reasons.append("missing_sentiment")
+            else:
+                reasons.append("no_long_pressure" if bullish else "no_short_pressure")
+
+    if upcoming_events and not near_event:
+        reasons.append("event_later")
+    return dict(
+        stance=stance,
+        trend_signal=trend,
+        position_zone=zone,
+        sentiment=sentiment,
+        risk_flag="elevated" if hazards or upcoming_events else "normal",
+        reasons=reasons[:3],
     )
 
 

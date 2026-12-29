@@ -12,7 +12,16 @@
 
 ## 工程版本记录（基于真实提交与封箱证据）
 
-> 从 `v1.0` 到 `v1.3` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+> 从 `v1.0` 到 `v1.4` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+
+---
+
+## v1.4.0 · 盾牌综合研判与繁體中文（本地构建）
+
+- 总览页新增只读「盾牌综合研判」，按趋势、24 小时位置、资金费率、永续基差和未来 72 小时宏观事件展示五种情景及依据。保留正式预测弃权和禁止自动交易的限制。
+- 区间分位条和研判卡共用 25% 与 75% 分界。非实时行情单独标注，缺少分位时不判定方向共振。
+- 增加繁體中文（`zh-Hant`），覆盖登录、图表、风控沙盘、研究结果、告警和管理日志。界面默认简体中文，保存的记录、表单值和知识库原文章节不变。
+- 通过 94 项平台及界面测试、203 项旧版核心测试。无新增迁移，沿用现有部署配置和签名公钥。
 
 ---
 

@@ -88,11 +88,25 @@
 <div id="priceChart" aria-label="{{ tr.candle_chart }}"></div>{{chart|json_script:"chart"}}{{overlays|json_script:"overlays"}}</section>
 <section class="card side"><div class="row"><i data-icon="risk"></i><h2>{{ tr.regime }}</h2></div><div class="regime"><span>{{m.code|default:"—"}}</span><h2>{{m.regime|ui:lang}}</h2><small>{{asset}} · {{interval}} {{ tr.classification }}</small></div>
 <dl><dt>{{ tr.bias }}</dt><dd>{{m.trend|ui:lang}}</dd><dt>{{ tr.high_24 }}</dt><dd>{{m.high|floatformat:"2g"}}</dd><dt>{{ tr.low_24 }}</dt><dd>{{m.low|floatformat:"2g"}}</dd><dt>{{ tr.forecast }}</dt><dd class="amber">{{ tr.abstain }}</dd></dl>
+{% if posture %}
+<section class="posture" data-stance="{{ posture.stance }}" aria-labelledby="posture-title">
+  <h2 id="posture-title">{{ tr.posture_title }}</h2>
+  <strong class="posture-badge">{{ posture.label }}</strong>
+  <dl class="posture-dimensions">
+    {% for label,value in posture.dimensions %}
+      <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+  </dl>
+  <ul>{% for reason in posture.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+  <small>{% if not m.fresh %}<b>{{ tr.posture_snapshot }}</b> · {% endif %}{{ tr.posture_note }}</small>
+  <code>AUTO_TRADE=PROHIBITED</code>
+</section>
+{% endif %}
 <a class="primary full" href="/probability/?asset={{asset}}&source={{src}}">{{ tr.compute_touch }} &nbsp; →</a></section></div>
 {% if tab == 'market' %}<section class="card"><h2>{{ tr.snapshots }}</h2><p>{{ tr.snapshot_hint }}</p>{% for name,val,at in extra %}<div class="record"><span>{{name|ui:lang}}</span><strong>{{val}}</strong><small>{{at}}</small></div>{% empty %}<p>{{ tr.no_snapshot }}</p>{% endfor %}</section>{% endif %}
 {% endif %}{% endif %}
 {% if error %}<div class="info">{{error|ui:lang}}</div>{% endif %}
 {% if tab == 'overview' %}{% include "bark.html" %}{% endif %}
 {% include "tools.html" %}{% include "operations.html" %}
-<footer>{{ tr.brand }} &nbsp; / &nbsp; {{ tr.research_risk }} <span>{{ tr.bjt }} · {{ tr.read_only }}</span></footer>
+<footer>{{ tr.brand }} v{{ version }} &nbsp; / &nbsp; {{ tr.research_risk }} <span>{{ tr.bjt }} · {{ tr.read_only }}</span></footer>
 </div></main></body></html>

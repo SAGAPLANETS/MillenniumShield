@@ -6,7 +6,11 @@ document.addEventListener('click',e=>{if(!e.target.closest('#menu,aside'))$('#ra
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#rail')?.classList.remove('visible')});
 document.querySelectorAll('[data-filter] select').forEach(s=>s.onchange=()=>s.form.submit());
 const root=document.documentElement;
-const chartText=root.lang==='ja' ? {
+const chartText=root.lang==='zh-Hant' ? {
+ target:'目標警戒價',high24:'24H 高點',low24:'24H 低點',zone:'北京時間',
+ open:'開盤',close:'收盤',high:'最高',low:'最低',volume:'成交量',
+ highFirst:'先高後低',lowFirst:'先低後高'
+} : root.lang==='ja' ? {
  target:'アラート価格',high24:'24時間高値',low24:'24時間安値',zone:'北京時間',
  open:'始値',close:'終値',high:'高値',low:'安値',volume:'出来高',
  highFirst:'高値先行',lowFirst:'安値先行'
@@ -138,6 +142,7 @@ if(sandbox){
  const input=name=>sandbox.querySelector('[name="'+name+'"]');
  const labels={
   zh:['区间内','承压','危险','强平缓冲','距最近边界','名义价值','暂无价格','请检查参数'],
+  'zh-Hant':['區間內','承壓','危險','強制平倉緩衝','距最近邊界','名目價值','暫無價格','請檢查參數'],
   ja:['レンジ内','要警戒','危険','清算までの余裕率','最も近いレンジ境界まで','想定元本','価格データがありません','入力値を確認してください'],
   en:['In range','Under pressure','Danger','Liquidation buffer','Distance to nearest bound','Notional value','No price available','Check your inputs']
  }[root.lang] || [];

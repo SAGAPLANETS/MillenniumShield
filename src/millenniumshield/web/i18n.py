@@ -1,4 +1,6 @@
-LANGUAGES = ("zh", "en", "ja")
+from . import zh_hant
+
+HANT = "zh-Hant"
 
 _LABELS = {
     "csrf_null": ("浏览器发送了空来源（null）。请在独立窗口直接打开登录页，检查隐私扩展或嵌入页面是否隐藏了来源。", "Open the sign-in page directly in a new window and check whether an extension is hiding the origin.", "送信元が空です。ログイン画面を別のウィンドウで直接開き、拡張機能や埋め込み表示の設定を確認してください。"),
@@ -109,6 +111,50 @@ _LABELS = {
     "price_volume": ("价格与成交量", "Price and volume", "価格と出来高"),
     "candle_chart": ("K 线和成交量图", "Candlestick and volume chart", "ローソク足と出来高のチャート"),
     "regime": ("市场状态", "Market regime", "市場局面"),
+    "posture_title": ("盾牌综合研判", "Shield Posture", "シールド総合判定"),
+    "posture_note": ("基于规则的客观状态汇总，非投资指令。", "Rule-based summary of market conditions. No investment instructions.", "ルールに基づく市場の概況です。売買を指示するものではありません。"),
+    "posture_snapshot": ("非实时行情", "Non-live prices", "リアルタイム価格ではありません"),
+    "posture_DEFENSIVE": ("高危防守", "Defensive · high risk", "高リスク・警戒優先"),
+    "posture_BULLISH_ALIGN": ("偏多共振", "Bullish alignment", "強気シグナルが一致"),
+    "posture_BEARISH_ALIGN": ("偏空共振", "Bearish alignment", "弱気シグナルが一致"),
+    "posture_CONFLICT_WAIT": ("信号冲突 · 观望优先", "Mixed signals · wait", "シグナル不一致・様子見"),
+    "posture_RANGE_NEUTRAL": ("震荡中性", "Neutral · range-bound", "レンジ相場・中立"),
+    "posture_trend_signal": ("趋势", "Trend", "トレンド"),
+    "posture_position_zone": ("24H 位置", "24h position", "24時間の位置"),
+    "posture_sentiment": ("情绪", "Sentiment", "市場心理"),
+    "posture_risk_flag": ("风险", "Risk", "リスク"),
+    "posture_bullish": ("偏多", "Bullish", "強気"),
+    "posture_bearish": ("偏空", "Bearish", "弱気"),
+    "posture_neutral": ("中性", "Neutral", "中立"),
+    "posture_low": ("低位", "Lower quarter", "下位25％"),
+    "posture_mid": ("中位", "Middle half", "中間帯"),
+    "posture_high": ("高位", "Upper quarter", "上位25％"),
+    "posture_unknown": ("数据不足", "Insufficient data", "データ不足"),
+    "posture_short_crowded": ("空头拥挤", "Crowded shorts", "ショート過密"),
+    "posture_long_crowded": ("多头拥挤", "Crowded longs", "ロング過密"),
+    "posture_balanced": ("均衡", "Balanced", "偏りなし"),
+    "posture_normal": ("常规", "Normal", "通常"),
+    "posture_elevated": ("升高", "Elevated", "上昇"),
+    "posture_shock": ("市场处于 R4 冲击过渡期。", "The market is in the R4 shock transition phase.", "市場はショック後の移行期（R4）です。"),
+    "posture_basis_alert": ("永续基差已触发预警。", "The perpetual basis has triggered an alert.", "無期限先物のベーシスが警戒水準に達しました。"),
+    "posture_event_near": ("未来 24 小时内有宏观事件。", "A macro event is due within 24 hours.", "24時間以内に重要な経済イベントがあります。"),
+    "posture_event_later": ("24–72 小时内有宏观事件，风险升高。", "A macro event in 24–72 hours raises risk.", "24～72時間後に経済イベントがあり、リスクが高まっています。"),
+    "posture_risk_first": ("风险信号优先于趋势和位置。", "Risk takes precedence over trend and price position.", "トレンドや価格位置よりリスクを優先します。"),
+    "posture_no_direction": ("趋势没有明确方向。", "The trend has no clear direction.", "トレンドに明確な方向感がありません。"),
+    "posture_range_study": ("可观察区间波动，用网格沙盘测算。", "Range behavior can be explored in the grid simulator.", "レンジ内の値動きはグリッドシミュレーターで試算できます。"),
+    "posture_uptrend": ("趋势偏多。", "The trend is bullish.", "トレンドは強気です。"),
+    "posture_downtrend": ("趋势偏空。", "The trend is bearish.", "トレンドは弱気です。"),
+    "posture_at_top": ("价格已处于 24 小时区间顶部 25%。", "Price is already in the top quarter of the 24h range.", "価格はすでに24時間レンジの上位25％にあります。"),
+    "posture_at_bottom": ("价格已处于 24 小时区间底部 25%。", "Price is already in the bottom quarter of the 24h range.", "価格はすでに24時間レンジの下位25％にあります。"),
+    "posture_missing_range": ("24 小时区间不完整，无法确认价格位置。", "The 24h range is incomplete, so price position is unknown.", "24時間レンジのデータが不足し、価格位置を判定できません。"),
+    "posture_opposing": ("资金费率与基差指向相反的拥挤方向。", "Funding and basis signal crowding on opposite sides.", "資金調達率とベーシスが示すポジションの偏りが逆方向です。"),
+    "posture_crowded_longs": ("资金费率或基差显示多头拥挤。", "Funding or basis indicates crowded longs.", "資金調達率またはベーシスがロングの過密を示しています。"),
+    "posture_crowded_shorts": ("资金费率或基差显示空头拥挤。", "Funding or basis indicates crowded shorts.", "資金調達率またはベーシスがショートの過密を示しています。"),
+    "posture_up_room": ("趋势偏多，价格未进入 24 小时高位区。", "The trend is bullish and price is below the top quarter of the 24h range.", "強気基調で、価格は24時間レンジの上位25％に達していません。"),
+    "posture_down_room": ("趋势偏空，价格未进入 24 小时低位区。", "The trend is bearish and price is above the bottom quarter of the 24h range.", "弱気基調で、価格は24時間レンジの下位25％に入っていません。"),
+    "posture_no_long_pressure": ("已有费率或基差未显示多头拥挤。", "Available funding or basis data shows no long crowding.", "確認できた資金調達率やベーシスにロング過密の兆候はありません。"),
+    "posture_no_short_pressure": ("已有费率或基差未显示空头拥挤。", "Available funding or basis data shows no short crowding.", "確認できた資金調達率やベーシスにショート過密の兆候はありません。"),
+    "posture_missing_sentiment": ("缺少资金费率和基差，无法核实拥挤程度。", "Funding and basis are unavailable. Crowding is unconfirmed.", "資金調達率とベーシスがなく、ポジションの偏りは確認できません。"),
     "classification": ("状态识别", "regime", "局面判定"),
     "bias": ("方向", "Direction", "方向性"),
     "high_24": ("最近 24 根最高", "High, last 24 candles", "直近24本の高値"),
@@ -228,14 +274,22 @@ _LABELS = {
 
 _TRANSLATIONS = {
     lang: {key: labels[index] for key, labels in _LABELS.items()}
-    for index, lang in enumerate(LANGUAGES)
+    for index, lang in enumerate(("zh", "en", "ja"))
 }
+_TRANSLATIONS[HANT] = zh_hant.LABELS
+LANGUAGES = tuple(_TRANSLATIONS)
+
+
+def normalize_lang(code):
+    if code and code.lower() in ("zh-hant", "zh-tw", "zh-hk"):
+        return HANT
+    return code if code in LANGUAGES else None
 
 
 def resolve_lang(request):
     lang = request.GET.get("lang") or request.COOKIES.get("ms_lang")
-    return lang if lang in LANGUAGES else "zh"
+    return normalize_lang(lang) or "zh"
 
 
 def get_tr(lang):
-    return _TRANSLATIONS.get(lang, _TRANSLATIONS["zh"])
+    return _TRANSLATIONS[normalize_lang(lang) or "zh"]

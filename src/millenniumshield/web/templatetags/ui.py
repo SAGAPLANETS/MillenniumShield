@@ -5,6 +5,9 @@ import re
 
 from django import template
 
+from .. import zh_hant
+from ..i18n import HANT
+
 register = template.Library()
 
 # Persisted value -> English and Japanese display strings.
@@ -273,21 +276,25 @@ _PREFIXES = {
 }
 
 
+_CATALOGS = {"en": _EN, "ja": _JA, HANT: zh_hant.VALUES}
+
+
 def _translate(text, lang):
-    catalog = _JA if lang == "ja" else _EN
+    catalog = _CATALOGS[lang]
     if text in catalog:
         return catalog[text]
     for prefix, labels in _PREFIXES.items():
         if text.startswith(prefix):
             flags = text.removeprefix(prefix)
-            return labels[lang] + (flags.replace("、", ", ") if lang == "en" else flags)
+            label = zh_hant.NOTICE[prefix] if lang == HANT else labels[lang]
+            return label + (flags.replace("、", ", ") if lang == "en" else flags)
     return text
 
 
 @register.filter
 def ui(value, lang):
     """Translate display values without changing the underlying service data."""
-    if lang not in ("en", "ja") or value is None:
+    if lang not in _CATALOGS or value is None:
         return value
     text = str(value)
     # A single label can contain the same separator as a composite event.
@@ -308,14 +315,14 @@ def _display_record(value, lang):
 @register.filter
 def record_json(value, lang):
     """Translate the display copy only. Keep numbers and booleans as JSON values."""
-    if lang in ("en", "ja"):
+    if lang in _CATALOGS:
         value = _display_record(value, lang)
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 
 @register.filter
 def audit_detail(value, lang):
-    if lang in ("en", "ja"):
+    if lang in _CATALOGS:
         return json.dumps(_display_record(value, lang), ensure_ascii=False)
     return value
 
@@ -350,6 +357,7 @@ _NOTICE = {
     }
     for index, (lang, catalog) in enumerate((("en", _EN), ("ja", _JA)))
 }
+_NOTICE[HANT] = {**zh_hant.VALUES, **zh_hant.NOTICE}
 _NOTICE_PART = re.compile("|".join(map(re.escape, sorted(_NOTICE["en"], key=len, reverse=True))))
 
 

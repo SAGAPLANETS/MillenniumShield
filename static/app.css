@@ -154,3 +154,26 @@ html:is(:lang(en),:lang(ja)) .fields label,html:is(:lang(en),:lang(ja)) .record{
  html:is(:lang(en),:lang(ja)) header .state{max-width:44%}
  html:is(:lang(en),:lang(ja)) .plot .legend{gap:4px 8px}
 }
+
+/* Overview only. Keep the chart level with the market summary on wide screens. */
+[data-tab="overview"] .side .regime{padding:12px 0}
+[data-tab="overview"] .side>dl{gap:6px;margin:12px 0}
+.posture{--accent:var(--gold);border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+.posture[data-stance="BULLISH_ALIGN"]{--accent:var(--green)}
+.posture[data-stance="BEARISH_ALIGN"]{--accent:var(--red)}
+.posture-badge{display:inline-block;margin:6px 0 10px;padding:4px 9px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel));border-radius:6px;border-left:3px solid currentColor}
+.posture[data-stance="DEFENSIVE"] .posture-badge{background:var(--tint);border-color:var(--red)}
+.posture-dimensions{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px;margin:0}
+.posture-dimensions div{background:var(--surface);border-radius:6px;padding:5px 8px}
+.posture-dimensions dt,.posture small,.posture code{font-size:12px}
+.posture-dimensions dd{text-align:left;line-height:1.4;font-size:13px}
+.posture ul{font-size:13px;line-height:1.5;margin:10px 0 6px;padding-left:17px}
+.posture li+li{margin-top:4px}
+.posture li::marker{color:var(--accent)}
+.posture small,.posture code{display:block;color:var(--muted);line-height:1.5}
+.posture code{margin-top:4px}
+@media(min-width:761px){
+ [data-tab="overview"] .plot{display:flex;flex-direction:column;min-width:0}
+ [data-tab="overview"] #priceChart{flex:1 0 305px;min-height:0}
+ [data-tab="overview"] .split:has(.posture){grid-template-columns:minmax(0,1fr) clamp(285px,29%,400px)}
+}

@@ -28,6 +28,7 @@ from django_otp.plugins.otp_static.models import StaticDevice
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from ..services.events import LEVELS
+from .. import __version__
 from ..services.market import (
     ASSETS,
     LIVE,
@@ -38,6 +39,7 @@ from ..services.market import (
     mode,
     multi_horizon_targets,
     price_target,
+    shield_posture,
     stamp,
     stress,
     summary,
@@ -46,7 +48,7 @@ from ..workers.collector import CAP, missing_permissions
 from ..workers.monitor import detect
 from ..workers.research import KINDS
 from development.collectors.step03_public_calendar import load_calendar_events
-from .i18n import LANGUAGES, get_tr, resolve_lang
+from .i18n import get_tr, normalize_lang, resolve_lang
 from .library import render_chapter
 from .models import (
     Audit,
@@ -80,7 +82,8 @@ def set_lang(request, code):
 
 def remember_language(response, code):
     # A direct ?lang= link should survive navigation and form redirects too.
-    if code in LANGUAGES:
+    code = normalize_lang(code)
+    if code:
         response.set_cookie("ms_lang", code, max_age=365 * 86400, path="/", samesite="Lax")
     return response
 
@@ -454,6 +457,7 @@ def context(req, tab):
         a = "BTC"
     return dict(
         **language,
+        version=__version__,
         nav={key: tr[key] for key in NAV},
         bark=bark_status(),
         tab=tab,
@@ -507,6 +511,22 @@ def job_view(job):
         return dict(kpis=kpis)
 
 
+def posture_panel(m, cockpit, upcoming, tr):
+    result = shield_posture(m, cockpit, upcoming)
+    dimensions = []
+    for key in ("trend_signal", "position_zone", "sentiment", "risk_flag"):
+        value = result[key]
+        if key == "sentiment" and cockpit["funding_bps"] is None and cockpit["basis_bps"] is None:
+            value = "unknown"
+        dimensions.append((tr["posture_" + key], tr["posture_" + value]))
+    return dict(
+        stance=result["stance"],
+        label=tr["posture_" + result["stance"]],
+        dimensions=dimensions,
+        reasons=[tr["posture_" + key] for key in result["reasons"]],
+    )
+
+
 @never_cache
 @private
 @require_GET
@@ -555,6 +575,8 @@ def page(req, tab="overview"):
                         low_24h=m["low_24h"],
                     ),
                 )
+                if tab == "overview":
+                    ctx["posture"] = posture_panel(m, ctx["cockpit"], ctx["upcoming"], ctx["tr"])
             try:
                 if tab == "probability":
                     target = float(

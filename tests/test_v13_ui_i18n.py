@@ -106,7 +106,7 @@ class TerminalTests(TestCase):
         self.assertIn('<html lang="en"', html)
         # Only the original chapter and native language names are intentionally non-English.
         html = re.sub(r'<div lang="zh">.*?</article>', '', html, flags=re.S)
-        html = re.sub(r'<a lang="(?:ja|zh)"[^>]*>.*?</a>', '', html)
+        html = re.sub(r'<a lang="(?:ja|zh|zh-Hant)"[^>]*>.*?</a>', '', html)
         text = strip_tags(html)
         for attribute in re.findall(r'(?:aria-label|placeholder|title|alt)="([^"]*)"', html):
             text += "\n" + attribute
