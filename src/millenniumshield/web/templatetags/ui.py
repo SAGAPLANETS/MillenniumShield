@@ -2,13 +2,32 @@
 
 import json
 import re
+from datetime import UTC, datetime
 
 from django import template
+from django.utils.html import format_html
 
 from .. import zh_hant
 from ..i18n import HANT
 
 register = template.Library()
+
+
+@register.simple_tag
+def instant(value, precision="minute"):
+    """Emit a UTC instant from an aware datetime or a market timestamp in ms."""
+    if value is None:
+        return "—"
+    if isinstance(value, int):
+        value = datetime.fromtimestamp(value / 1000, UTC)
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        return "—"
+    utc = value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return format_html(
+        '<time datetime="{}" data-utc="{}" data-precision="{}">{}</time>',
+        utc, utc, precision, utc,
+    )
+
 
 # Persisted value -> English and Japanese display strings.
 _VALUES = {
@@ -341,7 +360,7 @@ def audit_detail(value, lang):
 # keeping the original prices, timestamps, event IDs and stored messages intact.
 _NOTICE_LABELS = {
     "市场摘要": ("Market summary", "市場サマリー"),
-    "北京时间": ("Beijing time", "北京時間"),
+    "北京时间": ("UTC+8", "UTC+8"),
     "暂无可用数据": ("No data available", "利用できるデータがありません"),
     "实时采集": ("Live collection", "リアルタイム収集"),
     "采集已停": ("Collection stopped", "収集停止中"),
@@ -373,6 +392,7 @@ _NOTICE_PART = re.compile("|".join(map(re.escape, sorted(_NOTICE["en"], key=len,
 
 @register.filter
 def notice_text(value, lang):
+    value = value.replace("北京时间", "UTC+8")
     catalog = _NOTICE.get(lang)
     if not catalog:
         return value

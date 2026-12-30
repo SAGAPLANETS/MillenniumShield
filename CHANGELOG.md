@@ -16,6 +16,15 @@
 
 ---
 
+## [v1.5.1](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.1) · 金融时区切换
+
+- 支持北京、东京、纽约、洛杉矶、伦敦和 UTC 六个显示时区。默认跟随界面语言，手动选择保存在当前浏览器。
+- 切换时无需刷新。顶栏时钟、行情截止时间、宏观日历、Bark、告警、研究和管理记录同步显示当地时间。K 线图保留缩放，提示框标明夏冬令时对应的 UTC 偏移。
+- 时间换算由浏览器完成。接口、UTC 批次封存、Telegram 日报发送时间和交易限制不变。无需新增数据库迁移、环境变量或运行时依赖。
+- 314 项回归测试通过，其中平台与界面 111 项，旧版核心 203 项。[查看完整差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.5.0...v1.5.1)
+
+---
+
 ## [v1.5.0](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.0) · 双尺度市场天气与网格草稿
 
 - 总览页增加 24H–72H 短时天气和 7D–30D 中长展望，展示两个尺度的共振、背离和风险差异。行情不足时单独降级。

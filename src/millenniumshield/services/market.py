@@ -159,7 +159,7 @@ def extras(a, src, cutoff):
                     f"{float(x.value) * 100:.5f}%"
                     if "FUNDING" in key
                     else f"{float(x.value):,.3f}",
-                    human(x.ts),
+                    x.ts,
                 )
             )
     return data
@@ -222,7 +222,7 @@ def cockpit_metrics(a, src, m, cutoff):
         pos_label={"low": "低位区间", "mid": "中位区间", "high": "高位区间", "unknown": "—"}[
             _position_zone(pos)
         ],
-        us10y=dict(value=round(float(treasury.value), 2), date=human(treasury.ts)[:10])
+        us10y=dict(value=round(float(treasury.value), 2), ts=treasury.ts)
         if treasury else None,
     )
 
@@ -353,7 +353,7 @@ def _climate(asset, src, clock, end):
     return dict(
         weather=weather, interval=interval, boxes=boxes, slow_days=slow_days,
         ma_spread_pct=spread, daily_7d_pct=daily7, daily_14d_pct=daily14,
-        sigma_pct=daily14 * sqrt(14), asof=human(rows[-1].ts + MS[interval]),
+        sigma_pct=daily14 * sqrt(14), asof=rows[-1].ts + MS[interval],
     )
 
 
@@ -496,7 +496,7 @@ def price_target(a, src, target, hours):
     )
     return dict(
         coverage_warning=outside,
-        time=human(stamp(end)),
+        time=stamp(end),
         price=bars[-1].close,
         prob=round(100 * report["calibrated_one_touch_prob"], 2),
         blocks=e["independent_blocks"],

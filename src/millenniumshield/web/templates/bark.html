@@ -2,7 +2,7 @@
 <section class="card bark-status">
   <h2>{{ tr.bark_title }}</h2>
   {% if bark %}
-  <p>{{ tr.poll }} · {{ bark.poll }}</p>
+  <p>{{ tr.poll }} · {% instant bark.poll "second" %} · <span data-zone-label>UTC</span></p>
   <table>
     <thead><tr><th>{{ tr.asset }}</th><th>1m</th><th>5m</th><th>15m</th><th>1H</th><th>4H</th><th>{{ tr.basis }} (bps)</th><th>{{ tr.integrity }}</th></tr></thead>
     <tbody>

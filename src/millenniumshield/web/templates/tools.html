@@ -3,7 +3,7 @@
 <form class="fields"><input type="hidden" name="source" value="{{src}}"><input type="hidden" name="asset" value="{{asset}}">
 <label>{{ tr.target }}<input required type="number" step="any" min="0.0001" name="target" value="{{target|default:m.price}}"></label><label>{{ tr.alt_target }}<input type="number" step="any" min="0.0001" name="alt_target" value="{{alt_target|default:''}}"></label><label>{{ tr.window }}<input required type="number" min="1" max="168" name="hours" value="{{hours|default:24}}"></label><button class="primary">{{ tr.calculate }}</button></form>
 <p>{{ tr.probability_hint }}</p></section>
-<section class="card"><h2>{{ tr.conditional }}</h2>{% if analysis %}<div class="big">{{analysis.prob}}%</div><p>{{hours}} {{ tr.hit_within }} {{target}} USDT · {{analysis.time}}</p><dl><dt>{{ tr.frequency }}</dt><dd>{{analysis.empirical}}%</dd><dt>{{ tr.confidence }}</dt><dd>{{analysis.ci.0}}% – {{analysis.ci.1}}%</dd><dt>{{ tr.samples }}</dt><dd>{{analysis.blocks}} {{ tr.blocks }}</dd><dt>{{ tr.gbm }}</dt><dd>{{analysis.gbm}}%</dd><dt>{{ tr.daily_vol }}</dt><dd>{{analysis.sigma}}%</dd><dt>{{ tr.macro }}</dt><dd>{{analysis.macro|ui:lang}}</dd></dl>{% if analysis.coverage_warning %}<p class="amber">{{ tr.no_calendar }}</p>{% endif %}{% if not analysis.adequate %}<p class="amber">{{ tr.small_sample }}</p>{% endif %}{% endif %}</section></div>
+<section class="card"><h2>{{ tr.conditional }}</h2>{% if analysis %}<div class="big">{{analysis.prob}}%</div><p>{{hours}} {{ tr.hit_within }} {{target}} USDT · {% instant analysis.time %} <span data-zone-label>UTC</span></p><dl><dt>{{ tr.frequency }}</dt><dd>{{analysis.empirical}}%</dd><dt>{{ tr.confidence }}</dt><dd>{{analysis.ci.0}}% – {{analysis.ci.1}}%</dd><dt>{{ tr.samples }}</dt><dd>{{analysis.blocks}} {{ tr.blocks }}</dd><dt>{{ tr.gbm }}</dt><dd>{{analysis.gbm}}%</dd><dt>{{ tr.daily_vol }}</dt><dd>{{analysis.sigma}}%</dd><dt>{{ tr.macro }}</dt><dd>{{analysis.macro|ui:lang}}</dd></dl>{% if analysis.coverage_warning %}<p class="amber">{{ tr.no_calendar }}</p>{% endif %}{% if not analysis.adequate %}<p class="amber">{{ tr.small_sample }}</p>{% endif %}{% endif %}</section></div>
 {% if horizons %}
 <section class="card"><h2>{{ tr.horizons }}</h2>
   {% for h in horizons %}
@@ -105,7 +105,7 @@
 <label>{{ tr.job_type }}<select name="kind">{% for k,v in kinds.items %}<option value="{{k}}">{{v|ui:lang}}</option>{% endfor %}</select></label><label>{{ tr.contract }}<select name="asset"><option>BTC</option><option>ETH</option></select></label><label>{{ tr.days }}<input type="number" min="14" max="365" name="days" value="30"></label>
 <label>{{ tr.capital }}<input name="capital" value="5000"></label><label>{{ tr.gear }}<input name="leverage" value="2"></label><label>{{ tr.fractional }}<input name="qty" value="2" type="number" min="0.0000000001" max="100000" step="any" inputmode="decimal" required></label><label>{{ tr.spacing }}<input name="spacing" value="1"></label>
 <button class="primary" {% if preview %}disabled{% endif %}>{{ tr.submit_job }}</button></form>{% if preview %}<p>{{ tr.submit_hint }}</p>{% endif %}</section>
-<section class="card"><div class="row"><h2>{{ tr.history_jobs }}</h2><div class="spacer"></div><a href="/research/">{{ tr.refresh }}</a></div>{% for j in tasks %}<details><summary>#{{j.id}} · {{j.title|ui:lang}} · {{j.args.asset}}{% if j.kind == 'grid' %} · {{ tr.per_grid }} {{j.args.qty}} {{ tr.contracts }}{% endif %} · {{j.created|date:"m-d H:i"}} · {{j.status|ui:lang}}</summary>
+<section class="card"><div class="row"><h2>{{ tr.history_jobs }}</h2><div class="spacer"></div><a href="/research/">{{ tr.refresh }}</a></div>{% for j in tasks %}<details><summary>#{{j.id}} · {{j.title|ui:lang}} · {{j.args.asset}}{% if j.kind == 'grid' %} · {{ tr.per_grid }} {{j.args.qty}} {{ tr.contracts }}{% endif %} · {% instant j.created "short" %} · {{j.status|ui:lang}}</summary>
 {% if j.view %}
   {% if j.view.paths %}
   <div class="job-paths">
@@ -120,7 +120,7 @@
   {% endif %}
   {% if j.view.kpis %}
   <div class="job-kpis">
-    {% for k, v in j.view.kpis %}<div><small>{{k|ui:lang}}</small><strong>{{v|ui:lang}}</strong></div>{% endfor %}
+    {% for k, v in j.view.kpis %}<div><small>{{k|ui:lang}}</small><strong{% if k == "截至" %} data-research-cutoff{% endif %}>{{v|ui:lang}}</strong></div>{% endfor %}
   </div>
   {% endif %}
   <details class="raw-json"><summary>{{ tr.raw }}</summary><pre>{{j.result|record_json:lang}}</pre></details>

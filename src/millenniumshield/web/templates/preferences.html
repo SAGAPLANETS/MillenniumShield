@@ -3,5 +3,16 @@
   <a lang="zh-Hant" href="/lang/zh-Hant/?next={{ next_path|urlencode }}"{% if lang == 'zh-Hant' %} class="selected" aria-current="true"{% endif %}>繁體中文</a>
   <a lang="en" href="/lang/en/?next={{ next_path|urlencode }}"{% if lang == 'en' %} class="selected" aria-current="true"{% endif %}>EN</a>
   <a lang="ja" href="/lang/ja/?next={{ next_path|urlencode }}"{% if lang == 'ja' %} class="selected" aria-current="true"{% endif %}>日本語</a>
+  <div class="tz-picker">
+    <select name="tz" id="timezone" aria-label="{{ tr.tz_display }}" disabled>
+      <option value="auto">{{ tr.tz_auto }}</option>
+      <option value="Asia/Shanghai">{{ tr.tz_shanghai }}</option>
+      <option value="Asia/Tokyo">{{ tr.tz_tokyo }}</option>
+      <option value="America/New_York">{{ tr.tz_eastern }}</option>
+      <option value="America/Los_Angeles">{{ tr.tz_pacific }}</option>
+      <option value="Europe/London">{{ tr.tz_london }}</option>
+      <option value="UTC">{{ tr.tz_utc }}</option>
+    </select>
+  </div>
   <button type="button" id="theme-toggle" data-theme-toggle aria-label="{{ tr.theme }}">{{ tr.dark }} / {{ tr.light }}</button>
 </div>

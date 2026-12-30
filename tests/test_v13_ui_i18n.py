@@ -216,7 +216,7 @@ class TerminalTests(TestCase):
         response = self.client.get("/alerts/?lang=en")
         self.assert_english(response)
         for text in ("[Reminder] ETH · Target reached · 2,500.00 USDT  #7", "Market summary",
-                     "Beijing time", "Host clock synchronization record unavailable",
+                     "UTC+8", "Host clock synchronization record unavailable",
                      "Federal Reserve interest rate decision scheduled for 2030-01-01T12:00:00Z",
                      "[System] &lt;b&gt;123&lt;/b&gt;", "Sent"):
             self.assertContains(response, text)
@@ -315,7 +315,7 @@ class TerminalTests(TestCase):
                                        text="【提醒】ETH · 价格触达 · <b>123</b>  #4")
         Notice.objects.create(key="ja-report", text="市场摘要 · 北京时间\n采集 · 已停止  最近心跳 暂无 北京时间")
         self.assert_japanese(self.client.get("/alerts/?lang=ja"), "一時停止 · ディスクの空き容量",
-                             "送信済み", "市場サマリー · 北京時間", "最終ハートビート",
+                             "送信済み", "市場サマリー · UTC+8", "最終ハートビート",
                              "【お知らせ】ETH · 目標価格に到達 · &lt;b&gt;123&lt;/b&gt;  #4")
         notice.refresh_from_db()
         self.assertTrue(notice.text.startswith("【提醒】"))

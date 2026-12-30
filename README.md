@@ -1,7 +1,7 @@
-# 🛡️ 千禧年之盾 · MillenniumShield `v1.5.0`
+# 🛡️ 千禧年之盾 · MillenniumShield `v1.5.1`
 
-[![Release](https://img.shields.io/badge/version-v1.5.0-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-307%2F307%20passing-brightgreen?style=flat-square)](#代码结构与验证)
+[![Release](https://img.shields.io/badge/version-v1.5.1-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
+[![Tests](https://img.shields.io/badge/tests-314%2F314%20passing-brightgreen?style=flat-square)](#代码结构与验证)
 [![Stack](https://img.shields.io/badge/Python%203.13%20%7C%20Django%205.2-3776ab?style=flat-square)](#架构总览)
 [![History](https://img.shields.io/badge/history-1%2C059%2C797%20bars-6f42c1?style=flat-square)](#从旧版或独立数据包恢复)
 [![Safety](https://img.shields.io/badge/AUTO__TRADE-PROHIBITED-d73a49?style=flat-square)](#安全与认识论边界)
@@ -12,13 +12,30 @@
 
 ---
 
-## 🌐 v1.5.0 · 双尺度市场天气与网格草稿
+## 🌐 v1.5.1 · 金融时区切换
 
 默认显示简体中文。在登录页或指挥中心顶部选择 **中文 / 繁體中文 / EN / 日本語**，浏览器会记住你的选择。研究结果、告警和管理日志按所选语言显示，原始记录保持不变。知识库目录支持四种语言，章节正文保留简体中文。
 
 - **繁體中文** — 選擇 **繁體中文** 或開啟 `/?lang=zh-Hant`。行情、研判依據、圖表、研究結果和警示紀錄均以繁體中文顯示。知識庫章節保留簡體中文原文。
 - **English** — Select **EN** or open `/?lang=en`. The dashboard, charts, research results, and alert history use English. Library chapters remain in Simplified Chinese.
 - **日本語** — 画面上部の **日本語** を選ぶか、`/?lang=ja` を開いてください。チャート、分析結果、アラート履歴も日本語で表示されます。ライブラリの本文は簡体字中国語のままです。
+
+### 选择显示时区
+
+在登录页或顶部语言按钮旁选择时区。默认选择「跟随语言」。简体中文和繁體中文使用上海时间，日语使用东京时间，英语使用纽约时间。也可以手动选择下表任一时区。
+
+| 显示时区 | IANA 标识 | UTC 偏移（标准时间 / 夏令时间） |
+| --- | --- | --- |
+| 北京 | `Asia/Shanghai` | +08:00 |
+| 东京 | `Asia/Tokyo` | +09:00 |
+| 纽约 | `America/New_York` | −05:00 / −04:00 |
+| 洛杉矶 | `America/Los_Angeles` | −08:00 / −07:00 |
+| 伦敦 | `Europe/London` | +00:00 / +01:00 |
+| 协调世界时 | `UTC` | +00:00 |
+
+切换后页面会立即更新时钟、行情截止时间、宏观日历、告警、Bark 轮询记录、研究任务和图表，保留当前缩放和表单输入。K 线提示框显示该时刻的 UTC 偏移，方便区分夏令时结束时的重复小时。浏览器通过原生 `Intl.DateTimeFormat` 换算时间，用 `localStorage` 的 `ms_tz` 保存手动选择。恢复「跟随语言」会清除手动设置。
+
+显示时区仅影响浏览器。接口时间与采集批次封存日仍使用 UTC，Telegram 日报固定按 UTC+8 发送。更改显示时区不会修改历史数据或原始投递记录。
 
 ### 市场天气预报
 
@@ -50,7 +67,7 @@
 
 ### 下载与校验
 
-下方链接指向 GitHub 已发布的最新版本。使用本地 v1.5.0 时，请使用同一批次 `dist/` 下的部署包和校验文件。
+下方链接指向 GitHub 已发布的最新版本。使用本地 v1.5.1 时，请使用同一批次 `dist/` 下的部署包和校验文件。
 
 按部署方式下载同一行的两个文件，在下载目录运行对应命令。部署请使用下表中的签名包。GitHub 自动生成的源码归档不含 `release.sig` 和 `release.pub`。
 
@@ -59,13 +76,13 @@
 | [Podman Compose](deploy/podman/README.md) | [MillenniumShield-podman.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-podman.zip) | [SHA256SUMS-podman.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS-podman.txt) | `sha256sum -c SHA256SUMS-podman.txt` |
 | [Linux 原生](deploy/README.md) | [MillenniumShield-linux.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-linux.zip) | [SHA256SUMS.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS.txt) | `sha256sum -c SHA256SUMS.txt` |
 
-从 v1.4.0 升级到 v1.5.0 无需新增数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 用户保留 `.env` 和 `.podman/`，更新代码后运行 `python3 scripts/init_compose.py` 并按手册重建已启用的服务。沿用原 Ed25519 发布公钥，已有匹配的 `MS_RELEASE_PUBLIC` 无需更换。
+从 v1.5.0 升级到 v1.5.1 无需新增环境变量或数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 用户保留 `.env` 和 `.podman/`，更新代码后运行 `python3 scripts/init_compose.py` 并按手册重建已启用的服务。沿用原 Ed25519 发布公钥，已有匹配的 `MS_RELEASE_PUBLIC` 无需更换。
 
 ---
 
-## ✨ `v1.0.0 → v1.5.0` 升级一览
+## ✨ `v1.0.0 → v1.5.1` 升级一览
 
-| 升级维度 | `v1.0.0`（2026-12-24） | `v1.5.0` |
+| 升级维度 | `v1.0.0`（2026-12-24） | `v1.5.1` |
 | :--- | :--- | :--- |
 | **交互界面** | 命令行快捷脚本（`run.py`） | **简中、繁中、英文、日文 Web 指挥中心**（双尺度天气、网格周期草稿、盾牌综合研判、微观/宏观底牌条、K 线警戒线叠加、24H/72H/7D 多期限与双边先触赛跑、研究中心 ECharts 双路径权益曲线、小数张网格回测） |
 | **安全认证** | 本地命令行无鉴权 | **独立 `owner` 密码（≥12位）+ TOTP 双重认证 + 8 个一次性恢复码** + 敏感操作二次校验 |
@@ -74,7 +91,7 @@
 | **数据分层与迁移** | 独立 SQLite 文件 | **分层存储**（本地 SQLite / 生产 PostgreSQL），完整迁移 **`1,059,797` 条历史 K 线 + `40,087` 条其他观测**，支持 SHA-256 校验独立恢复 |
 | **部署交付能力** | 仅 Windows 本机运行 | **Podman Compose + Linux 双部署包**（`MillenniumShield-podman.zip` / `MillenniumShield-linux.zip` + Nginx Stream TLS/`MS_CSRF_ORIGIN` + Windows DPAPI Ed25519 签名） |
 | **研究知识体系** | 6 篇定性提纲 | **10 卷可证伪研究知识库**（11 大宏观危机库 + 16 大极端事件与制度失效库 + 6 大基础支柱 + 汇率保卫战/黑天鹅专题 + 一键可复现脚本） |
-| **自动化验证** | 27 项核心单测 | **`307 / 307` 全量回归通过**（平台与界面测试 104 项 + 旧版核心算法 203 项） |
+| **自动化验证** | 27 项核心单测 | **`314 / 314` 全量回归通过**（平台与界面测试 111 项 + 旧版核心算法 203 项） |
 
 ---
 
@@ -106,7 +123,7 @@ flowchart LR
 
 | 页面 | 功能说明 |
 | :--- | :--- |
-| **总览仪表盘 / 行情中心** | 下拉切换品种，展开查看全部行情卡片。查看宏观日历、Bark 监控状态、K 线和成交量（北京时间） |
+| **总览仪表盘 / 行情中心** | 下拉切换品种，展开查看全部行情卡片。查看宏观日历、Bark 监控状态、K 线和成交量（按所选时区显示） |
 | **概率分析** | 设置目标价与期限，对比历史样本频率与解析模型估计，显式标注有效独立样本与拒答原因 |
 | **风控中心** | 通过网格沙盘查看清算缓冲与区间边界，调整假设参数进行压力测试（不读取真实持仓，无下单接口） |
 | **告警中心** | 核对事件触发、恢复及通知投递记录（历史回放绝不触发实时推送） |
@@ -143,7 +160,7 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 - `src/development/`：完整保留并迁移的旧版核心量化模型、微观告警与审计算法（迁移边界见 [docs/migration.md](docs/migration.md)，旧版审计归档见 [docs/audits/](docs/audits/)）。
 - `knowledge_base/`：[10 卷研究级可证伪知识库](knowledge_base/README.md) 与一键复现统计脚本 [reproduce_kb_stats.py](knowledge_base/research_scripts/reproduce_kb_stats.py)。
 - `deploy/`：完整 Podman Compose 容器部署与 Linux 原生部署方案（[Podman 手册](deploy/podman/README.md) / [Linux 原生手册](deploy/README.md)）。
-- **全量回归测试（307 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与 Bark 守护 `104/104 OK` + 旧版核心 `203/203 OK`）。
+- **全量回归测试（314 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与 Bark 守护 `111/111 OK` + 旧版核心 `203/203 OK`）。完整运行时区与夏令时测试需要本机可用的 Node.js，无需安装 npm 包。部署服务不依赖 Node.js。
 - **重新构建发行包**：`.\.venv\Scripts\python.exe scripts/build_release.py`。
 
 ---

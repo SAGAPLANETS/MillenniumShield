@@ -129,9 +129,11 @@ def bark_status():
         if len(rows) == 2:
             break
     try:
-        poll = datetime.fromisoformat(state["last_poll"]).isoformat(timespec="seconds")
-    except (TypeError, KeyError, ValueError):
-        poll = "—"
+        poll = datetime.fromisoformat(state["last_poll"])
+        if poll.tzinfo is None:
+            poll = None
+    except (TypeError, KeyError, ValueError, OverflowError):
+        poll = None
     return dict(poll=poll, rows=rows) if rows else None
 
 
@@ -156,8 +158,7 @@ def upcoming_events(clock):
         if 0 < hours <= 72:
             upcoming.append(dict(
                 kind=event.event_type[:64], hours=hours,
-                utc=at.strftime("%Y-%m-%d %H:%M"),
-                bjt=(at + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M"),
+                at=at,
             ))
     return sorted(upcoming, key=lambda item: item["hours"])
 

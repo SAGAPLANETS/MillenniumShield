@@ -1,4 +1,4 @@
-{% load static ui %}<!doctype html><html lang="{{ lang }}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}} · {{ tr.brand }}</title><link rel="icon" href="/static/shield.svg"><link rel="stylesheet" href="/static/app.css"><script defer src="/static/vendor/echarts.min.js"></script><script defer src="/static/app.js"></script><script defer src="/static/forms.js"></script></head>
+{% load static ui %}<!doctype html><html lang="{{ lang }}" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}} · {{ tr.brand }}</title><link rel="icon" href="/static/shield.svg"><link rel="stylesheet" href="/static/app.css"><script defer src="/static/vendor/echarts.min.js"></script><script defer src="/static/timezone.js"></script><script defer src="/static/app.js"></script><script defer src="/static/forms.js"></script></head>
 <body data-tab="{{tab}}" data-live="{% if src == 'live' %}1{% endif %}">
 <aside id="rail"><div class="brand"><img src="/static/shield.svg" alt=""><div>{{ tr.brand }}<small>MILLENNIUM SHIELD</small></div></div>
 <nav>{% for k,v in nav.items %}{% if forloop.first %}<label>{{ tr.monitor }}</label>{% elif forloop.counter == 5 %}<label>{{ tr.manage }}</label>{% endif %}<a href="{% if k == 'overview' %}/{% else %}/{{k}}/{% endif %}" class="{% if tab == k %}chosen{% endif %}"><i data-icon="{{k}}"></i>{{v}}{% if k == 'alerts' and active %}<b>{{active}}</b>{% endif %}</a>{% endfor %}</nav>
@@ -12,17 +12,17 @@
     </span>
   {% endfor %}
   <a class="pill" href="/system/">{{ tr.collector }} · {% if control.enabled and control.state == "运行中" %}{{ tr.live }}{% else %}{{ tr.history }}{% endif %}</a>
-  <span class="pill">{% if bark %}Bark {{ tr.online }} · {{ bark.poll }}{% else %}{{ tr.bark_off }}{% endif %}</span>
+  <span class="pill">{% if bark %}Bark {{ tr.online }} · {% instant bark.poll "compact" %}{% else %}{{ tr.bark_off }}{% endif %}</span>
   <div class="spacer"></div>
   {% include "preferences.html" %}
 </div>
 <header><button class="mobile" id="menu" aria-label="{{ tr.navigation }}"><i data-icon="menu"></i></button><strong>{{title}}</strong><div class="spacer"></div>
-<a class="state" href="/system/"><em class="{% if control.state == '运行中' %}green{% endif %}"></em>{{ tr.collector }} · {{control.display_state|ui:lang}}</a><time>{{ tr.bjt }} &nbsp;{{clock|date:"m/d H:i:s"}}</time><a class="bell" href="/alerts/" aria-label="{{ tr.alert_link }}"><i data-icon="alerts"></i></a></header>
+<a class="state" href="/system/"><em class="{% if control.state == '运行中' %}green{% endif %}"></em>{{ tr.collector }} · {{control.display_state|ui:lang}}</a><span class="display-clock"><span data-zone-label>UTC</span> · {% instant clock "clock" %}</span><a class="bell" href="/alerts/" aria-label="{{ tr.alert_link }}"><i data-icon="alerts"></i></a></header>
 <div class="content">
 {% for msg in messages %}<div class="info">{{msg|ui:lang}}</div>{% endfor %}
 {% if tab in 'overview,market,risk,probability,alerts' %}
 <div class="toolbar"><div><h1>{% if tab == 'overview' %}{{ tr.market_overview }}{% elif tab == 'market' %}{{ tr.charts }}{% elif tab == 'risk' %}{{ tr.stress_test }}{% elif tab == 'probability' %}{{ tr.touch_title }}{% else %}{{ tr.deliveries }}{% endif %}</h1>
-<div class="sub">{% if src != 'live' %}<span class="amber">{{ tr.replay }}</span> · {% elif not m.fresh and tab != 'alerts' %}<span class="amber">{{ tr.waiting }}</span> · {% endif %}{% if m.asof %}{{ tr.as_of }} {{m.asof}} {{ tr.bjt }}{% else %}{{ tr.separate }}{% endif %}</div></div>
+<div class="sub">{% if src != 'live' %}<span class="amber">{{ tr.replay }}</span> · {% elif not m.fresh and tab != 'alerts' %}<span class="amber">{{ tr.waiting }}</span> · {% endif %}{% if m.ts %}{{ tr.as_of }} {% instant m.ts %} <span data-zone-label>UTC</span>{% else %}{{ tr.separate }}{% endif %}</div></div>
 <form class="inline" method="get" data-filter>
   {% if request.GET.lang %}<input type="hidden" name="lang" value="{{ lang }}">{% endif %}
   <select name="asset" aria-label="{{ tr.asset }}">
@@ -43,7 +43,7 @@
 <section class="card amber macro-calendar">
   <h2 class="amber">{{ tr.calendar }}</h2>
   {% for ev in upcoming %}
-    <div class="row"><strong>{{ ev.kind|ui:lang }}</strong><span>{{ ev.bjt }} {{ tr.bjt }}</span><span>{{ ev.utc }} UTC</span><b class="amber">{{ tr.remaining }} {{ ev.hours|floatformat:1 }}h</b></div>
+    <div class="row"><strong>{{ ev.kind|ui:lang }}</strong><span>{% instant ev.at %} · <span data-zone-label>UTC</span></span><b class="amber">{{ tr.remaining }} {{ ev.hours|floatformat:1 }}h</b></div>
   {% endfor %}
 </section>
 {% endif %}
@@ -80,7 +80,7 @@
   <div><small>{{ tr.range_position }} · {{cockpit.pos_label|ui:lang}}</small>{% if cockpit.pos_24h_pct != None %}<strong>{{cockpit.pos_24h_pct|floatformat:1}}%</strong>
     <div class="bar-track"><div class="bar-fill" style="width:{{cockpit.pos_24h_pct|floatformat:'1u'}}%"></div></div>{% else %}<strong>—</strong>{% endif %}</div>
   <div><small>{{ tr.us_yield }}</small>
-    <strong>{% if cockpit.us10y %}{{cockpit.us10y.value|floatformat:2}}% <small>{{cockpit.us10y.date}}</small>{% else %}—{% endif %}</strong></div>
+    <strong>{% if cockpit.us10y %}{{cockpit.us10y.value|floatformat:2}}% <small>{% instant cockpit.us10y.ts "date" %}</small>{% else %}—{% endif %}</strong></div>
 </div>
 <div class="split"><section class="card plot">
 <div class="row"><h2>{{asset}} / USDT</h2><span class="pill">{{ tr.perp }}</span><div class="spacer"></div>{% if tab == 'market' %}<div class="tabs">{% for x in intervals %}<a class="{% if x == interval %}selected{% endif %}" href="?asset={{asset}}&source={{src}}&interval={{x}}">{{x}}</a>{% endfor %}</div>{% else %}<a class="link" href="/market/?asset={{asset}}&source={{src}}">{{ tr.market_detail }} ↗</a>{% endif %}</div>
@@ -100,7 +100,7 @@
       {% if panel.period == "long" and panel.boxes %}
         <small>{{ tr.range_position }} · 14D {{ panel.boxes.14.position_pct }}%</small>
         <details><summary>{{ panel.interval }} · MA7 / MA{{ panel.slow_days }}</summary>
-          <small>{{ tr.as_of }} {{ panel.asof }} {{ tr.bjt }}</small>
+          <small>{{ tr.as_of }} {% instant panel.asof %} <span data-zone-label>UTC</span></small>
           <small>{{ tr.ma_spread }} · {{ panel.ma_spread_pct|floatformat:2 }}%</small>
           {% for days,box in panel.boxes.items %}<small>{{ days }}D · {{ box.low|floatformat:2 }}–{{ box.high|floatformat:2 }} · {{ box.position_pct }}%</small>{% endfor %}
           <small>{{ tr.daily_vol }} · 7D {{ panel.daily_7d_pct|floatformat:2 }}% / 14D {{ panel.daily_14d_pct|floatformat:2 }}%</small>
@@ -126,10 +126,10 @@
 </section>
 {% endif %}
 <a class="primary full" href="/probability/?asset={{asset}}&source={{src}}">{{ tr.compute_touch }} &nbsp; →</a></section></div>
-{% if tab == 'market' %}<section class="card"><h2>{{ tr.snapshots }}</h2><p>{{ tr.snapshot_hint }}</p>{% for name,val,at in extra %}<div class="record"><span>{{name|ui:lang}}</span><strong>{{val}}</strong><small>{{at}}</small></div>{% empty %}<p>{{ tr.no_snapshot }}</p>{% endfor %}</section>{% endif %}
+{% if tab == 'market' %}<section class="card"><h2>{{ tr.snapshots }}</h2><p>{{ tr.snapshot_hint }}</p>{% for name,val,at in extra %}<div class="record"><span>{{name|ui:lang}}</span><strong>{{val}}</strong><small>{% instant at %}</small></div>{% empty %}<p>{{ tr.no_snapshot }}</p>{% endfor %}</section>{% endif %}
 {% endif %}{% endif %}
 {% if error %}<div class="info">{{error|ui:lang}}</div>{% endif %}
 {% if tab == 'overview' %}{% include "bark.html" %}{% endif %}
 {% include "tools.html" %}{% include "operations.html" %}
-<footer>{{ tr.brand }} v{{ version }} &nbsp; / &nbsp; {{ tr.research_risk }} <span>{{ tr.bjt }} · {{ tr.read_only }}</span></footer>
+<footer>{{ tr.brand }} v{{ version }} &nbsp; / &nbsp; {{ tr.research_risk }} <span><span data-zone-label>UTC</span> · {{ tr.read_only }}</span></footer>
 </div></main></body></html>
