@@ -43,7 +43,7 @@
 <section class="card amber macro-calendar">
   <h2 class="amber">{{ tr.calendar }}</h2>
   {% for ev in upcoming %}
-    <div class="row"><strong>{{ ev.kind|ui:lang }}</strong><span>{% instant ev.at %} · <span data-zone-label>UTC</span></span><b class="amber">{{ tr.remaining }} {{ ev.hours|floatformat:1 }}h</b></div>
+    <div class="row"><strong>{{ ev.kind|ui:lang }}</strong><span class="pill cal-tag{% if ev.category != 'structural' %} cal-macro{% endif %}">{% if ev.category == "structural" %}{{ tr.cal_structural }}{% else %}{{ tr.cal_macro }}{% endif %}</span><span>{% instant ev.at %} · <span data-zone-label>UTC</span></span><b class="amber">{% if ev.active %}{{ tr.ongoing }}{% else %}{{ tr.remaining }} {{ ev.hours|floatformat:1 }}h{% endif %}</b></div>
   {% endfor %}
 </section>
 {% endif %}
@@ -108,6 +108,9 @@
         </details>
       {% elif panel.period == "short" and panel.hours %}
         <small>{{ tr.range_position }} · 24H {{ panel.position_pct }}%</small>
+        {% if panel.post_event_rebound %}<small class="guard-note">{{ tr.guard_post_event_rebound }} ({{ panel.post_event_rebound.kind|ui:lang }} · {{ panel.post_event_rebound.hours_ago }}h)</small>{% endif %}
+        {% if panel.spot_squeeze %}<small class="guard-note">{{ tr.guard_spot_squeeze_short }}</small>{% endif %}
+        {% if panel.anomaly_window %}<small class="guard-note">{{ tr.guard_anomaly_short }}</small>{% endif %}
       {% endif %}
     </div>
     {% endfor %}

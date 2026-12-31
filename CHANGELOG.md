@@ -16,6 +16,17 @@
 
 ---
 
+## [v1.5.2](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.2) · 实战风控三道哨兵与安全原地升级
+
+- 新增非数据异常日历窗口自动识别（月度/季末期权到期、欧美假期薄盘、季末/年末收盘），总览横幅区分「宏观数据」与「结构性窗口」标签；命中时风控中心短时网格草稿自动放宽区间 1.25× 并下调杠杆 1 档。
+- 盾牌综合研判新增「现货托底 / 防逼空（`spot_squeeze`）」哨兵，在价格走强且永续贴水、费率偏低时提示警惕慢磨逼空，并阻止短时网格草稿生成激进窄顶做空区间。
+- 短时天气卡片新增事件落地反抽预警（`post_event_rebound`）：`FOMC / CPI / PCE` 事件落地后 1–4 小时若未破前 12H 低点且收回中位，自动提示警惕反抽。
+- 内置 `scripts/upgrade_podman.py` 与 Podman 安全原地升级流程，保留原部署的 `.env`、`.podman/` 与定制 `compose.yaml`。
+- 完整覆盖简体中文、繁體中文、English 与日本語四语界面，无新增数据库迁移或外部依赖，沿用原 Ed25519 发布公钥。
+- 321 项回归测试全部通过，其中平台与界面 118 项，旧版核心 203 项。[查看完整差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.5.1...v1.5.2)
+
+---
+
 ## [v1.5.1](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.1) · 金融时区切换
 
 - 支持北京、东京、纽约、洛杉矶、伦敦和 UTC 六个显示时区。默认跟随界面语言，手动选择保存在当前浏览器。

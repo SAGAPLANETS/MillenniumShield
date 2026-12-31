@@ -108,6 +108,7 @@ required = {
     "deploy/podman/README.md",
     "deploy/README.md",
     "scripts/init_compose.py",
+    "scripts/upgrade_podman.py",
     "scripts/render_nginx.py",
     "release.sig",
     "release.pub",

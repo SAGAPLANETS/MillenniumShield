@@ -58,7 +58,7 @@ podman-compose exec -T web python manage.py history_pack restore /import/market-
 MS_CSRF_ORIGIN=https://shield.example.com:18443
 ```
 
-3. 更新代码后重建 Web。保留原有 `.env` 和持久化目录。已使用采集服务时，请按下方升级流程同步更新其他服务。
+3. 更新代码后重建 Web。保留原有 `.env`、`.podman/` 和定制 `compose.yaml`。已使用采集服务时，请按下方升级流程同步更新其他服务。
 
 ```bash
 podman-compose build web
@@ -151,15 +151,36 @@ COMPOSE_PROFILES=live
 
 当前版本不再读取宿主机校时记录，也不需要专用校时服务。旧 .env 中的 MS_CLOCK_PROOF 会被忽略。曾安装旧版用户服务的主机可执行 `systemctl --user disable --now shield-clock.service` 停用它。保留系统正常的时间同步，行情入库仍检查数据时间和请求期间的时钟跳变。
 
-升级时先停止旧版采集，保留原 .env 和持久化目录。旧部署首次使用此包时也要运行初始化脚本，自动补齐公钥。用新包完整替换应用源码目录，避免旧版遗留文件导致签名不匹配。重建服务以载入配置，单纯重启不会重新读取 .env。以下命令适用于数据库已经运行、启用采集和 Telegram 的部署。未使用 Telegram 时从命令中移除 `--profile telegram` 和服务名 `telegram`。
+<a id="podman-upgrade"></a>
+
+### Release ZIP 原地升级
+
+先停止采集并确认旧批次已封存，备份数据库、运行目录和配置。使用原 Podman 用户进入原部署目录，始终保留 **`.env`、`.podman/` 和定制 `compose.yaml`**，包括外部网络 `shared-net`、`container_name: msweb` 和 Dockge 标签。不要直接在部署目录解压、重新初始化配置或删除卷。
+
+下载目标版本的 Podman ZIP，按发布说明核对 SHA-256。以下命令适用于包含升级脚本的目标包。旧部署本地没有脚本时，也可从已校验的目标包临时提取脚本。脚本在临时目录解压，删除通用 `compose.yaml`，跳过私有路径，再覆盖应用文件。它不清理旧文件，也不重启服务。
 
 ```bash
-python3 scripts/init_compose.py
+(
+  set -eu
+  zip="$HOME/Downloads/MillenniumShield-podman.zip"
+  sha="替换为目标版本公布的64位SHA256"
+  printf '%s  %s\n' "$sha" "$zip" | sha256sum -c -
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/upgrade_podman.py"; rmdir "$tmp"' EXIT
+  python3 -c 'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("scripts/upgrade_podman.py"))' "$zip" > "$tmp/upgrade_podman.py"
+  python3 "$tmp/upgrade_podman.py" "$zip" "$sha"
+  podman-compose config -q
+)
+```
+
+仅在上述命令成功后继续。以下示例适用于数据库已运行、启用采集和 Telegram 的部署。按实际启用情况增减可选服务和对应 profile。Web 启动后先等待健康检查通过，再恢复后台服务。
+
+```bash
 podman-compose build web
-podman-compose --profile live --profile telegram stop collector monitor telegram
+podman-compose --profile live --profile telegram stop collector monitor research telegram
 podman-compose --profile live up -d --force-recreate --no-deps web
 podman-compose exec web python manage.py showmigrations web
-podman-compose --profile live --profile telegram up -d --force-recreate --no-deps collector monitor telegram
+podman-compose --profile live --profile telegram up -d --force-recreate --no-deps collector monitor research telegram
 ```
 
 待 web 健康检查通过后再执行最后两条命令。核对迁移输出中已有 `[X] 0002_retire_host_clock_alerts`。该迁移会关闭旧版“主机校时记录不可用”等告警，让待发送的旧通知过期，保留历史消息。若此后出现“检测到旧版校时检查”，请确认连接同一数据库的旧版 collector 容器或原生采集进程已退出。无需重装校时服务。

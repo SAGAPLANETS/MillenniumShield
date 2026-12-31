@@ -1,3 +1,4 @@
+import calendar
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal as D
 from math import isfinite, log, sqrt
@@ -227,22 +228,138 @@ def cockpit_metrics(a, src, m, cutoff):
     )
 
 
+def structural_calendar_windows(clock):
+    """Deterministic non-data risk windows (options expiry, holiday thin book, quarter-end)."""
+    now_utc = clock.astimezone(UTC) if clock.tzinfo else clock.replace(tzinfo=UTC)
+    windows = []
+
+    # 1. Monthly / quarterly / year-end major options expiry (last Friday at 08:00 UTC).
+    months = [(now_utc.year, now_utc.month)]
+    if now_utc.month == 12:
+        months.append((now_utc.year + 1, 1))
+    else:
+        months.append((now_utc.year, now_utc.month + 1))
+    for year, month in months:
+        last_day = calendar.monthrange(year, month)[1]
+        expiry = datetime(year, month, last_day, 8, 0, tzinfo=UTC)
+        expiry -= timedelta(days=(expiry.weekday() - 4) % 7)
+        hours = (expiry - now_utc).total_seconds() / 3600
+        if -2.0 <= hours <= 48.0:
+            windows.append(dict(
+                code="OPTIONS_EXPIRY",
+                kind="期权到期",
+                category="structural",
+                active=hours <= 0,
+                hours=max(0.0, hours),
+                at=expiry,
+            ))
+            break
+
+    # 2. Major US/EU holiday thin-liquidity windows.
+    holiday_ranges = []
+    for year in (now_utc.year - 1, now_utc.year, now_utc.year + 1):
+        nov1 = datetime(year, 11, 1, 0, 0, tzinfo=UTC)
+        first_thu = 1 + (3 - nov1.weekday()) % 7
+        thanksgiving = datetime(year, 11, first_thu + 21, 0, 0, tzinfo=UTC)
+        holiday_ranges.extend([
+            (datetime(year, 7, 4, 0, 0, tzinfo=UTC), datetime(year, 7, 4, 23, 59, tzinfo=UTC)),
+            (thanksgiving, thanksgiving + timedelta(days=1, hours=23, minutes=59)),
+            (datetime(year, 12, 24, 0, 0, tzinfo=UTC), datetime(year, 12, 28, 23, 59, tzinfo=UTC)),
+            (datetime(year, 12, 31, 0, 0, tzinfo=UTC), datetime(year + 1, 1, 2, 23, 59, tzinfo=UTC)),
+        ])
+    for start, end in holiday_ranges:
+        if start <= now_utc <= end:
+            windows.append(dict(
+                code="HOLIDAY_THIN_BOOK",
+                kind="欧美假期薄盘窗口",
+                category="structural",
+                active=True,
+                hours=0.0,
+                at=end,
+            ))
+            break
+        hours = (start - now_utc).total_seconds() / 3600
+        if 0 < hours <= 48.0:
+            windows.append(dict(
+                code="HOLIDAY_THIN_BOOK",
+                kind="欧美假期薄盘窗口",
+                category="structural",
+                active=False,
+                hours=hours,
+                at=start,
+            ))
+            break
+
+    # 3. Quarter-end / year-end close window (+/-6h around 00:00 UTC close, alerted 24h prior).
+    for year in (now_utc.year - 1, now_utc.year, now_utc.year + 1):
+        found = False
+        for month, day in ((3, 31), (6, 30), (9, 30), (12, 31)):
+            close_at = datetime(year, month, day, 0, 0, tzinfo=UTC) + timedelta(days=1)
+            win_start = close_at - timedelta(hours=6)
+            win_end = close_at + timedelta(hours=6)
+            if win_start <= now_utc <= win_end:
+                windows.append(dict(
+                    code="QUARTER_END_CLOSE",
+                    kind="季末/年末收盘窗口",
+                    category="structural",
+                    active=True,
+                    hours=0.0,
+                    at=close_at,
+                ))
+                found = True
+                break
+            hours = (close_at - now_utc).total_seconds() / 3600
+            if 0 < hours <= 24.0:
+                windows.append(dict(
+                    code="QUARTER_END_CLOSE",
+                    kind="季末/年末收盘窗口",
+                    category="structural",
+                    active=False,
+                    hours=hours,
+                    at=close_at,
+                ))
+                found = True
+                break
+        if found:
+            break
+
+    return sorted(windows, key=lambda item: (not item["active"], item["hours"]))
+
+
 def shield_posture(summary_data, cockpit_data, upcoming_events):
     """Classify one snapshot without fetching data or issuing a forecast."""
     trend = {"偏强": "bullish", "偏弱": "bearish"}.get(summary_data.get("trend"), "neutral")
     zone = _position_zone(cockpit_data.get("pos_24h_pct"))
     funding = cockpit_data.get("funding_bps")
     basis = cockpit_data.get("basis_bps")
+    change = summary_data.get("change")
     shorts = (funding is not None and funding <= -0.2) or (basis is not None and basis <= -10)
     longs = (funding is not None and funding >= 1.5) or (basis is not None and basis >= 12)
+    price_rising = (change is not None and change >= 1.0) or trend == "bullish"
+    spot_squeeze = bool(
+        price_rising
+        and basis is not None and basis <= -3.5
+        and funding is not None and funding <= 0.5
+    )
     # A single label cannot express opposing extremes. Keep both flags for the decision.
-    sentiment = "short_crowded" if shorts else "long_crowded" if longs else "balanced"
+    sentiment = (
+        "short_crowded" if shorts
+        else "long_crowded" if longs
+        else "spot_squeeze" if spot_squeeze
+        else "balanced"
+    )
+    macro_events = [event for event in upcoming_events if event.get("category") != "structural"]
+    structural_events = [
+        event for event in upcoming_events
+        if event.get("category") == "structural"
+        and (event.get("active") or 0 < event["hours"] <= 48)
+    ]
     hazards = []
     if summary_data.get("code") == "R4":
         hazards.append("shock")
     if cockpit_data.get("basis_warn"):
         hazards.append("basis_alert")
-    near_event = any(0 < event["hours"] <= 24 for event in upcoming_events)
+    near_event = any(0 < event["hours"] <= 24 for event in macro_events)
     if near_event:
         hazards.append("event_near")
 
@@ -251,7 +368,7 @@ def shield_posture(summary_data, cockpit_data, upcoming_events):
         reasons = hazards + ["risk_first"]
     elif trend == "neutral":
         stance = "RANGE_NEUTRAL"
-        reasons = ["no_direction", "range_study"]
+        reasons = ["no_direction", "spot_squeeze_guard" if spot_squeeze else "range_study"]
     else:
         bullish = trend == "bullish"
         conflicts = []
@@ -271,22 +388,30 @@ def shield_posture(summary_data, cockpit_data, upcoming_events):
         if conflicts:
             stance = "CONFLICT_WAIT"
             reasons = ["uptrend" if bullish else "downtrend", *conflicts]
+            if spot_squeeze:
+                reasons.append("spot_squeeze_guard")
         else:
             stance = "BULLISH_ALIGN" if bullish else "BEARISH_ALIGN"
             reasons = ["up_room" if bullish else "down_room"]
-            if funding is None and basis is None:
+            if spot_squeeze:
+                reasons.append("spot_squeeze_guard")
+            elif funding is None and basis is None:
                 reasons.append("missing_sentiment")
             else:
                 reasons.append("no_long_pressure" if bullish else "no_short_pressure")
 
-    if upcoming_events and not near_event:
+    if macro_events and not near_event:
         reasons.append("event_later")
+    if structural_events and not hazards:
+        reasons.append("anomaly_window")
     return dict(
         stance=stance,
         trend_signal=trend,
         position_zone=zone,
         sentiment=sentiment,
-        risk_flag="elevated" if hazards or upcoming_events else "normal",
+        spot_squeeze=spot_squeeze,
+        anomaly_window=bool(structural_events),
+        risk_flag="elevated" if hazards or macro_events or structural_events else "normal",
         reasons=reasons[:3],
     )
 
@@ -375,20 +500,59 @@ def _weather_relation(short, long, posture):
     return "divergent"
 
 
-def multi_horizon_forecast(asset, src, short_posture, upcoming, *, at=None):
+def _post_event_rebound(rows, recent_events):
+    """Detect exhaustion rebound risk 1-4h after FOMC/CPI/PCE without breaking prior 12h low."""
+    if not recent_events or len(rows) < 13:
+        return None
+    for event in recent_events:
+        ev_at = event.get("at")
+        if not isinstance(ev_at, datetime):
+            continue
+        ev_ms = stamp(ev_at)
+        pre_bars = [b for b in rows if ev_ms - 12 * MS["1H"] <= b.ts < ev_ms]
+        post_bars = [b for b in rows if b.ts >= ev_ms]
+        if len(pre_bars) < 3 or not post_bars:
+            continue
+        pre_low = min(float(b.l) for b in pre_bars)
+        pre_high = max(float(b.h) for b in pre_bars)
+        pre_mid = (pre_low + pre_high) / 2
+        post_low = min(float(b.l) for b in post_bars)
+        latest_close = float(post_bars[-1].c)
+        if post_low >= pre_low and latest_close >= pre_mid:
+            return dict(
+                kind=event.get("kind", "FOMC"),
+                hours_ago=round(float(event.get("hours_ago", 1.0)), 1),
+            )
+    return None
+
+
+def multi_horizon_forecast(asset, src, short_posture, upcoming, *, at=None, recent_events=None):
     """Two descriptive horizons. All volatility and position values are percentages."""
     clock = at or now()
     rows = contiguous(candles(asset, "1H", src, 73, at=clock), MS["1H"])
     end = rows[-1].ts + MS["1H"] if rows else stamp(clock)
     price = float(rows[-1].c) if rows else None
-    short = dict(weather="unavailable", sigma_pct=None, events=len(upcoming))
+    macro_events = [e for e in upcoming if e.get("category") != "structural"]
+    structural_events = [
+        e for e in upcoming
+        if e.get("category") == "structural" and (e.get("active") or 0 < e["hours"] <= 48)
+    ]
+    short = dict(
+        weather="unavailable",
+        sigma_pct=None,
+        events=len(upcoming),
+        anomaly_window=bool(structural_events),
+        spot_squeeze=bool(short_posture.get("spot_squeeze")),
+        post_event_rebound=None,
+    )
     if len(rows) >= 49 and all(0 < b.l <= b.c <= b.h for b in rows):
         weather = _WEATHER[short_posture["stance"]]
-        if any(0 < event["hours"] <= 24 for event in upcoming):
+        if any(0 < event["hours"] <= 24 for event in macro_events):
             weather = "storm_defensive"
         short.update(
             weather=weather, sigma_pct=_sigma(rows, 48), hours=len(rows) - 1,
             position_pct=_price_box(rows[-24:])["position_pct"],
+            post_event_rebound=_post_event_rebound(rows, recent_events),
         )
     long = _climate(asset, src, clock, end)
     return dict(
@@ -410,12 +574,21 @@ def grid_drafts(asset, src, forecast):
             continue
         short = horizon == "short"
         weather = data["weather"]
+        anomaly = bool(short and data.get("anomaly_window"))
+        squeeze = bool(short and data.get("spot_squeeze"))
         side = {"sunny_up": "long", "overcast_down": "short"}.get(weather, "neutral")
+        if squeeze and side == "short":
+            side = "neutral"
         bias = {"long": 0.10, "short": -0.10, "neutral": 0}[side]
         caution = weather in ("wind_conflict", "storm_defensive")
         # (style, sigma multiplier, target spacing in percent, leverage)
         if short:
-            styles = (("regular", 1.1, 0.7, 2 if caution else 3), ("defensive", 1.8, 0.85, 2))
+            reg_lev = 2 if (caution or squeeze) else 3
+            def_lev = 2
+            if anomaly:
+                reg_lev = max(1, reg_lev - 1) if reg_lev == 3 else min(reg_lev, 2)
+                def_lev = max(1, def_lev - 1)
+            styles = (("regular", 1.1, 0.7, reg_lev), ("defensive", 1.8, 0.85, def_lev))
         else:
             styles = (("regular", 1.3, 1.7, 1 if caution else 2), ("wide", 2.0, 2.4, 1))
             boxes = data["boxes"]
@@ -424,10 +597,14 @@ def grid_drafts(asset, src, forecast):
             floor = 0.35 * (recent["high"] - recent["low"]) / price * 100
             ceiling = (outer["high"] - outer["low"]) / price * 100
             sigma = min(max(sigma, floor), ceiling)
+        width_scale = 1.25 if anomaly else 1.0
+        upper_guard = 1.20 if squeeze else 1.0
         for style, multiplier, spacing, leverage in styles:
-            radius = min(0.85, multiplier * sigma / 100)
-            lower = round(price * (1 - radius * (1 - bias)), 2)
-            upper = round(price * (1 + radius * (1 + bias)), 2)
+            radius = min(0.85, multiplier * width_scale * sigma / 100)
+            lower_radius = min(0.85, radius * (1 - bias))
+            upper_radius = min(0.85, radius * (1 + bias) * upper_guard)
+            lower = round(price * (1 - lower_radius), 2)
+            upper = round(price * (1 + upper_radius), 2)
             if not 0 < lower < price < upper:
                 continue
             width = (upper - lower) / price * 100

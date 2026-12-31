@@ -53,6 +53,7 @@
       {% if not m.fresh %}<small>{{ tr.posture_snapshot }}</small>{% endif %}
     </div>
     {% if panel.warning %}<p class="amber">{{ panel.warning }}</p>{% endif %}
+    {% for note in panel.guard_notes %}<p class="amber">{{ note }}</p>{% endfor %}
     <div class="draft-grid">
     {% for draft in panel.drafts %}
       <article>

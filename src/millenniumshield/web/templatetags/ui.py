@@ -235,6 +235,8 @@ _VALUES = {
     "美国非农就业数据": ("US nonfarm payrolls", "米非農業部門雇用者数"),
     "美国消费者价格指数": ("US Consumer Price Index", "米消費者物価指数"),
     "期权到期": ("Options expiry", "オプション満期"),
+    "欧美假期薄盘窗口": ("US/EU holiday thin liquidity", "欧米休場・薄商い期間"),
+    "季末/年末收盘窗口": ("Quarter/year-end close window", "四半期・年末クローズ期間"),
     "合约到期": ("Contract expiry", "先物の満期"),
     "before": ("Before", "変更前"),
     "after": ("After", "変更後"),

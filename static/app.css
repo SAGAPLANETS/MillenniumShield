@@ -204,6 +204,9 @@ html:is(:lang(en),:lang(ja)) .fields label,html:is(:lang(en),:lang(ja)) .record{
 .weather-card,.draft-grid article{padding:12px 16px;border-radius:9px;background:var(--surface);min-width:0}
 .weather-card{border-left:3px solid var(--weather);padding:8px 10px}
 .weather-card details{margin:5px 0 0;padding:5px 0 0;font-size:12px}
+.weather-card .guard-note{color:var(--gold);margin-top:4px;font-weight:600}
+.macro-calendar .cal-tag{font-size:11px;padding:1px 7px}
+.macro-calendar .cal-macro{border-color:var(--red);color:var(--red)}
 .weather-card summary{color:var(--text)}
 .weather-badge{display:block;color:var(--weather);font-size:14px;line-height:1.4;margin:3px 0}
 [data-weather="sunny_up"] .weather-badge::before{content:"☀  "}

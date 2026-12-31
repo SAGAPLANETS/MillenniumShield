@@ -44,6 +44,7 @@ from ..services.market import (
     shield_posture,
     stamp,
     stress,
+    structural_calendar_windows,
     summary,
 )
 from ..workers.collector import CAP, missing_permissions
@@ -137,16 +138,22 @@ def bark_status():
     return dict(poll=poll, rows=rows) if rows else None
 
 
-def upcoming_events(clock):
+_REBOUND_KEYWORDS = ("fomc", "cpi", "pce", "美联储", "利率决议", "消费者价格指数", "个人消费支出")
+
+
+def _load_calendar_file():
     path = settings.DATA / "calendar.json"
     try:
         if not path.is_file() or path.stat().st_size > 1_048_576:
             return []
-        events = load_calendar_events(path)
+        return load_calendar_events(path)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return []
+
+
+def upcoming_events(clock):
     upcoming = []
-    for event in events:
+    for event in _load_calendar_file():
         try:
             at = datetime.fromisoformat(event.scheduled_at_utc.replace("Z", "+00:00"))
             if at.tzinfo is None:
@@ -158,9 +165,33 @@ def upcoming_events(clock):
         if 0 < hours <= 72:
             upcoming.append(dict(
                 kind=event.event_type[:64], hours=hours,
-                at=at,
+                at=at, category="macro", active=False,
             ))
-    return sorted(upcoming, key=lambda item: item["hours"])
+    upcoming.extend(structural_calendar_windows(clock))
+    return sorted(
+        upcoming,
+        key=lambda item: (item.get("category") == "structural", not item.get("active", False), item["hours"]),
+    )
+
+
+def recent_macro_events(clock):
+    recent = []
+    for event in _load_calendar_file():
+        kind = event.event_type[:64]
+        lowered = kind.lower()
+        if not any(token in lowered for token in _REBOUND_KEYWORDS):
+            continue
+        try:
+            at = datetime.fromisoformat(event.scheduled_at_utc.replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                continue
+            at = at.astimezone(UTC)
+        except (ValueError, OverflowError):
+            continue
+        hours_ago = (clock - at).total_seconds() / 3600
+        if 1.0 <= hours_ago <= 4.0:
+            recent.append(dict(kind=kind, at=at, hours_ago=hours_ago))
+    return sorted(recent, key=lambda item: item["hours_ago"])
 
 
 def preview(req):
@@ -532,9 +563,10 @@ def posture_panel(result, cockpit, tr):
 def weather_panels(ctx):
     m, cockpit, tr = ctx["m"], ctx.get("cockpit", {}), ctx["tr"]
     events = ctx["upcoming"]
+    recent = ctx.get("recent_events", [])
     posture = shield_posture(m, cockpit, events)
     forecast = multi_horizon_forecast(
-        m["asset"], ctx["src"], posture, events, at=ctx["clock"]
+        m["asset"], ctx["src"], posture, events, at=ctx["clock"], recent_events=recent,
     )
     if ctx["tab"] == "overview":
         ctx["posture"] = posture_panel(posture, cockpit, tr)
@@ -547,10 +579,17 @@ def weather_panels(ctx):
         cards = []
         for draft in drafts.get(period, []):
             cards.append(dict(**draft, title=tr["draft_" + draft["style"]], bias=tr[draft["direction"]]))
+        guard_notes = []
+        if period == "short":
+            if data.get("anomaly_window"):
+                guard_notes.append(tr["draft_guard_anomaly"])
+            if data.get("spot_squeeze"):
+                guard_notes.append(tr["draft_guard_squeeze"])
         panels[period] = dict(
             **data, period=period, title=tr["weather_" + period],
             label=tr[period + "_" + state], scaled=tr["sigma_" + period],
             warning=tr["wait_" + period] if state in ("wind_conflict", "storm_defensive") else "",
+            guard_notes=guard_notes,
             drafts=cards,
         )
     ctx["weather"] = panels
@@ -568,6 +607,7 @@ def page(req, tab="overview"):
     hourly = {}
     if tab in ("overview", "risk"):
         ctx["upcoming"] = upcoming_events(ctx["clock"])
+        ctx["recent_events"] = recent_macro_events(ctx["clock"])
     if tab in ("overview", "market", "probability", "risk"):
         options = ["1H", "4H", "1D"] if src == "history" else list(MS)
         frame = d.get("interval", "1H") if tab == "market" else "1H"
