@@ -14,6 +14,21 @@
 
 > 从 `v1.0` 到 `v1.6` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
 
+### v1.0 → v1.6 演进速览
+
+| 版本 | 每次核心改进 | 回归通过 |
+| :--- | :--- | :---: |
+| [`v1.0.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.0.0) | 7×24 连续实采归档、Bus V5 因果时间表、12 步纸面研究流水线、Ed25519 签名锚点、10 卷可证伪金融知识库 | 203 |
+| [`v1.1.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.0) | Django 5.2 八页面 Web 指挥中心 + 4 后台服务、TOTP 双重认证、分层数据迁移包与 Linux 原生部署体系 | 229 |
+| [`v1.1.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.1.1) | 第一期「风险驾驶舱」UI、K 线预警线、双边先触赛跑、回测权益图、Podman Compose 容器化与小数张网格回测 | 260 |
+| [`v1.2.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.2.0) | 云端 7×24 三档 Bark 急涨急跌与基差偏离看门狗（`workers/bark.py` + Podman `bark` Profile） | 267 |
+| [`v1.3.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.3.0) | 暗黑/浅色主题、简中/英语/日语三语界面、折叠品种栏、72H 宏观日历、Bark 面板与交互式网格生存沙盘 | 285 |
+| [`v1.4.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.4.0) | 总览页只读「盾牌综合研判」（五态情景 + 依据）与繁體中文（`zh-Hant`）完整四语覆盖 | 297 |
+| [`v1.5.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.0) | 双尺度「市场天气预报」（24H–72H vs 7D–30D）与风控中心短时/长周期网格参考草稿及一键填沙盘 | 307 |
+| [`v1.5.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.1) | 浏览器零刷新六大金融时区切换（北京/东京/纽约/洛杉矶/伦敦/UTC），自动联动语言并适配夏冬令时 | 314 |
+| [`v1.5.2`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.2) | 三道实战风控哨兵（期权/假期/季末非数据异常窗口、现货托底防逼空、事件落地反抽预警）与 Podman 安全原地升级工具 | 321 |
+| [`v1.6.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.0) | 总览页与风控区置顶「大白话结论卡 + 网格生存红线」（直出 `MA7/MA25` 数值、30 天极值与风险原因），修正半点事件边界 | 322 |
+
 ---
 
 ## [v1.6.0](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.0) · 总览置顶大白话结论卡与网格生存红线
