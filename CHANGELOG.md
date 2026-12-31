@@ -12,16 +12,16 @@
 
 ## 工程版本记录（基于真实提交与封箱证据）
 
-> 从 `v1.0` 到 `v1.5` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
+> 从 `v1.0` 到 `v1.6` 的各版本均在安全门全锁定前提下完成：`PIT_VALID=0` · `STEP05_REAL_FORECAST=ABSTAIN` · `STEP06_REAL_ROUTE=WAIT` · `FORMAL_TRADE_PERMISSION=DENY` · `AUTO_TRADE=PROHIBITED`。
 
 ---
 
-## [v1.5.3](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.3) · 总览置顶大白话结论卡与网格生存红线
+## [v1.6.0](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.0) · 总览置顶大白话结论卡与网格生存红线
 
 - 总览页顶部与风控中心草稿区新增高对比度「大白话结论卡 + 网格生存红线」：直接亮出中期均线 `MA7 / MA25` 具体数值与方向、近 30 天箱体上下沿、永续贴水逼空、事件落地反抽及薄盘窗口等带数字依据，无需展开折叠框。
 - 依据 Codex 审阅建议修正 `post_event_rebound` 边界：按 1H 闭合时间划分事件前基准，解决 CPI/PCE 半点发布跨柱问题，并将事件前最小闭合样本由 3 根收紧至 6 根。
 - 完整覆盖简中 / 繁中 / English / 日本語四语界面，无新增数据库迁移或外部依赖，`compose.yaml` 无变化，沿用原 Ed25519 发布公钥。
-- 322 项回归测试全部通过，其中平台与界面 119 项，旧版核心 203 项。[查看完整差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.5.2...v1.5.3)
+- 322 项回归测试全部通过，其中平台与界面 119 项，旧版核心 203 项。[查看完整差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.5.2...v1.6.0)
 
 ---
 
