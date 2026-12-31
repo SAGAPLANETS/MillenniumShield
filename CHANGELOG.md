@@ -117,7 +117,7 @@
   - **断联/恢复与推送中断补报**：连续拉取失败自动发出断联提醒并在恢复时补报，可选外部心跳 `MS_BARK_DEADMAN_URL`。
 - **Podman Compose 无缝集成**：新增 `bark` 服务（`profiles: [bark]`，保持 `read_only: true`、`cap_drop: [ALL]` 与 `no-new-privileges:true` 安全加固），状态持久化于 `.podman/runtime/bark_state.json`，只需在服务器 `.env` 填入 3 行配置即可启用。
 - **验收**：新增 [tests/test_bark.py](tests/test_bark.py) 7 项单元测试，全量回归 **`64 + 203 = 267 / 267 OK`**，零密钥泄露校验通过；已随 [Release `v1.2.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.2.0) 附上已签名 `MillenniumShield-podman.zip` 与 `MillenniumShield-linux.zip`。
-- **特别致谢**：衷心感谢 **KagetsuCey** 在 Web 平台架构、Podman 容器化部署方案及线上服务器托管运行上的大力支持与无私帮助！
+- **特别致谢**：衷心感谢 [@KagetsuCey](https://github.com/KagetsuCey) 在 Web 平台架构、Podman 容器化部署方案及线上服务器托管运行上的大力支持与无私帮助！
 
 ---
 

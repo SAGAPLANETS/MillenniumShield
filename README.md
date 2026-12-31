@@ -208,4 +208,4 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 
 ## 🙏 致谢（Acknowledgements）
 
-特别感谢 **KagetsuCey** 对本项目的倾力帮助——从 Web 平台重构、Podman 容器化部署方案搭建，到慷慨提供服务器资源与线上托管运行环境，让千禧年之盾真正从本机实验走向 7×24 稳定运行。非常感谢！
+特别感谢 [@KagetsuCey](https://github.com/KagetsuCey) 对本项目的倾力帮助——从 Web 平台重构、Podman 容器化部署方案搭建，到慷慨提供服务器资源与线上托管运行环境，让千禧年之盾真正从本机实验走向 7×24 稳定运行。非常感谢！
