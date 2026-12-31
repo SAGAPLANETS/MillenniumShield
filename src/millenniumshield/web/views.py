@@ -40,6 +40,7 @@ from ..services.market import (
     mode,
     multi_horizon_forecast,
     multi_horizon_targets,
+    plain_verdict,
     price_target,
     shield_posture,
     stamp,
@@ -571,6 +572,14 @@ def weather_panels(ctx):
     if ctx["tab"] == "overview":
         ctx["posture"] = posture_panel(posture, cockpit, tr)
         ctx["relation"] = tr["relation_" + forecast["relation"]]
+    if not m.get("empty"):
+        raw_verdict = plain_verdict(m, cockpit, posture, forecast)
+        ctx["verdict"] = dict(
+            tone=raw_verdict["tone"],
+            headline=tr[raw_verdict["headline"]],
+            bullets=[tr[key].format(**params) for key, params in raw_verdict["bullets"]],
+            redlines=[tr[key].format(**params) for key, params in raw_verdict["redlines"]],
+        )
     drafts = grid_drafts(m["asset"], ctx["src"], forecast) if ctx["tab"] == "risk" else {}
     panels = {}
     for period in ("short", "long"):

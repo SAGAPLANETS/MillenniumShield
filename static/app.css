@@ -207,6 +207,20 @@ html:is(:lang(en),:lang(ja)) .fields label,html:is(:lang(en),:lang(ja)) .record{
 .weather-card .guard-note{color:var(--gold);margin-top:4px;font-weight:600}
 .macro-calendar .cal-tag{font-size:11px;padding:1px 7px}
 .macro-calendar .cal-macro{border-color:var(--red);color:var(--red)}
+.verdict-banner,.verdict-inline{--vt:var(--gold);border-left:4px solid var(--vt);background:color-mix(in srgb,var(--vt) 8%,var(--panel))}
+.verdict-banner[data-tone="danger"],.verdict-inline[data-tone="danger"],.verdict-banner[data-tone="bear"],.verdict-inline[data-tone="bear"]{--vt:var(--red)}
+.verdict-banner[data-tone="bull"],.verdict-inline[data-tone="bull"]{--vt:var(--green)}
+.verdict-banner[data-tone="neutral"],.verdict-inline[data-tone="neutral"]{--vt:var(--muted)}
+.verdict-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.verdict-head h2{margin:0;color:var(--vt);font-size:18px;line-height:1.35}
+.verdict-bullets{margin:8px 0 10px;padding-left:18px;font-size:14px;line-height:1.6}
+.verdict-bullets li+li{margin-top:4px}
+.verdict-redlines{background:var(--surface);border-radius:8px;padding:8px 12px;margin:8px 0}
+.verdict-redlines strong{display:block;font-size:13px;color:var(--vt);margin-bottom:4px}
+.verdict-redlines ul,.verdict-inline ul{margin:4px 0 0;padding-left:18px;font-size:13px;line-height:1.5}
+.verdict-banner small{display:block;color:var(--muted);font-size:12px;margin-top:6px}
+.verdict-inline{border-radius:8px;padding:10px 14px;margin:10px 0 4px}
+.verdict-inline strong{display:block;color:var(--vt);font-size:14px}
 .weather-card summary{color:var(--text)}
 .weather-badge{display:block;color:var(--weather);font-size:14px;line-height:1.4;margin:3px 0}
 [data-weather="sunny_up"] .weather-badge::before{content:"☀  "}

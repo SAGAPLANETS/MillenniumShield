@@ -1,7 +1,7 @@
-# 🛡️ 千禧年之盾 · MillenniumShield `v1.5.2`
+# 🛡️ 千禧年之盾 · MillenniumShield `v1.5.3`
 
-[![Release](https://img.shields.io/badge/version-v1.5.2-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-321%2F321%20passing-brightgreen?style=flat-square)](#代码结构与验证)
+[![Release](https://img.shields.io/badge/version-v1.5.3-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
+[![Tests](https://img.shields.io/badge/tests-322%2F322%20passing-brightgreen?style=flat-square)](#代码结构与验证)
 [![Stack](https://img.shields.io/badge/Python%203.13%20%7C%20Django%205.2-3776ab?style=flat-square)](#架构总览)
 [![History](https://img.shields.io/badge/history-1%2C059%2C797%20bars-6f42c1?style=flat-square)](#从旧版或独立数据包恢复)
 [![Safety](https://img.shields.io/badge/AUTO__TRADE-PROHIBITED-d73a49?style=flat-square)](#安全与认识论边界)
@@ -9,6 +9,13 @@
 > **快速直达**：[📦 下载已发布的签名部署包与校验文件](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest) · [📝 开发者日志（含作者的话）](CHANGELOG.md) · [📚 10 卷可证伪研究知识库](knowledge_base/README.md) · [🐳 Podman Compose 部署手册](deploy/podman/README.md) · [🐧 Linux 原生手册](deploy/README.md) · [🔄 v1.0 → v1.1 迁移说明](docs/migration.md)
 
 个人行情观察、微观结构风险监测与离线量化研究平台。默认仅在本机只读浏览历史数据，所有页面显式标明数据来源；**仅使用公开行情，不配置账户交易密钥，永不自动下单**。风险模拟与历史概率仅作研究参考，不代表真实账户结果。
+
+---
+
+## 🚨 v1.5.3 · 总览置顶大白话结论卡与网格生存红线
+
+- **总览正上方直给大白话结论卡**：不再把 `MA7 / MA25` 均线方向、近 30 天箱体高低点、逼空/反抽和异常日历风险藏在右侧窄栏和折叠框里，打开总览页第一眼直接亮出红/琥珀/绿高对比结论、带真实数字的大白话依据与「网格生存红线」（同步显示在风控中心网格草稿顶部）。
+- **半点事件边界修正**：`post_event_rebound` 按 1H 闭合时间（`b.ts + 1H <= ev_ms`）严格划分事件前后 K 线，避免 CPI/PCE 半点发布时把事件后波动混入事件前基准，并将事件前最小样本收紧至至少 6 根闭合小时线。
 
 ---
 
@@ -85,7 +92,7 @@
 | [Podman Compose](deploy/podman/README.md) | [MillenniumShield-podman.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-podman.zip) | [SHA256SUMS-podman.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS-podman.txt) | `sha256sum -c SHA256SUMS-podman.txt` |
 | [Linux 原生](deploy/README.md) | [MillenniumShield-linux.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-linux.zip) | [SHA256SUMS.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS.txt) | `sha256sum -c SHA256SUMS.txt` |
 
-从 v1.5.1 升级到 v1.5.2 无需新增环境变量或数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 升级必须保留原 `.env`、`.podman/` 和定制 `compose.yaml`。按[升级流程](deploy/podman/README.md#podman-upgrade)使用 `scripts/upgrade_podman.py` 在临时目录解压并剔除通用配置，再覆盖源码和重建已启用的服务。沿用原 Ed25519 发布公钥。
+从 v1.5.1 / v1.5.2 升级到 v1.5.3 无需新增环境变量或数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 升级必须保留原 `.env`、`.podman/` 和定制 `compose.yaml`。按[升级流程](deploy/podman/README.md#podman-upgrade)使用 `scripts/upgrade_podman.py` 在临时目录解压并剔除通用配置，再覆盖源码和重建已启用的服务。沿用原 Ed25519 发布公钥。
 
 ---
 

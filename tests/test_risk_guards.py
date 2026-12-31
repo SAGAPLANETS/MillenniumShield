@@ -16,6 +16,7 @@ from millenniumshield.services.market import (
     MS,
     grid_drafts,
     multi_horizon_forecast,
+    plain_verdict,
     shield_posture,
     stamp,
     structural_calendar_windows,
@@ -171,6 +172,44 @@ class PostEventReboundAndI18nTests(TestCase):
         )
         self.assertIsNone(forecast2["short"]["post_event_rebound"])
 
+        # Case 3: half-hour CPI/PCE release (:30) must NOT mix straddling bar into pre-event baseline
+        half_hour_dt = datetime(2026, 5, 12, 18, 30, tzinfo=UTC)
+        half_clock = half_hour_dt + timedelta(hours=2, minutes=30)
+        self._seed_event_bars(datetime(2026, 5, 12, 18, 0, tzinfo=UTC), broke_low=False)
+        # Drop the 18:00-19:00 straddling bar's low to 1530 (post-event dip) while keeping pre-18:00 low at 1550
+        Bar.objects.filter(ts=stamp(datetime(2026, 5, 12, 18, 0, tzinfo=UTC))).update(l=Decimal("1530.00"))
+        half_forecast = multi_horizon_forecast(
+            "ETH", "history", {"stance": "RANGE_NEUTRAL"}, [], at=half_clock,
+            recent_events=[dict(kind="美国消费者价格指数", at=half_hour_dt, hours_ago=2.5)],
+        )
+        # Because the 18:00-19:00 bar closed AFTER 18:30, its 1530 low is post-event (< 1550 pre-low) -> NOT rebound!
+        self.assertIsNone(half_forecast["short"]["post_event_rebound"])
+
+    def test_plain_verdict_surfaces_ma_and_redlines(self):
+        seed_weather("1H", 73, noise=0.003)
+        seed_weather("1D", 31, direction=1)
+        posture = shield_posture(
+            {"trend": "偏强", "code": "R2", "change": 2.1, "fresh": True},
+            {"pos_24h_pct": 95.0, "basis_bps": -4.2, "funding_bps": 0.3, "basis_warn": False},
+            [dict(code="HOLIDAY_THIN_BOOK", kind="欧美假期薄盘窗口", category="structural", active=True, hours=0.0)],
+        )
+        forecast = multi_horizon_forecast("ETH", "history", posture, [
+            dict(code="HOLIDAY_THIN_BOOK", kind="欧美假期薄盘窗口", category="structural", active=True, hours=0.0),
+        ])
+        v = plain_verdict(
+            {"trend": "偏强"},
+            {"pos_24h_pct": 95.0, "basis_bps": -4.2, "funding_bps": 0.3},
+            posture,
+            forecast,
+        )
+        self.assertEqual(v["headline"], "verdict_squeeze_warn")
+        self.assertEqual(v["tone"], "warn")
+        bullet_keys = [k for k, _ in v["bullets"]]
+        self.assertIn("vb_ma_up", bullet_keys)
+        self.assertIn("vb_squeeze", bullet_keys)
+        redline_keys = [k for k, _ in v["redlines"]]
+        self.assertIn("vr_no_tight_short", redline_keys)
+
     def test_all_four_languages_render_guards_cleanly(self):
         event_dt = datetime(2026, 12, 31, 0, 0, tzinfo=UTC) - timedelta(hours=2)
         clock = datetime(2026, 12, 31, 0, 30, tzinfo=UTC)
@@ -200,8 +239,11 @@ class PostEventReboundAndI18nTests(TestCase):
                             self.assertIn(tr["cal_macro"], html)
                             self.assertIn(tr["guard_post_event_rebound"], html)
                             self.assertIn(tr["guard_anomaly_short"], html)
+                            self.assertIn("verdict-banner", html)
+                            self.assertIn(tr["verdict_redline_title"], html)
                         else:
                             self.assertIn(tr["draft_guard_anomaly"], html)
+                            self.assertIn("verdict-inline", html)
                         clean = re.sub(r'<a lang="[^"]+"[^>]*>.*?</a>', "", html)
                         text = strip_tags(clean)
                         if lang == "en":

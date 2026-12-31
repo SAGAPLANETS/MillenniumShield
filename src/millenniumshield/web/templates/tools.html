@@ -41,6 +41,12 @@
 {% if weather %}
 <section class="card drafts" id="grid-drafts">
   <h2>{{ tr.drafts_title }} · {{ asset }}</h2>
+  {% if verdict %}
+  <div class="verdict-inline" data-tone="{{ verdict.tone }}">
+    <strong>{{ verdict.headline }}</strong>
+    {% if verdict.redlines %}<ul>{% for line in verdict.redlines %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endif %}
   <div class="draft-tabs" role="group" aria-label="{{ tr.drafts_title }}">
     <button type="button" data-period="short" aria-controls="draft-short" aria-pressed="true">⚡ {{ tr.grid_short }}</button>
     <button type="button" data-period="long" aria-controls="draft-long" aria-pressed="false">🏔 {{ tr.grid_long }}</button>

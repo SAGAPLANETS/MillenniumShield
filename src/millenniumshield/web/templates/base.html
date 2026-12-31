@@ -69,6 +69,24 @@
 {% endif %}
 {% if m.empty %}<section class="card empty"><h2>{{ tr.no_prices }}</h2><p>{{ tr.no_candles }}</p><a href="?source=history">{{ tr.view_history }} →</a></section>{% endif %}
 {% if tab == 'overview' or tab == 'market' %}{% if not m.empty %}
+{% if tab == 'overview' and verdict %}
+<section class="card verdict-banner" data-tone="{{ verdict.tone }}" aria-label="{{ tr.posture_title }}">
+  <div class="verdict-head">
+    <h2>{{ verdict.headline }}</h2>
+    <span class="pill">{{ asset }} / USDT · {{ tr.abstain }}</span>
+  </div>
+  {% if verdict.bullets %}
+  <ul class="verdict-bullets">{% for item in verdict.bullets %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if verdict.redlines %}
+  <div class="verdict-redlines">
+    <strong>{{ tr.verdict_redline_title }}</strong>
+    <ul>{% for line in verdict.redlines %}<li>{{ line }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <small>{{ tr.posture_note }} · <code>AUTO_TRADE=PROHIBITED</code></small>
+</section>
+{% endif %}
 <div class="cockpit-strip">
   <div{% if cockpit.basis_warn %} class="basis-warn"{% endif %}><small>{{ tr.perp_basis }} · bps</small>
     <strong>{% if cockpit.basis_bps != None %}{{cockpit.basis_bps|floatformat:2}}{% else %}—{% endif %}</strong></div>

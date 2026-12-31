@@ -477,6 +477,7 @@ def _climate(asset, src, clock, end):
         weather = "cloudy_range"
     return dict(
         weather=weather, interval=interval, boxes=boxes, slow_days=slow_days,
+        ma_fast=round(fast, 2), ma_slow=round(slow, 2),
         ma_spread_pct=spread, daily_7d_pct=daily7, daily_14d_pct=daily14,
         sigma_pct=daily14 * sqrt(14), asof=rows[-1].ts + MS[interval],
     )
@@ -509,9 +510,13 @@ def _post_event_rebound(rows, recent_events):
         if not isinstance(ev_at, datetime):
             continue
         ev_ms = stamp(ev_at)
-        pre_bars = [b for b in rows if ev_ms - 12 * MS["1H"] <= b.ts < ev_ms]
-        post_bars = [b for b in rows if b.ts >= ev_ms]
-        if len(pre_bars) < 3 or not post_bars:
+        # Only bars fully closed at or before the release belong to the pre-event baseline.
+        pre_bars = [
+            b for b in rows
+            if ev_ms - 12 * MS["1H"] <= b.ts and b.ts + MS["1H"] <= ev_ms
+        ]
+        post_bars = [b for b in rows if b.ts + MS["1H"] > ev_ms]
+        if len(pre_bars) < 6 or not post_bars:
             continue
         pre_low = min(float(b.l) for b in pre_bars)
         pre_high = max(float(b.h) for b in pre_bars)
@@ -524,6 +529,104 @@ def _post_event_rebound(rows, recent_events):
                 hours_ago=round(float(event.get("hours_ago", 1.0)), 1),
             )
     return None
+
+
+def plain_verdict(summary_data, cockpit_data, posture, forecast):
+    """Build a blunt, plain-language objective risk verdict with concrete numbers."""
+    short = forecast.get("short", {})
+    long = forecast.get("long", {})
+    stance = posture.get("stance", "RANGE_NEUTRAL")
+    zone = posture.get("position_zone", "unknown")
+    sentiment = posture.get("sentiment", "balanced")
+    squeeze = bool(posture.get("spot_squeeze") or short.get("spot_squeeze"))
+    anomaly = bool(posture.get("anomaly_window") or short.get("anomaly_window"))
+    rebound = short.get("post_event_rebound")
+    near_macro = "event_near" in posture.get("reasons", ())
+    long_weather = long.get("weather", "unavailable")
+
+    if stance == "DEFENSIVE":
+        headline, tone = "verdict_high_risk", "danger"
+    elif squeeze or rebound:
+        headline, tone = "verdict_squeeze_warn", "warn"
+    elif long_weather == "sunny_up" and (zone == "high" or stance == "CONFLICT_WAIT"):
+        headline, tone = "verdict_conflict_top", "warn"
+    elif long_weather == "overcast_down" and (zone == "low" or stance == "CONFLICT_WAIT"):
+        headline, tone = "verdict_conflict_bottom", "warn"
+    elif long_weather == "sunny_up" or stance == "BULLISH_ALIGN":
+        headline, tone = "verdict_bull_trend", "bull"
+    elif long_weather == "overcast_down" or stance == "BEARISH_ALIGN":
+        headline, tone = "verdict_bear_trend", "bear"
+    elif anomaly:
+        headline, tone = "verdict_anomaly_chop", "warn"
+    else:
+        headline, tone = "verdict_range", "neutral"
+
+    boxes = long.get("boxes") or {}
+    box_days = 30 if 30 in boxes else 14 if 14 in boxes else 7 if 7 in boxes else None
+    box = boxes.get(box_days) if box_days else None
+    box_low = f"{box['low']:,.2f}" if box else "—"
+    box_high = f"{box['high']:,.2f}" if box else "—"
+
+    bullets = []
+    if long_weather != "unavailable" and long.get("ma_fast") is not None and long.get("ma_slow") is not None:
+        spread = long["ma_spread_pct"]
+        params = dict(
+            fast=f"{long['ma_fast']:,.2f}",
+            slow=f"{long['ma_slow']:,.2f}",
+            slow_days=long.get("slow_days", 25),
+            spread=f"{spread:+.2f}%",
+        )
+        if spread >= 0.5:
+            bullets.append(("vb_ma_up", params))
+        elif spread <= -0.5:
+            bullets.append(("vb_ma_down", params))
+        else:
+            bullets.append(("vb_ma_flat", params))
+
+    if squeeze:
+        bullets.append((
+            "vb_squeeze",
+            dict(
+                basis=f"{cockpit_data['basis_bps']:+.2f}" if cockpit_data.get("basis_bps") is not None else "—",
+                funding=f"{cockpit_data['funding_bps']:+.3f}" if cockpit_data.get("funding_bps") is not None else "—",
+            ),
+        ))
+    elif sentiment == "short_crowded":
+        bullets.append(("vb_short_crowd", {}))
+    elif sentiment == "long_crowded":
+        bullets.append(("vb_long_crowd", {}))
+
+    if rebound:
+        bullets.append(("vb_rebound", dict(hours=rebound["hours_ago"])))
+    if near_macro:
+        bullets.append(("vb_macro_near", {}))
+    if anomaly:
+        bullets.append(("vb_anomaly", {}))
+
+    pos = cockpit_data.get("pos_24h_pct")
+    if pos is not None and box_days:
+        pos_params = dict(pos=f"{pos:.1f}", box_days=box_days, box_low=box_low, box_high=box_high)
+        if zone == "high":
+            bullets.append(("vb_pos_high", pos_params))
+        elif zone == "low":
+            bullets.append(("vb_pos_low", pos_params))
+        else:
+            bullets.append(("vb_pos_mid", pos_params))
+
+    redlines = []
+    if box_days and (long_weather == "sunny_up" or squeeze):
+        redlines.append(("vr_no_tight_short", dict(box_days=box_days, box_high=box_high)))
+    if box_days and long_weather == "overcast_down":
+        redlines.append(("vr_no_tight_long", dict(box_days=box_days, box_low=box_low)))
+    if anomaly or stance == "DEFENSIVE" or zone in ("high", "low") or not redlines:
+        redlines.append(("vr_wide_low_lev", {}))
+
+    return dict(
+        headline=headline,
+        tone=tone,
+        bullets=bullets[:4],
+        redlines=redlines[:2],
+    )
 
 
 def multi_horizon_forecast(asset, src, short_posture, upcoming, *, at=None, recent_events=None):
