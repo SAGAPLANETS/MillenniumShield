@@ -597,10 +597,14 @@ def weather_panels(ctx):
                 levels=[(tr[key], f"{val:,.2f}") for key, val in pulse["levels"]],
                 branches=[tr[key].format(**params) for key, params in pulse["branches"]],
             )
+        inv = raw_verdict.get("invalidation")
         ctx["pulse"] = pulse_view
         ctx["verdict"] = dict(
             tone=raw_verdict["tone"],
             headline=tr[raw_verdict["headline"]],
+            action_label=tr[raw_verdict["action_key"]],
+            action_tone=raw_verdict["action_tone"],
+            invalidation=tr[inv[0]].format(**inv[1]) if inv else "",
             bullets=[tr[key].format(**params) for key, params in raw_verdict["bullets"]],
             redlines=[tr[key].format(**params) for key, params in raw_verdict["redlines"]],
             pulse=pulse_view,

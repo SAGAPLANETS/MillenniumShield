@@ -724,9 +724,76 @@ def plain_verdict(summary_data, cockpit_data, posture, forecast):
     if anomaly or stance == "DEFENSIVE" or zone in ("high", "low") or not redlines:
         redlines.append(("vr_wide_low_lev", {}))
 
+    # Strict 5-gate action posture with hard veto + explicit invalidation line.
+    trend = posture.get("trend_signal", "neutral")
+    funding = cockpit_data.get("funding_bps")
+    breakout = pulse["breakout"] if pulse else "range"
+    vs = pulse.get("volume_spike") if pulse else None
+    max_vol_ratio = max(vs["ratio_prev"] or 0, vs["ratio_avg"] or 0) if vs else 0.0
+    shock_break = bool(vs and max_vol_ratio >= 5.0 and breakout in ("up", "down"))
+
+    if stance == "DEFENSIVE" or shock_break:
+        action_key, action_tone = "ah_veto_shock", "danger"
+    elif (trend == "bearish" or breakout == "down" or long_weather == "overcast_down") and (
+        zone == "low" or sentiment == "short_crowded" or squeeze or rebound
+    ):
+        action_key, action_tone = "ah_no_chase_short", "warn"
+    elif (trend == "bullish" or breakout == "up" or long_weather == "sunny_up") and (
+        zone == "high" or sentiment == "long_crowded"
+    ):
+        action_key, action_tone = "ah_no_chase_long", "warn"
+    elif (
+        long_weather == "sunny_up"
+        and trend == "bullish"
+        and breakout != "down"
+        and pos is not None and 25.0 < pos <= 68.0
+        and sentiment != "long_crowded"
+        and (funding is None or funding < 1.2)
+        and not anomaly
+        and not near_macro
+    ):
+        action_key, action_tone = "ah_follow_bull", "bull"
+    elif (
+        long_weather == "overcast_down"
+        and trend == "bearish"
+        and breakout != "up"
+        and pos is not None and 32.0 <= pos < 75.0
+        and sentiment != "short_crowded"
+        and (funding is None or funding > -0.2)
+        and not squeeze
+        and not rebound
+        and not anomaly
+        and not near_macro
+    ):
+        action_key, action_tone = "ah_follow_bear", "bear"
+    elif anomaly:
+        action_key, action_tone = "ah_thin_wait", "warn"
+    else:
+        action_key, action_tone = "ah_range_wait", "neutral"
+
+    invalidation = None
+    if pulse and pulse.get("levels"):
+        lv_map = dict(pulse["levels"])
+        if breakout == "down" and "lv_box_low" in lv_map:
+            invalidation = ("inv_down", dict(level=f"{lv_map['lv_box_low']:,.2f}"))
+        elif breakout == "up" and "lv_box_high" in lv_map:
+            invalidation = ("inv_up", dict(level=f"{lv_map['lv_box_high']:,.2f}"))
+        elif long_weather == "sunny_up" and "lv_range_low" in lv_map:
+            invalidation = ("inv_range_bull", dict(level=f"{lv_map['lv_range_low']:,.2f}"))
+        elif long_weather == "overcast_down" and "lv_range_high" in lv_map:
+            invalidation = ("inv_range_bear", dict(level=f"{lv_map['lv_range_high']:,.2f}"))
+        elif "lv_range_low" in lv_map and "lv_range_high" in lv_map:
+            invalidation = (
+                "inv_range_both",
+                dict(low=f"{lv_map['lv_range_low']:,.2f}", high=f"{lv_map['lv_range_high']:,.2f}"),
+            )
+
     return dict(
         headline=headline,
         tone=tone,
+        action_key=action_key,
+        action_tone=action_tone,
+        invalidation=invalidation,
         bullets=bullets[:4],
         redlines=redlines[:2],
     )

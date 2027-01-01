@@ -213,6 +213,13 @@ html:is(:lang(en),:lang(ja)) .fields label,html:is(:lang(en),:lang(ja)) .record{
 .verdict-banner[data-tone="neutral"],.verdict-inline[data-tone="neutral"]{--vt:var(--muted)}
 .verdict-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .verdict-head h2{margin:0;color:var(--vt);font-size:18px;line-height:1.35}
+.action-gate{--at:var(--gold);background:color-mix(in srgb,var(--at) 12%,var(--surface));border:1px solid color-mix(in srgb,var(--at) 45%,transparent);border-radius:8px;padding:8px 12px;margin:8px 0 10px}
+.action-gate[data-tone="danger"],.action-gate[data-tone="bear"]{--at:var(--red)}
+.action-gate[data-tone="bull"]{--at:var(--green)}
+.action-gate[data-tone="neutral"]{--at:var(--muted)}
+.action-gate small{display:block;margin:0 0 2px;font-size:11px;color:var(--muted)}
+.action-gate strong{display:block;font-size:15px;color:var(--at);line-height:1.4}
+.action-gate p{margin:4px 0 0;font-size:13px;color:var(--text);line-height:1.45}
 .verdict-bullets{margin:8px 0 10px;padding-left:18px;font-size:14px;line-height:1.6}
 .verdict-bullets li+li{margin-top:4px}
 .verdict-redlines{background:var(--surface);border-radius:8px;padding:8px 12px;margin:8px 0}

@@ -75,6 +75,11 @@
     <h2>{{ verdict.headline }}</h2>
     <span class="pill">{{ asset }} / USDT · {{ tr.abstain }}</span>
   </div>
+  <div class="action-gate" data-tone="{{ verdict.action_tone }}">
+    <small>{{ tr.ah_title }}</small>
+    <strong>{{ verdict.action_label }}</strong>
+    {% if verdict.invalidation %}<p>{{ verdict.invalidation }}</p>{% endif %}
+  </div>
   {% if verdict.bullets %}
   <ul class="verdict-bullets">{% for item in verdict.bullets %}<li>{{ item }}</li>{% endfor %}</ul>
   {% endif %}

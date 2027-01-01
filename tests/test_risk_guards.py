@@ -243,6 +243,37 @@ class PostEventReboundAndI18nTests(TestCase):
         verdict = plain_verdict({"trend": "偏弱"}, {"pos_24h_pct": 6.0}, {"stance": "CONFLICT_WAIT"}, forecast)
         bullet_keys = [k for k, _ in verdict["bullets"]]
         self.assertIn("vb_vol_spike_down", bullet_keys)
+        # 7x downward volume spike must trigger hard veto (ah_veto_shock) + explicit invalidation line!
+        self.assertEqual(verdict["action_key"], "ah_veto_shock")
+        self.assertIsNotNone(verdict["invalidation"])
+        self.assertEqual(verdict["invalidation"][0], "inv_down")
+
+    def test_five_gate_action_posture_strict_veto_and_allow(self):
+        # 1. Bearish trend + low position / short crowding -> ah_no_chase_short
+        v_low = plain_verdict(
+            {"trend": "偏弱"},
+            {"pos_24h_pct": 12.0, "funding_bps": -0.3},
+            {"stance": "CONFLICT_WAIT", "trend_signal": "bearish", "position_zone": "low", "sentiment": "short_crowded"},
+            {"short": {}, "long": {"weather": "overcast_down"}, "pulse": {"breakout": "down", "levels": [("lv_box_low", 1582.0)]}},
+        )
+        self.assertEqual(v_low["action_key"], "ah_no_chase_short")
+        # 2. Bullish 5-gate all satisfied -> ah_follow_bull
+        v_bull = plain_verdict(
+            {"trend": "偏强"},
+            {"pos_24h_pct": 48.0, "funding_bps": 0.4},
+            {"stance": "BULLISH_ALIGN", "trend_signal": "bullish", "position_zone": "mid", "sentiment": "balanced"},
+            {"short": {}, "long": {"weather": "sunny_up"}, "pulse": {"breakout": "range", "levels": [("lv_range_low", 1550.0), ("lv_range_high", 1630.0)]}},
+        )
+        self.assertEqual(v_bull["action_key"], "ah_follow_bull")
+        self.assertEqual(v_bull["invalidation"][0], "inv_range_bull")
+        # 3. Same bullish setup BUT anomaly thin-book window active -> vetoed to ah_thin_wait!
+        v_veto = plain_verdict(
+            {"trend": "偏强"},
+            {"pos_24h_pct": 48.0, "funding_bps": 0.4},
+            {"stance": "BULLISH_ALIGN", "trend_signal": "bullish", "position_zone": "mid", "sentiment": "balanced", "anomaly_window": True},
+            {"short": {"anomaly_window": True}, "long": {"weather": "sunny_up"}, "pulse": {"breakout": "range", "levels": [("lv_range_low", 1550.0), ("lv_range_high", 1630.0)]}},
+        )
+        self.assertEqual(v_veto["action_key"], "ah_thin_wait")
 
     def test_all_four_languages_render_guards_cleanly(self):
         event_dt = datetime(2026, 12, 31, 0, 0, tzinfo=UTC) - timedelta(hours=2)
@@ -275,6 +306,7 @@ class PostEventReboundAndI18nTests(TestCase):
                             self.assertIn(tr["guard_anomaly_short"], html)
                             self.assertIn("verdict-banner", html)
                             self.assertIn(tr["verdict_redline_title"], html)
+                            self.assertIn(tr["ah_title"], html)
                             self.assertIn(tr["pulse_levels_title"], html)
                             self.assertIn("dot-prev", html)
                         else:
