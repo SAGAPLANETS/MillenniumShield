@@ -37,6 +37,7 @@ from ..services.market import (
     dual_barrier_race,
     extras,
     grid_drafts,
+    intraday_pulse,
     mode,
     multi_horizon_forecast,
     multi_horizon_targets,
@@ -598,6 +599,15 @@ def weather_panels(ctx):
                 branches=[tr[key].format(**params) for key, params in pulse["branches"]],
             )
         inv = raw_verdict.get("invalidation")
+        cutoff = stamp(ctx["clock"]) if ctx["src"] == "live" else m.get("ts")
+        ip = intraday_pulse(m["asset"], ctx["src"], ctx["clock"], cockpit, cutoff=cutoff)
+        intraday_notes = []
+        if ip["turn"]:
+            intraday_notes.append(tr[ip["turn"]["key"]].format(**ip["turn"]["params"]))
+        if ip["funding_shift"]:
+            intraday_notes.append(tr[ip["funding_shift"]["key"]].format(**ip["funding_shift"]["params"]))
+        if ip["funding_delta_bps"] is not None:
+            cockpit["funding_delta_bps"] = ip["funding_delta_bps"]
         ctx["pulse"] = pulse_view
         ctx["verdict"] = dict(
             tone=raw_verdict["tone"],
@@ -605,6 +615,9 @@ def weather_panels(ctx):
             action_label=tr[raw_verdict["action_key"]],
             action_tone=raw_verdict["action_tone"],
             invalidation=tr[inv[0]].format(**inv[1]) if inv else "",
+            countdown=tr["cd_label"].format(m4=ip["countdown_4h"], m1d=ip["countdown_1d"]),
+            countdown_urgent=ip["countdown_urgent"],
+            intraday_notes=intraday_notes,
             bullets=[tr[key].format(**params) for key, params in raw_verdict["bullets"]],
             redlines=[tr[key].format(**params) for key, params in raw_verdict["redlines"]],
             pulse=pulse_view,

@@ -15,6 +15,7 @@ from django.utils.html import strip_tags
 from millenniumshield.services.market import (
     MS,
     grid_drafts,
+    intraday_pulse,
     multi_horizon_forecast,
     plain_verdict,
     shield_posture,
@@ -22,7 +23,7 @@ from millenniumshield.services.market import (
     structural_calendar_windows,
 )
 from millenniumshield.web.i18n import LANGUAGES, get_tr
-from millenniumshield.web.models import Bar
+from millenniumshield.web.models import Bar, Point
 from millenniumshield.web.views import recent_macro_events, upcoming_events
 from tests.test_market_weather import END, seed_weather
 
@@ -274,6 +275,42 @@ class PostEventReboundAndI18nTests(TestCase):
             {"short": {"anomaly_window": True}, "long": {"weather": "sunny_up"}, "pulse": {"breakout": "range", "levels": [("lv_range_low", 1550.0), ("lv_range_high", 1630.0)]}},
         )
         self.assertEqual(v_veto["action_key"], "ah_thin_wait")
+
+    def test_intraday_15m_pulse_funding_delta_and_countdown(self):
+        Bar.objects.filter(interval="15m").delete()
+        Point.objects.all().delete()
+        # 2027-01-01 23:53 UTC (= 2027-01-02 07:53 BJT): 7m to both 4H and 1D close!
+        clock = datetime(2027, 1, 1, 23, 53, tzinfo=UTC)
+        start = datetime(2027, 1, 1, 22, 45, tzinfo=UTC)
+        # 4 closed 15m bars: bar 1 probes low 1541.8 on 3x volume, bar 3 rebounds to 1550.8 on low volume
+        bars15 = [
+            (Decimal("1562"), Decimal("1563"), Decimal("1550"), Decimal("1552"), Decimal("75")),
+            (Decimal("1552"), Decimal("1558"), Decimal("1541.8"), Decimal("1545.2"), Decimal("180")),
+            (Decimal("1545.2"), Decimal("1549.8"), Decimal("1542"), Decimal("1549.8"), Decimal("80")),
+            (Decimal("1549.8"), Decimal("1551.6"), Decimal("1545.3"), Decimal("1550.8"), Decimal("35")),
+        ]
+        Bar.objects.bulk_create([
+            Bar(
+                asset="ETH-USDT-SWAP", interval="15m", source="history",
+                ts=stamp(start + timedelta(minutes=15 * i)),
+                o=o, h=h, l=l, c=c, volume=v,
+            )
+            for i, (o, h, l, c, v) in enumerate(bars15)
+        ])
+        # Funding point 1h ago was -0.25 bps (-0.000025), now -0.39 bps -> shorts piling!
+        Point.objects.create(
+            asset="ETH-USDT-SWAP", kind="PREDICTED_FUNDING", source="history",
+            ts=stamp(clock - timedelta(minutes=65)), value=Decimal("-0.000025"),
+        )
+        ip = intraday_pulse("ETH", "history", clock, {"funding_bps": -0.39}, cutoff=stamp(clock))
+        self.assertEqual(ip["mins_4h"], 7)
+        self.assertEqual(ip["mins_1d"], 7)
+        self.assertTrue(ip["countdown_urgent"])
+        self.assertIsNotNone(ip["turn"])
+        self.assertEqual(ip["turn"]["key"], "ip_probe_low")
+        self.assertAlmostEqual(ip["funding_delta_bps"], -0.14, places=3)
+        self.assertIsNotNone(ip["funding_shift"])
+        self.assertEqual(ip["funding_shift"]["key"], "ip_fund_shorts")
 
     def test_all_four_languages_render_guards_cleanly(self):
         event_dt = datetime(2026, 12, 31, 0, 0, tzinfo=UTC) - timedelta(hours=2)

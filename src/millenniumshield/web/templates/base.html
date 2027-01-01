@@ -73,12 +73,16 @@
 <section class="card verdict-banner" data-tone="{{ verdict.tone }}" aria-label="{{ tr.posture_title }}">
   <div class="verdict-head">
     <h2>{{ verdict.headline }}</h2>
-    <span class="pill">{{ asset }} / USDT · {{ tr.abstain }}</span>
+    <div class="verdict-pills">
+      <span class="pill{% if verdict.countdown_urgent %} amber{% endif %}">{{ verdict.countdown }}</span>
+      <span class="pill">{{ asset }} / USDT · {{ tr.abstain }}</span>
+    </div>
   </div>
   <div class="action-gate" data-tone="{{ verdict.action_tone }}">
     <small>{{ tr.ah_title }}</small>
     <strong>{{ verdict.action_label }}</strong>
     {% if verdict.invalidation %}<p>{{ verdict.invalidation }}</p>{% endif %}
+    {% if verdict.intraday_notes %}<ul class="intraday-notes">{% for note in verdict.intraday_notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
   </div>
   {% if verdict.bullets %}
   <ul class="verdict-bullets">{% for item in verdict.bullets %}<li>{{ item }}</li>{% endfor %}</ul>
@@ -110,7 +114,7 @@
   <div{% if cockpit.basis_warn %} class="basis-warn"{% endif %}><small>{{ tr.perp_basis }} · bps</small>
     <strong>{% if cockpit.basis_bps != None %}{{cockpit.basis_bps|floatformat:2}}{% else %}—{% endif %}</strong></div>
   <div><small>{{ tr.funding }} · bps/8H</small>
-    <strong>{% if cockpit.funding_bps != None %}{{cockpit.funding_bps|floatformat:3}}{% else %}—{% endif %}</strong></div>
+    <strong>{% if cockpit.funding_bps != None %}{{cockpit.funding_bps|floatformat:3}}{% if cockpit.funding_delta_bps != None %} <small class="fund-delta">({% if cockpit.funding_delta_bps > 0 %}+{% endif %}{{cockpit.funding_delta_bps|floatformat:3}})</small>{% endif %}{% else %}—{% endif %}</strong></div>
   <div><small>{{ tr.oi }}</small><strong>{{cockpit.oi_value|default_if_none:"—"}}</strong></div>
   <div><small>{{ tr.range_24h }}</small>
     <strong>{% if cockpit.range_24h_pct != None %}{{cockpit.range_24h_pct|floatformat:2}}%{% else %}—{% endif %}</strong></div>

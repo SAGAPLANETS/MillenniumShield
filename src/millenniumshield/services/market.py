@@ -622,6 +622,92 @@ def _structure_pulse(rows):
     )
 
 
+def _fmt_mins(total_minutes):
+    h, m = divmod(max(1, int(total_minutes)), 60)
+    return f"{h}h{m:02d}m" if h else f"{m}m"
+
+
+def intraday_pulse(asset, src, clock, cockpit_data, cutoff=None):
+    """Detect 15m volume-probe turning points, 1H funding acceleration, and candle close countdowns."""
+    now_utc = clock.astimezone(UTC) if clock.tzinfo else clock.replace(tzinfo=UTC)
+    sec_day = now_utc.hour * 3600 + now_utc.minute * 60 + now_utc.second
+    mins_4h = max(1, (4 * 3600 - (sec_day % (4 * 3600)) + 59) // 60)
+    mins_1d = max(1, (24 * 3600 - sec_day + 59) // 60)
+
+    turn = None
+    rows15 = contiguous(candles(asset, "15m", src, 6, at=now_utc), MS["15m"])
+    if len(rows15) >= 4 and all(0 < b.l <= b.c <= b.h for b in rows15[-4:]):
+        win = rows15[-4:]
+        last = win[-1]
+        last_vol = float(last.volume)
+        # Check for an earlier volume-spike low probe followed by shrinking-volume bounce.
+        low_bar = min(win[:-1], key=lambda b: float(b.l))
+        low_others = [float(b.volume) for b in win if b is not low_bar and float(b.volume) > 0]
+        if (
+            low_others
+            and float(low_bar.volume) >= 1.8 * fmean(low_others)
+            and last_vol <= 0.65 * float(low_bar.volume)
+            and float(last.c) > float(low_bar.c)
+        ):
+            drop = round((1 - last_vol / float(low_bar.volume)) * 100)
+            turn = dict(
+                key="ip_probe_low",
+                params=dict(low=f"{float(low_bar.l):,.2f}", cur=f"{float(last.c):,.2f}", drop=drop),
+            )
+        else:
+            high_bar = max(win[:-1], key=lambda b: float(b.h))
+            high_others = [float(b.volume) for b in win if b is not high_bar and float(b.volume) > 0]
+            if (
+                high_others
+                and float(high_bar.volume) >= 1.8 * fmean(high_others)
+                and last_vol <= 0.65 * float(high_bar.volume)
+                and float(last.c) < float(high_bar.c)
+            ):
+                drop = round((1 - last_vol / float(high_bar.volume)) * 100)
+                turn = dict(
+                    key="ip_probe_high",
+                    params=dict(high=f"{float(high_bar.h):,.2f}", cur=f"{float(last.c):,.2f}", drop=drop),
+                )
+
+    funding_delta = None
+    funding_shift = None
+    cur_funding = cockpit_data.get("funding_bps")
+    if cur_funding is not None:
+        ref_ms = cutoff if cutoff is not None else stamp(now_utc)
+        pts = Point.objects.filter(
+            asset=inst(asset),
+            kind__in=("PREDICTED_FUNDING", "SETTLED_FUNDING"),
+            ts__lte=ref_ms - 45 * 60 * 1000,
+            ts__gte=ref_ms - 180 * 60 * 1000,
+        )
+        pts = pts.filter(source__startswith="live-") if src == "live" else pts.filter(source=src)
+        prev_val = pts.order_by("-ts", "-id").values_list("value", flat=True).first()
+        if prev_val is not None:
+            prev_bps = round(float(prev_val) * 10000, 3)
+            funding_delta = round(cur_funding - prev_bps, 3)
+            if cur_funding <= -0.2 and funding_delta <= -0.08:
+                funding_shift = dict(
+                    key="ip_fund_shorts",
+                    params=dict(prev=f"{prev_bps:+.3f}", cur=f"{cur_funding:+.3f}"),
+                )
+            elif cur_funding >= 1.2 and funding_delta >= 0.15:
+                funding_shift = dict(
+                    key="ip_fund_longs",
+                    params=dict(prev=f"{prev_bps:+.3f}", cur=f"{cur_funding:+.3f}"),
+                )
+
+    return dict(
+        mins_4h=mins_4h,
+        mins_1d=mins_1d,
+        countdown_4h=_fmt_mins(mins_4h),
+        countdown_1d=_fmt_mins(mins_1d),
+        countdown_urgent=mins_1d <= 30 or mins_4h <= 15,
+        turn=turn,
+        funding_delta_bps=funding_delta,
+        funding_shift=funding_shift,
+    )
+
+
 def plain_verdict(summary_data, cockpit_data, posture, forecast):
     """Build a blunt, plain-language objective risk verdict with concrete numbers."""
     short = forecast.get("short", {})

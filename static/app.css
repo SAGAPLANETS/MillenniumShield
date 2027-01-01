@@ -220,6 +220,9 @@ html:is(:lang(en),:lang(ja)) .fields label,html:is(:lang(en),:lang(ja)) .record{
 .action-gate small{display:block;margin:0 0 2px;font-size:11px;color:var(--muted)}
 .action-gate strong{display:block;font-size:15px;color:var(--at);line-height:1.4}
 .action-gate p{margin:4px 0 0;font-size:13px;color:var(--text);line-height:1.45}
+.verdict-pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.intraday-notes{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.5;color:var(--gold);font-weight:500}
+.fund-delta{font-size:11px;color:var(--muted);font-weight:400}
 .verdict-bullets{margin:8px 0 10px;padding-left:18px;font-size:14px;line-height:1.6}
 .verdict-bullets li+li{margin-top:4px}
 .verdict-redlines{background:var(--surface);border-radius:8px;padding:8px 12px;margin:8px 0}

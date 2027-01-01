@@ -1,7 +1,7 @@
-# 🛡️ 千禧年之盾 · MillenniumShield `v1.6.1`
+# 🛡️ 千禧年之盾 · MillenniumShield `v1.6.2`
 
-[![Release](https://img.shields.io/badge/version-v1.6.1-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-324%2F324%20passing-brightgreen?style=flat-square)](#代码结构与验证)
+[![Release](https://img.shields.io/badge/version-v1.6.2-2ea44f?style=flat-square)](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest)
+[![Tests](https://img.shields.io/badge/tests-325%2F325%20passing-brightgreen?style=flat-square)](#代码结构与验证)
 [![Stack](https://img.shields.io/badge/Python%203.13%20%7C%20Django%205.2-3776ab?style=flat-square)](#架构总览)
 [![History](https://img.shields.io/badge/history-1%2C059%2C797%20bars-6f42c1?style=flat-square)](#从旧版或独立数据包恢复)
 [![Safety](https://img.shields.io/badge/AUTO__TRADE-PROHIBITED-d73a49?style=flat-square)](#安全与认识论边界)
@@ -26,7 +26,16 @@
 | **`v1.5.1`** | 浏览器端零刷新全球六大金融时区切换（北京/东京/纽约/洛杉矶/伦敦/UTC），默认跟随语言并自动适配夏令时与冬令时 | `314` |
 | **`v1.5.2`** | 新增三道实战风控哨兵（期权到期/欧美假期薄盘/季末收盘非数据异常窗口、现货托底防逼空 `spot_squeeze`、事件落地反抽预警 `post_event_rebound`）与 Podman 安全原地升级脚本 `scripts/upgrade_podman.py` | `321` |
 | **`v1.6.0`** | 总览页 K 线正上方与风控草稿区置顶「大白话结论卡 + 网格生存红线」（直出 `MA7/MA25` 数值方向、30 天箱体极值与逼空/薄盘原因），并修正 CPI/PCE 半点事件闭合柱边界 | `322` |
-| **`v1.6.1`** | 零新增外部数据源补齐总览实战盘口脉搏：严格五门倾向研判与可证伪失效线、1H 放量异动倍数、24H 双点分位条（灰点 4H 前 vs 红点当前）、自动三道观察线与情景分支及 1–4H / 24H / 7–30D 节奏条 | **`324`** |
+| **`v1.6.1`** | 零新增外部数据源补齐总览实战盘口脉搏：严格五门倾向研判与可证伪失效线、1H 放量异动倍数、24H 双点分位条（灰点 4H 前 vs 红点当前）、自动三道观察线与情景分支及 1–4H / 24H / 7–30D 节奏条 | `324` |
+| **`v1.6.2`** | 新增 15m 盘中脉冲（放量探低缩量收回 / 放量冲高缩量回落）、资金费率 1H 变化斜率与加速预警、以及 4H / 日线收盘倒计时徽章（配合 60s 实时自动刷新） | **`325`** |
+
+---
+
+## ⚡ v1.6.2 · 15m 盘中脉冲、1H 费率斜率与收盘倒计时
+
+- **15m 盘中脉冲**：实时监测最近 4 根闭合 15m K 线，自动识别「放量探低后缩量收回（抛压暂缓）」与「放量冲高后缩量回落（短线滞涨）」，无需等到整点 1H 收盘即可在顶部研判卡提示。
+- **资金费率 1H 斜率**：在底牌条资金费率旁直接显示相对 1 小时前的变化值；当费率在低位加速转负（空头涌入）或高位加速走高（多头过热）时，自动提示警惕空头回补急抽或多杀多回踩。
+- **4H / 日线收盘倒计时**：顶部研判卡新增距下一根 `4H` 与 `1D`（UTC 00:00 / 北京 08:00）收盘倒计时徽章，临近收盘自动琥珀高亮；配合实时模式 60 秒自动静默刷新。
 
 ---
 
@@ -121,7 +130,7 @@
 | [Podman Compose](deploy/podman/README.md) | [MillenniumShield-podman.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-podman.zip) | [SHA256SUMS-podman.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS-podman.txt) | `sha256sum -c SHA256SUMS-podman.txt` |
 | [Linux 原生](deploy/README.md) | [MillenniumShield-linux.zip](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/MillenniumShield-linux.zip) | [SHA256SUMS.txt](https://github.com/SAGAPLANETS/MillenniumShield/releases/latest/download/SHA256SUMS.txt) | `sha256sum -c SHA256SUMS.txt` |
 
-从 v1.5.x / v1.6.0 升级到 v1.6.1 无需新增环境变量或数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 升级必须保留原 `.env`、`.podman/` 和定制 `compose.yaml`。按[升级流程](deploy/podman/README.md#podman-upgrade)使用 `scripts/upgrade_podman.py` 在临时目录解压并剔除通用配置，再覆盖源码和重建已启用的服务。沿用原 Ed25519 发布公钥。
+从 v1.5.x / v1.6.x 升级到 v1.6.2 无需新增环境变量或数据库迁移。升级前备份数据库、配置和持久化目录。正在采集的实例请先按部署手册处理当前批次。Podman 升级必须保留原 `.env`、`.podman/` 和定制 `compose.yaml`。按[升级流程](deploy/podman/README.md#podman-upgrade)使用 `scripts/upgrade_podman.py` 在临时目录解压并剔除通用配置，再覆盖源码和重建已启用的服务。沿用原 Ed25519 发布公钥。
 
 ---
 
@@ -205,7 +214,7 @@ $sum = ((Get-Content dist/SHA256SUMS.txt | Where-Object { $_.EndsWith('  market-
 - `src/development/`：完整保留并迁移的旧版核心量化模型、微观告警与审计算法（迁移边界见 [docs/migration.md](docs/migration.md)，旧版审计归档见 [docs/audits/](docs/audits/)）。
 - `knowledge_base/`：[10 卷研究级可证伪知识库](knowledge_base/README.md) 与一键复现统计脚本 [reproduce_kb_stats.py](knowledge_base/research_scripts/reproduce_kb_stats.py)。
 - `deploy/`：完整 Podman Compose 容器部署与 Linux 原生部署方案（[Podman 手册](deploy/podman/README.md) / [Linux 原生手册](deploy/README.md)）。
-- **全量回归测试（324 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与四语界面/风控哨兵 `121/121 OK` + 旧版核心 `203/203 OK`）。完整运行时区与夏令时测试需要本机可用的 Node.js，无需安装 npm 包。部署服务不依赖 Node.js。
+- **全量回归测试（325 项）**：`.\.venv\Scripts\python.exe scripts/regression.py`（新版平台与四语界面/风控哨兵 `122/122 OK` + 旧版核心 `203/203 OK`）。完整运行时区与夏令时测试需要本机可用的 Node.js，无需安装 npm 包。部署服务不依赖 Node.js。
 - **重新构建发行包**：`.\.venv\Scripts\python.exe scripts/build_release.py`。
 
 ---

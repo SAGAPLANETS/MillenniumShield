@@ -28,7 +28,18 @@
 | [`v1.5.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.1) | 浏览器零刷新六大金融时区切换（北京/东京/纽约/洛杉矶/伦敦/UTC），自动联动语言并适配夏冬令时 | 314 |
 | [`v1.5.2`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.2) | 三道实战风控哨兵（期权/假期/季末非数据异常窗口、现货托底防逼空、事件落地反抽预警）与 Podman 安全原地升级工具 | 321 |
 | [`v1.6.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.0) | 总览页与风控区置顶「大白话结论卡 + 网格生存红线」（直出 `MA7/MA25` 数值、30 天极值与风险原因），修正半点事件边界 | 322 |
-| [`v1.6.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.1) | 严格五门倾向研判与失效线、1H 放量异动倍数、24H 灰/红双点分位条（4H 前 vs 当前）、自动三道观察线与情景分支及 1–4H / 24H / 7–30D 三档节奏条 | **324** |
+| [`v1.6.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.1) | 严格五门倾向研判与失效线、1H 放量异动倍数、24H 灰/红双点分位条（4H 前 vs 当前）、自动三道观察线与情景分支及 1–4H / 24H / 7–30D 三档节奏条 | 324 |
+| [`v1.6.2`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.2) | 15m 盘中脉冲（放量探低缩量收回/放量冲高缩量回落）、资金费率 1H 变化斜率预警与 4H/日线收盘倒计时徽章 | **325** |
+
+---
+
+## [v1.6.2](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.2) · 15m 盘中脉冲、1H 费率斜率与收盘倒计时
+
+- 新增 **15m 盘中脉冲检测**：实时监测最近 4 根闭合 15m 线，识别「放量探低后缩量收回」与「放量冲高后缩量回落」，无需等待整点 1H 收盘即可在顶部研判卡亮出。
+- 新增 **资金费率 1H 变化斜率**：总览底牌条资金费率旁显示 1 小时变化值；低位加速转负或高位加速走高时自动提示警惕空头回补急抽 / 多杀多回调。
+- 新增 **4H / 日线收盘倒计时徽章**（临近收盘自动琥珀高亮），配合实时模式 60 秒自动刷新。
+- 完整覆盖简中 / 繁中 / English / 日本語四语界面，零新增数据库迁移、零新增外部数据源、`compose.yaml` 无变化，沿用原 Ed25519 发布公钥。
+- 325 项回归测试全部通过，其中平台与界面 122 项，旧版核心 203 项。[查看完整差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.6.1...v1.6.2)
 
 ---
 
