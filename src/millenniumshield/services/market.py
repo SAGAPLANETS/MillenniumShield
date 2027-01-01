@@ -531,6 +531,97 @@ def _post_event_rebound(rows, recent_events):
     return None
 
 
+def _structure_pulse(rows):
+    """Derive 1H volume spike, 4H-ago vs now 24H position, watch levels, and scenario branches."""
+    if len(rows) < 24 or any(not 0 < b.l <= b.c <= b.h for b in rows[-24:]):
+        return None
+    last24 = rows[-24:]
+    low24 = min(float(b.l) for b in last24)
+    high24 = max(float(b.h) for b in last24)
+    span = high24 - low24
+    c_now = float(rows[-1].c)
+    c_4h = float(rows[-5].c)
+    pos_now = round(max(0.0, min(100.0, (c_now - low24) / span * 100)), 1) if span > 0 else 50.0
+    pos_4h = round(max(0.0, min(100.0, (c_4h - low24) / span * 100)), 1) if span > 0 else 50.0
+    delta_4h = round((c_now / c_4h - 1) * 100, 2) if c_4h > 0 else 0.0
+
+    last_bar, prev_bar = rows[-1], rows[-2]
+    vol_last, vol_prev = float(last_bar.volume), float(prev_bar.volume)
+    prior_vols = [float(b.volume) for b in last24[:-1] if float(b.volume) > 0]
+    vol_avg = fmean(prior_vols) if prior_vols else 0.0
+    ratio_prev = round(vol_last / vol_prev, 1) if vol_prev > 0 else None
+    ratio_avg = round(vol_last / vol_avg, 1) if vol_avg > 0 else None
+    o, h, l, c = float(last_bar.o), float(last_bar.h), float(last_bar.l), float(last_bar.c)
+    amp_pct = round((h - l) / o * 100, 2) if o > 0 else 0.0
+    bar_dir = "up" if c >= o else "down"
+    spike = bool(
+        (ratio_prev is not None and ratio_prev >= 3.0)
+        or (ratio_avg is not None and ratio_avg >= 3.0)
+    )
+    volume_spike = (
+        dict(
+            ratio_prev=ratio_prev if ratio_prev is not None else ratio_avg,
+            ratio_avg=ratio_avg if ratio_avg is not None else ratio_prev,
+            amp_pct=amp_pct,
+            direction=bar_dir,
+            bar_ts=last_bar.ts,
+        )
+        if spike
+        else None
+    )
+
+    prior20 = last24[:-4]
+    prior_low = min(float(b.l) for b in prior20)
+    prior_high = max(float(b.h) for b in prior20)
+    if c_now < prior_low:
+        breakout = "down"
+        levels = [("lv_low_watch", low24), ("lv_box_low", prior_low), ("lv_box_high", prior_high)]
+        branches = [
+            ("br_dn_cont", dict(low=f"{low24:,.2f}")),
+            ("br_dn_weak", dict(low=f"{low24:,.2f}", box_low=f"{prior_low:,.2f}")),
+            ("br_dn_reclaim", dict(box_low=f"{prior_low:,.2f}")),
+        ]
+    elif c_now > prior_high:
+        breakout = "up"
+        levels = [("lv_high_watch", high24), ("lv_box_high", prior_high), ("lv_box_low", prior_low)]
+        branches = [
+            ("br_up_cont", dict(high=f"{high24:,.2f}")),
+            ("br_up_pullback", dict(high=f"{high24:,.2f}", box_high=f"{prior_high:,.2f}")),
+            ("br_up_fail", dict(box_high=f"{prior_high:,.2f}")),
+        ]
+    else:
+        breakout = "range"
+        mid24 = (low24 + high24) / 2
+        levels = [("lv_range_low", low24), ("lv_range_mid", mid24), ("lv_range_high", high24)]
+        branches = [
+            ("br_rg_dn", dict(low=f"{low24:,.2f}")),
+            ("br_rg_hold", dict(low=f"{low24:,.2f}", high=f"{high24:,.2f}")),
+            ("br_rg_up", dict(high=f"{high24:,.2f}")),
+        ]
+
+    if breakout == "down" and (volume_spike or delta_4h <= -1.5):
+        pace_1_4h = "pace_dn_vol"
+    elif breakout == "up" and (volume_spike or delta_4h >= 1.5):
+        pace_1_4h = "pace_up_vol"
+    elif breakout == "down":
+        pace_1_4h = "pace_dn_mild"
+    elif breakout == "up":
+        pace_1_4h = "pace_up_mild"
+    else:
+        pace_1_4h = "pace_range"
+
+    return dict(
+        pos_now_pct=pos_now,
+        pos_4h_ago_pct=pos_4h,
+        delta_4h_pct=delta_4h,
+        volume_spike=volume_spike,
+        breakout=breakout,
+        pace_1_4h=pace_1_4h,
+        levels=levels,
+        branches=branches,
+    )
+
+
 def plain_verdict(summary_data, cockpit_data, posture, forecast):
     """Build a blunt, plain-language objective risk verdict with concrete numbers."""
     short = forecast.get("short", {})
@@ -568,6 +659,18 @@ def plain_verdict(summary_data, cockpit_data, posture, forecast):
     box_high = f"{box['high']:,.2f}" if box else "—"
 
     bullets = []
+    pulse = forecast.get("pulse")
+    if pulse and pulse.get("volume_spike"):
+        vs = pulse["volume_spike"]
+        key = "vb_vol_spike_up" if vs["direction"] == "up" else "vb_vol_spike_down"
+        bullets.append((
+            key,
+            dict(
+                r_prev=f"{vs['ratio_prev']:.1f}",
+                r_avg=f"{vs['ratio_avg']:.1f}",
+                amp=f"{vs['amp_pct']:.2f}",
+            ),
+        ))
     if long_weather != "unavailable" and long.get("ma_fast") is not None and long.get("ma_slow") is not None:
         spread = long["ma_spread_pct"]
         params = dict(
@@ -658,8 +761,9 @@ def multi_horizon_forecast(asset, src, short_posture, upcoming, *, at=None, rece
             post_event_rebound=_post_event_rebound(rows, recent_events),
         )
     long = _climate(asset, src, clock, end)
+    pulse = _structure_pulse(rows)
     return dict(
-        asset=asset, source=src, price=price, short=short, long=long,
+        asset=asset, source=src, price=price, short=short, long=long, pulse=pulse,
         relation=_weather_relation(short["weather"], long["weather"], short_posture),
     )
 

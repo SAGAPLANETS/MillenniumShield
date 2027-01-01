@@ -28,6 +28,17 @@
 | [`v1.5.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.1) | 浏览器零刷新六大金融时区切换（北京/东京/纽约/洛杉矶/伦敦/UTC），自动联动语言并适配夏冬令时 | 314 |
 | [`v1.5.2`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.5.2) | 三道实战风控哨兵（期权/假期/季末非数据异常窗口、现货托底防逼空、事件落地反抽预警）与 Podman 安全原地升级工具 | 321 |
 | [`v1.6.0`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.0) | 总览页与风控区置顶「大白话结论卡 + 网格生存红线」（直出 `MA7/MA25` 数值、30 天极值与风险原因），修正半点事件边界 | 322 |
+| [`v1.6.1`](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.1) | 1H 放量异动倍数、24H 灰/红双点分位条（4H 前 vs 当前）、自动三道观察线与情景分支及 1–4H / 24H / 7–30D 三档节奏条 | **323** |
+
+---
+
+## [v1.6.1](https://github.com/SAGAPLANETS/MillenniumShield/releases/tag/v1.6.1) · 1H 放量异动、双点分位条与三道观察线
+
+- 总览页顶部结论卡新增 **1H 放量异动检测**（自动对比前一小时与近 24H 均值成交量倍数及小时振幅，`≥ 3×` 自动警示，并在缺乏同步 OI / 主动买卖盘数据时严谨声明不单独归因清算/逼空）。
+- 24H 区间分位条升级为 **灰点（4H 前）+ 红点（当前）双点对比条**，并附 4H 涨跌幅，直观呈现箱体中位到极低/极高位的位移。
+- 新增 **自动三道观察线 + 三行情景分支**（基于近 20H 原震荡箱体与近 4H 破位状态，自动标出低点/高点观察线与原箱体上下沿）及 **1–4H / 24H / 7–30D 三档节奏速览**。
+- 完整覆盖简中 / 繁中 / English / 日本語四语界面，零新增数据库迁移、零新增外部数据源、`compose.yaml` 无变化，沿用原 Ed25519 发布公钥。
+- 323 项回归测试全部通过，其中平台与界面 120 项，旧版核心 203 项。[查看完整差异](https://github.com/SAGAPLANETS/MillenniumShield/compare/v1.6.0...v1.6.1)
 
 ---
 

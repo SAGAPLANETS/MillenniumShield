@@ -574,11 +574,36 @@ def weather_panels(ctx):
         ctx["relation"] = tr["relation_" + forecast["relation"]]
     if not m.get("empty"):
         raw_verdict = plain_verdict(m, cockpit, posture, forecast)
+        pulse = forecast.get("pulse")
+        pulse_view = None
+        if pulse:
+            pos_now = cockpit.get("pos_24h_pct")
+            if pos_now is None:
+                pos_now = pulse["pos_now_pct"]
+            pulse_view = dict(
+                pos_now_pct=pos_now,
+                pos_4h_ago_pct=pulse["pos_4h_ago_pct"],
+                delta_4h_pct=pulse["delta_4h_pct"],
+                legend=tr["pulse_4h_legend"].format(
+                    p4=f"{pulse['pos_4h_ago_pct']:.1f}",
+                    pn=f"{pos_now:.1f}",
+                    d4=f"{pulse['delta_4h_pct']:+.2f}%",
+                ),
+                horizons=[
+                    (tr["pulse_h14"], tr[pulse["pace_1_4h"]]),
+                    (tr["pulse_h24"], tr["short_" + forecast["short"]["weather"]]),
+                    (tr["pulse_h30"], tr["long_" + forecast["long"]["weather"]]),
+                ],
+                levels=[(tr[key], f"{val:,.2f}") for key, val in pulse["levels"]],
+                branches=[tr[key].format(**params) for key, params in pulse["branches"]],
+            )
+        ctx["pulse"] = pulse_view
         ctx["verdict"] = dict(
             tone=raw_verdict["tone"],
             headline=tr[raw_verdict["headline"]],
             bullets=[tr[key].format(**params) for key, params in raw_verdict["bullets"]],
             redlines=[tr[key].format(**params) for key, params in raw_verdict["redlines"]],
+            pulse=pulse_view,
         )
     drafts = grid_drafts(m["asset"], ctx["src"], forecast) if ctx["tab"] == "risk" else {}
     panels = {}

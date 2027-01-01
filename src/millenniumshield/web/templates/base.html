@@ -78,6 +78,20 @@
   {% if verdict.bullets %}
   <ul class="verdict-bullets">{% for item in verdict.bullets %}<li>{{ item }}</li>{% endfor %}</ul>
   {% endif %}
+  {% if verdict.pulse %}
+  <div class="pulse-horizons">
+    {% for label, state in verdict.pulse.horizons %}
+      <div><small>{{ label }}</small><strong>{{ state }}</strong></div>
+    {% endfor %}
+  </div>
+  <div class="pulse-box">
+    <div class="pulse-levels">
+      <strong>{{ tr.pulse_levels_title }}</strong>
+      <div class="level-chips">{% for label, val in verdict.pulse.levels %}<span><small>{{ label }}</small><b>{{ val }}</b></span>{% endfor %}</div>
+    </div>
+    <ul class="pulse-branches">{% for line in verdict.pulse.branches %}<li>{{ line }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
   {% if verdict.redlines %}
   <div class="verdict-redlines">
     <strong>{{ tr.verdict_redline_title }}</strong>
@@ -96,7 +110,7 @@
   <div><small>{{ tr.range_24h }}</small>
     <strong>{% if cockpit.range_24h_pct != None %}{{cockpit.range_24h_pct|floatformat:2}}%{% else %}—{% endif %}</strong></div>
   <div><small>{{ tr.range_position }} · {{cockpit.pos_label|ui:lang}}</small>{% if cockpit.pos_24h_pct != None %}<strong>{{cockpit.pos_24h_pct|floatformat:1}}%</strong>
-    <div class="bar-track"><div class="bar-fill" style="width:{{cockpit.pos_24h_pct|floatformat:'1u'}}%"></div></div>{% else %}<strong>—</strong>{% endif %}</div>
+    <div class="bar-track dual-pos"><div class="bar-fill" style="width:{{cockpit.pos_24h_pct|floatformat:'1u'}}%"></div>{% if pulse %}<span class="dot-prev" style="left:{{pulse.pos_4h_ago_pct|floatformat:'1u'}}%"></span><span class="dot-now" style="left:{{cockpit.pos_24h_pct|floatformat:'1u'}}%"></span>{% endif %}</div>{% if pulse %}<small class="dual-legend">{{ pulse.legend }}</small>{% endif %}{% else %}<strong>—</strong>{% endif %}</div>
   <div><small>{{ tr.us_yield }}</small>
     <strong>{% if cockpit.us10y %}{{cockpit.us10y.value|floatformat:2}}% <small>{% instant cockpit.us10y.ts "date" %}</small>{% else %}—{% endif %}</strong></div>
 </div>

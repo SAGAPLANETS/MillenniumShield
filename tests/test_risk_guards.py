@@ -210,6 +210,40 @@ class PostEventReboundAndI18nTests(TestCase):
         redline_keys = [k for k, _ in v["redlines"]]
         self.assertIn("vr_no_tight_short", redline_keys)
 
+    def test_structure_pulse_volume_spike_and_downward_breakout(self):
+        Bar.objects.all().delete()
+        start = datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
+        rows = []
+        for i in range(60):
+            ts = stamp(start + timedelta(hours=i))
+            if i < 56:
+                # Consolidation range 1582..1630 with volume 100
+                o, h, l, c, vol = Decimal("1605"), Decimal("1630"), Decimal("1582"), Decimal("1610"), Decimal("100")
+            elif i < 59:
+                o, h, l, c, vol = Decimal("1605"), Decimal("1612"), Decimal("1570"), Decimal("1575"), Decimal("120")
+            else:
+                # 7x volume downward breakout to 1549
+                o, h, l, c, vol = Decimal("1575"), Decimal("1578"), Decimal("1549"), Decimal("1554"), Decimal("840")
+            rows.append(Bar(
+                asset="ETH-USDT-SWAP", interval="1H", source="history",
+                ts=ts, volume=vol, o=o, h=h, l=l, c=c,
+            ))
+        Bar.objects.bulk_create(rows)
+        clock = start + timedelta(hours=60)
+        forecast = multi_horizon_forecast("ETH", "history", {"stance": "CONFLICT_WAIT"}, [], at=clock)
+        pulse = forecast["pulse"]
+        self.assertIsNotNone(pulse)
+        self.assertEqual(pulse["breakout"], "down")
+        self.assertEqual(pulse["pace_1_4h"], "pace_dn_vol")
+        self.assertIsNotNone(pulse["volume_spike"])
+        self.assertGreaterEqual(pulse["volume_spike"]["ratio_prev"], 6.5)
+        self.assertGreater(pulse["pos_4h_ago_pct"], pulse["pos_now_pct"])
+        level_keys = [k for k, _ in pulse["levels"]]
+        self.assertEqual(level_keys, ["lv_low_watch", "lv_box_low", "lv_box_high"])
+        verdict = plain_verdict({"trend": "偏弱"}, {"pos_24h_pct": 6.0}, {"stance": "CONFLICT_WAIT"}, forecast)
+        bullet_keys = [k for k, _ in verdict["bullets"]]
+        self.assertIn("vb_vol_spike_down", bullet_keys)
+
     def test_all_four_languages_render_guards_cleanly(self):
         event_dt = datetime(2026, 12, 31, 0, 0, tzinfo=UTC) - timedelta(hours=2)
         clock = datetime(2026, 12, 31, 0, 30, tzinfo=UTC)
@@ -241,6 +275,8 @@ class PostEventReboundAndI18nTests(TestCase):
                             self.assertIn(tr["guard_anomaly_short"], html)
                             self.assertIn("verdict-banner", html)
                             self.assertIn(tr["verdict_redline_title"], html)
+                            self.assertIn(tr["pulse_levels_title"], html)
+                            self.assertIn("dot-prev", html)
                         else:
                             self.assertIn(tr["draft_guard_anomaly"], html)
                             self.assertIn("verdict-inline", html)
